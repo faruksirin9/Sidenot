@@ -775,7 +775,13 @@ function start() {
   // Kullanıcı hiç basmazsa uygulama kapanırken (ör. bilgisayar kapanırken) kendiliğinden kurulur.
   let updater = null, manualCheck = false;
   const update = { state: 'idle', version: null, percent: 0, error: '' };   // idle | checking | none | downloading | ready | error | unsupported
-  const updateChanged = () => { pushSettings(); rebuildTray(); };
+  // tepsi simgesinin üzerine gelince sürüm ve bekleyen güncelleme görünsün
+  function updateTrayTip() {
+    if (!tray) return;
+    const ready = update.state === 'ready' && update.version ? ` · ${update.version} hazır, kurmak için tepsi menüsü` : '';
+    tray.setToolTip(`Sidenote ${app.getVersion()}${ready}`);
+  }
+  const updateChanged = () => { pushSettings(); rebuildTray(); updateTrayTip(); };
   function initUpdater() {
     if (!app.isPackaged) { update.state = 'unsupported'; update.error = 'Geliştirme sürümünde otomatik güncelleme yok.'; return; }
     try { updater = require('electron-updater').autoUpdater; }
@@ -1126,7 +1132,7 @@ function start() {
     (settings.stickies || []).forEach(st => openSticky(st.noteId, st.bounds));
 
     tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png')));
-    tray.setToolTip('Sidenote');
+    updateTrayTip();
     tray.on('click', () => { if (hidden) setVisible(true); else dock.webContents.send('dock:toggle'); });
     rebuildTray();
     registerHotkeys();
