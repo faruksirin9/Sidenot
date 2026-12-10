@@ -39,8 +39,9 @@
     document.body.classList.toggle('missing', !f);
     if (!f) return;
     const { note, tab } = f;
-    document.body.style.background = tab.color || '#f2d64b';
-    document.body.classList.toggle('on-dark', KenarRender.isDark(tab.color));
+    const col = KenarRender.tone(tab.color);
+    document.body.style.background = col;
+    document.body.classList.toggle('on-dark', KenarRender.isDark(col));
     document.title = (note.text.split('\n')[0] || tab.name).slice(0, 60);
     if (editingTa) return;
     content.innerHTML = '';

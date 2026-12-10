@@ -7,48 +7,86 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="note.css">
 </head>
-<body class="side-right mode-left theme-paper">
+<body class="mode-left side-right theme-night">
 
-<div class="handle hit" id="handle"></div>
-
-<nav class="bar hit" id="bar">
-  <div class="grip" id="grip" title="Sürükleyerek istediğin ekrana taşı" data-icon="grip"></div>
-  <button class="dot barpin" id="barPin" title="Çubuğu sabitle" data-icon="pin"></button>
-  <button class="dot gamemode" id="gameBtn" title="Oyun modu" data-icon="game"></button>
-  <button class="dot space" id="spaceBtn" title="Şirket notlarına geç"></button>
-  <button class="dot search" id="searchBtn" title="Tüm notlarda ara (Ctrl+K)" data-icon="search"></button>
-  <button class="dot settings" id="settingsBtn" title="Ayarlar" data-icon="settings"></button>
-  <div class="tabs" id="tabs"></div>
-  <button class="dot add" id="addTab" title="Yeni sekme" data-icon="plus"></button>
-  <button class="dot quit" id="quitBtn" title="Sidenote'u kapat" data-icon="power"></button>
+<!-- Ekran kenarındaki ince ray: üzerine gelince panel açılır -->
+<nav class="rail hit" id="rail" aria-label="Sidenote">
+  <div class="rail-grip" id="grip" title="Sürükleyerek taşı (kenara yakın bırakınca yapışır)"><i></i><i></i><i></i></div>
+  <div class="rail-space" id="railSpace" aria-hidden="true"><i class="sp-me"></i><i class="sp-team"></i></div>
+  <div class="rail-sep" aria-hidden="true"></div>
+  <div class="rail-tabs" id="railTabs"></div>
 </nav>
 
-<section class="panel" id="panel">
-  <div class="panel-head">
-    <span class="swatch" id="pSwatch"></span>
-    <span class="space-badge" id="spaceBadge">Şirket</span>
-    <input class="panel-title" id="pTitle" maxlength="24" spellcheck="false">
-    <button class="icon-btn" id="pPin" title="Paneli açık tut" data-icon="pin"></button>
-    <button class="icon-btn" id="pMenu" title="Sekme seçenekleri" data-icon="more"></button>
-    <button class="icon-btn" id="pClose" title="Kapat (Esc)" data-icon="x"></button>
+<section class="panel" id="panel" aria-label="Not paneli">
+  <aside class="side" id="side">
+    <div class="side-notes">
+      <div class="space-seg" id="spaceSeg" role="group" aria-label="Not alanı">
+        <button data-space="personal" aria-pressed="true">Kişisel</button>
+        <button data-space="company" aria-pressed="false">Ekip<i class="st-dot" id="coDot"></i></button>
+      </div>
+      <div class="side-label" id="tabsLabel">SEKMELER</div>
+      <div class="side-list" id="tabs"></div>
+      <button class="side-row add" id="addTab"><span class="plus" data-icon="plus"></span><span>Yeni sekme</span></button>
+    </div>
+    <div class="side-settings">
+      <button class="side-row back" id="backBtn"><span data-icon="back"></span><span>Notlara dön</span></button>
+      <div class="side-label">AYARLAR</div>
+      <div class="side-list" id="secList"></div>
+    </div>
+    <div class="side-fill"></div>
+    <div class="side-online" id="online"></div>
+    <div class="side-bottom">
+      <button class="icon-btn" id="settingsBtn" title="Ayarlar" aria-label="Ayarlar" data-icon="sliders"></button>
+      <button class="icon-btn" id="gameBtn" title="Oyun modu" aria-label="Oyun modu" data-icon="game"></button>
+      <button class="icon-btn" id="moreBtn" title="Diğer" aria-label="Diğer" data-icon="more"></button>
+    </div>
+  </aside>
+
+  <div class="main" id="main">
+    <div class="main-notes">
+      <label class="search" id="searchBox">
+        <span class="s-ic" data-icon="search"></span>
+        <input id="searchInput" placeholder="Notlarda ara" spellcheck="false" aria-label="Notlarda ara">
+        <button class="s-clear" id="searchClear" title="Aramayı temizle" aria-label="Aramayı temizle" data-icon="x"></button>
+        <kbd>Ctrl K</kbd>
+      </label>
+      <div class="head" id="head">
+        <span class="swatch" id="pSwatch"></span>
+        <input class="panel-title" id="pTitle" maxlength="24" spellcheck="false" aria-label="Sekme adı">
+        <span class="space-badge" id="spaceBadge">EKİP</span>
+        <span class="p-count" id="pCount"></span>
+        <span class="fill"></span>
+        <button class="icon-btn" id="pMenu" title="Sekme seçenekleri" aria-label="Sekme seçenekleri" data-icon="more"></button>
+        <button class="icon-btn" id="pPin" title="Paneli açık tut" aria-label="Paneli açık tut" data-icon="pin"></button>
+        <button class="icon-btn" id="pClose" title="Kapat (Esc)" aria-label="Kapat" data-icon="x"></button>
+      </div>
+      <div class="composer" id="pTools">
+        <textarea id="composer" rows="1" placeholder="Bir şey yaz…" spellcheck="false" aria-label="Yeni not"></textarea>
+        <button class="icon-btn" id="newTask" title="Yapılacak listesi başlat" aria-label="Yapılacak listesi başlat" data-icon="list"></button>
+        <button class="icon-btn" id="newImage" title="Panodaki resmi ekle (ya da resmi buraya sürükle)" aria-label="Panodaki resmi ekle" data-icon="image"></button>
+      </div>
+      <div class="notes" id="notes"></div>
+    </div>
+    <div class="main-settings">
+      <div class="head">
+        <h1 class="set-title" id="setTitle">Görünüm</h1>
+        <span class="fill"></span>
+        <button class="icon-btn" id="setClose" title="Kapat (Esc)" aria-label="Kapat" data-icon="x"></button>
+      </div>
+      <div class="set-body" id="setBody"></div>
+    </div>
   </div>
-  <div class="search-box" id="searchBox"><input id="searchInput" placeholder="Tüm notlarda ara…" spellcheck="false"></div>
-  <div class="panel-tools" id="pTools">
-    <button class="new-note" id="newNote" data-icon="plus" data-label="Yeni not"></button>
-    <button class="new-note ghost" id="newTask" title="Yapılacak listesi" data-icon="check" data-label="Liste"></button>
-  </div>
-  <div class="notes" id="notes"></div>
 </section>
 
 <div class="menu hit" id="tabMenu">
-  <button class="item" data-act="rename">✎ Yeniden adlandır</button>
+  <button class="item" data-act="rename"><span data-icon="pencil"></span>Yeniden adlandır</button>
   <div class="label">Renk</div>
   <div class="colors" id="colorRow"></div>
   <div class="sep"></div>
-  <button class="item danger" data-act="delete">🗑 Sekmeyi sil</button>
+  <button class="item danger" data-act="delete"><span data-icon="trash"></span>Sekmeyi sil</button>
 </div>
-
-<div class="menu hit" id="settingsMenu"></div>
+<div class="menu hit" id="moreMenu"></div>
+<div class="menu hit" id="noteMenu"></div>
 
 <div class="modal-bg hit" id="modalBg"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>

@@ -1,6 +1,6 @@
-# Şirket notları için Firebase kurulumu
+# Ekip notları için Firebase kurulumu
 
-Şirket notları, ekibin ortak kullandığı ücretsiz bir Firebase veritabanında durur. Kurulumu yalnızca ekibi kuran kişi bir kez yapar. Diğer ekip üyeleri yalnızca bir kod yapıştırıp adını yazar; hesap açmak gerekmez.
+Ekip notları, ekibin ortak kullandığı ücretsiz bir Firebase veritabanında durur. Kurulumu yalnızca ekibi kuran kişi bir kez yapar. Diğer ekip üyeleri yalnızca bir kod yapıştırıp adını yazar; hesap açmak gerekmez.
 
 Ücretsiz plan (Spark) kredi kartı istemez. Aynı anda en fazla 100 bağlantıya izin verir; küçük bir ekip için yeterlidir.
 
@@ -26,30 +26,30 @@
 
 ## 4. Sidenote'ta ekibi kur
 
-1. Çubuğun üstündeki **kişi simgesine** bas. Simge **bina** simgesine dönüşür ve şirket sayfasına geçersin.
+1. Fareyi ekran kenarındaki ince Sidenote rayına getir; panel açılınca sol üstteki **Ekip** düğmesine bas.
 2. Kopyaladığın kodu kutuya yapıştır, adını yaz ve **Bağlan** düğmesine bas.
 3. Sidenote senin için gizli bir **ekip kodu** üretir. Bu kod `SN2:` ile başlar.
 
 ## 5. Ekip arkadaşlarını ekle
 
-1. **Ekip kodunu kopyala** düğmesine bas ve kodu arkadaşlarına gönder. Bu düğme boş panoda, kurulumdan hemen sonra çıkan bildirimde ve ⚙ → **Şirket notları** bölümünde var.
-2. Arkadaşların Sidenote'ta bina simgesine geçip kodu yapıştırır, adlarını yazar ve **Bağlan** der. Hepsi bu kadar.
+1. **Davet mesajını kopyala** düğmesine bas ve mesajı arkadaşlarına gönder; içinde indirme bağlantısı, kurulum adımları ve ekip kodu var. Bu düğme boş panoda, kurulumdan hemen sonra çıkan bildirimde ve Ayarlar › **Ekip** bölümünde var.
+2. Arkadaşların Sidenote'ta **Ekip** düğmesine basıp kodu yapıştırır, adlarını yazar ve **Bağlan** der. Hepsi bu kadar.
 
 ## Güvenlik: ekip kodu bir anahtardır
 
-- Ekip kodunu bilen herkes şirket notlarını okuyup değiştirebilir. Kodu yalnızca ekibinle, özel mesajla paylaş; herkese açık kanallara yazma.
+- Ekip kodunu bilen herkes ekip notlarını okuyup değiştirebilir. Kodu yalnızca ekibinle, özel mesajla paylaş; herkese açık kanallara yazma.
 - Kod tahmin edilemez (24 karakterlik rastgele anahtar). Kodu bilmeyen biri, veritabanındaki başka ekipleri listeleyemez.
 - Notların altındaki isimler doğrulanmaz; herkes adını kendisi yazar.
-- Biri ekipten ayrılırsa ya da kod yanlış yere giderse: ⚙ → **Bağlantıyı kaldır** de, Firebase kodunu yeniden yapıştırıp yeni bir ekip kur ve yeni kodu yalnızca kalanlara gönder. Eski ekibin notları Firebase'de durur; gerekirse Realtime Database → Data sekmesinden `teams` altındaki eski ekibi silebilirsin.
+- Biri ekipten ayrılırsa ya da kod yanlış yere giderse: Ayarlar › Ekip › **Bağlantıyı kaldır** de, Firebase kodunu yeniden yapıştırıp yeni bir ekip kur ve yeni kodu yalnızca kalanlara gönder. Eski ekibin notları Firebase'de durur; gerekirse Realtime Database → Data sekmesinden `teams` altındaki eski ekibi silebilirsin.
 
 ## Nasıl çalışır?
 
-- Biri bir şirket notu yazdığında, not birkaç saniye içinde herkesin ekranında görünür.
+- Biri bir ekip notu yazdığında, not birkaç saniye içinde herkesin ekranında görünür.
 - Biri bir notu düzenlerken not başkaları için kilitlenir ve üzerinde "Ahmet düzenliyor" yazar. Düzenleme bitince kilit kalkar. Uygulama kapanırsa kilit 75 saniye sonra kendiliğinden düşer.
 - Her notun altında son değiştiren kişinin adı ve zaman görünür.
-- İnternet giderse yazdıkların bilgisayarında bekler ve bağlantı gelince gönderilir. Her bilgisayar şirket notlarının bir kopyasını da saklar.
+- İnternet giderse yazdıkların bilgisayarında bekler ve bağlantı gelince gönderilir. Her bilgisayar ekip notlarının bir kopyasını da saklar.
 - Kişisel notlar hiçbir zaman Firebase'e gitmez; yalnızca senin bilgisayarında kalır.
-- Şimdilik şirket notlarına resim eklenemez ve şirket notları yapışkan not olarak ekrana alınamaz. Claude bağlantısı da yalnızca kişisel notları görür.
+- Şimdilik ekip notlarına resim eklenemez ve ekip notları yapışkan not olarak ekrana alınamaz. Claude bağlantısı da yalnızca kişisel notları görür.
 
 ## Sorun giderme
 

@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('api', {
   onCompanyData: cb => on('company:data', cb),
   onCompanyStatus: cb => on('company:status', cb),
   onCompanyLocks: cb => on('company:locks', cb),
+  onCompanyPresence: cb => on('company:presence', cb),
 
   quickAdd: (tabId, text) => ipcRenderer.send('quick:add', { tabId, text }),
   quickClose: () => ipcRenderer.send('quick:close'),

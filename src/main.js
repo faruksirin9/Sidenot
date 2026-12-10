@@ -28,8 +28,10 @@ if (!app.requestSingleInstanceLock()) {
 
 function start() {
   // ---------- sabitler ----------
-  const BAR_W = 64, PANEL_W = 360, GAP = 10, PAD = 10;
-  const WIN_W = PAD + BAR_W + GAP + PANEL_W + PAD;
+  // Ekran kenarındaki ince ray + yanında açılan iki sütunlu panel
+  const RAIL_W = 20, PANEL_W = 480, GAP = 8, PAD = 16, PANEL_H_MAX = 720;
+  const WIN_EDGE_W = RAIL_W + GAP + PANEL_W + PAD;            // ray ekran kenarına yaslı
+  const WIN_FLOAT_W = PAD + RAIL_W + GAP + PANEL_W + PAD;     // serbest konumda iki yanda da boşluk
   const SNAP_PX = 70;           // kenara bu kadar yakın bırakılırsa yapışır
   const BACKUP_KEEP = 7;
 
@@ -46,7 +48,7 @@ function start() {
     refs: [],
     stickies: [],
     panelPinned: true,
-    theme: 'paper',
+    theme: 'night',
     gameMode: false,
     fonts: { panelFamily: 'ui', panelSize: 14, stickyFamily: 'print', stickySize: 15 }
   };
@@ -153,12 +155,11 @@ function start() {
     const now = Date.now(), id = () => Math.random().toString(36).slice(2, 10);
     return {
       tabs: [
-        { id: id(), name: 'Unreal', color: '#f2b8d6', notes: [
-          { id: id(), text: 'Yapılacaklar\n[ ] Müşteri kuyruğunu test et\n[ ] Worker NPC animasyonu', pinned: true, t: now }
+        { id: id(), name: 'Başlangıç', color: '#D9BA7A', notes: [
+          { id: id(), text: 'Sidenote’a hoş geldin\n[ ] Üstteki kutuya bir şey yaz, Enter’a bas\n[ ] Bir notun üzerine gel: sabitle, kopyala ya da yapışkan not yap\n[ ] Ctrl+K ile tüm notlarda ara', pinned: true, t: now },
+          { id: id(), text: 'Rayı üstündeki tutamaçtan sürükleyip istediğin ekrana ya da kenara bırakabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: aç/kapat', pinned: false, t: now - 1000 }
         ] },
-        { id: id(), name: 'Notlar', color: '#f2d64b', notes: [
-          { id: id(), text: 'Hoş geldin! Çubuğu üstteki ⠿ tutamacından sürükleyip istediğin ekrana bırakabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: aç/kapat', pinned: false, t: now }
-        ] }
+        { id: id(), name: 'Notlar', color: '#86AED6', notes: [] }
       ],
       active: null
     };
@@ -206,35 +207,38 @@ function start() {
   function computeLayout() {
     const pos = settings.pos;
     const d = findDisplay(pos), wa = d.workArea;
-    // Üst kenar: yatay çubuk ekranın tepesinde, panel altına açılır
+    // Üst kenar: yatay ray ekranın tepesine yaslı, panel altına açılır
     if (pos.mode === 'top') {
-      const winW = Math.min(wa.width, 1000);
-      const winH = Math.min(wa.height, PAD + BAR_W + GAP + 640 + PAD);
+      const winW = Math.min(wa.width, PANEL_W + 2 * PAD);
+      const winH = Math.min(wa.height, RAIL_W + GAP + PANEL_H_MAX + PAD);
       const cx = wa.x + clamp(pos.xRatio, 0.04, 0.96) * wa.width;
       const winX = Math.round(clamp(cx - winW / 2, wa.x, wa.x + wa.width - winW));
       return {
         bounds: { x: winX, y: wa.y, width: winW, height: winH },
         side: 'bottom', mode: 'top',
-        barCenterX: Math.round(cx - winX), barCenterY: PAD + BAR_W / 2,
-        autoHide: settings.autoHide
+        barCenterX: Math.round(cx - winX), barCenterY: RAIL_W / 2,
+        railX: null, panelX: PAD, panelMaxH: PANEL_H_MAX
       };
     }
-    let barX;
-    if (pos.mode === 'left') barX = wa.x + PAD;
-    else if (pos.mode === 'right') barX = wa.x + wa.width - PAD - BAR_W;
-    else barX = wa.x + clamp(Math.round(pos.xRatio * wa.width), PAD, wa.width - BAR_W - PAD);
-
-    let side;
-    if (pos.mode === 'left') side = 'right';
-    else if (pos.mode === 'right') side = 'left';
-    else side = (barX - wa.x + BAR_W / 2) < wa.width / 2 ? 'right' : 'left';
-
+    // Sol / sağ kenar: ray ekran kenarına yaslı (fareyle kenara çarpınca bulunur), panel yanında
+    if (pos.mode === 'left' || pos.mode === 'right') {
+      const left = pos.mode === 'left';
+      return {
+        bounds: { x: left ? wa.x : wa.x + wa.width - WIN_EDGE_W, y: wa.y, width: WIN_EDGE_W, height: wa.height },
+        side: left ? 'right' : 'left', mode: pos.mode,
+        railX: left ? 0 : WIN_EDGE_W - RAIL_W, panelX: left ? RAIL_W + GAP : PAD, panelMaxH: PANEL_H_MAX,
+        barCenterY: Math.round(clamp(pos.yRatio, 0, 1) * wa.height)
+      };
+    }
+    // Serbest: ray sürüklenip bırakıldığı yerde, panel ekranın geniş tarafına açılır
+    const barX = wa.x + clamp(Math.round(pos.xRatio * wa.width), PAD, wa.width - RAIL_W - PAD);
+    const side = (barX - wa.x + RAIL_W / 2) < wa.width / 2 ? 'right' : 'left';
     const winX = side === 'right' ? barX - PAD : barX - PAD - PANEL_W - GAP;
     return {
-      bounds: { x: Math.round(winX), y: wa.y, width: WIN_W, height: wa.height },
-      side, mode: pos.mode,
-      barCenterY: Math.round(clamp(pos.yRatio, 0, 1) * wa.height),
-      autoHide: settings.autoHide
+      bounds: { x: Math.round(winX), y: wa.y, width: WIN_FLOAT_W, height: wa.height },
+      side, mode: 'float',
+      railX: side === 'right' ? PAD : PAD + PANEL_W + GAP, panelX: side === 'right' ? PAD + RAIL_W + GAP : PAD, panelMaxH: PANEL_H_MAX,
+      barCenterY: Math.round(clamp(pos.yRatio, 0, 1) * wa.height)
     };
   }
 
@@ -295,7 +299,7 @@ function start() {
     const wa = screen.getDisplayNearestPoint(pt).workArea;
     const w = 540, h = 240;
     const bounds = { x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + wa.height * 0.25), width: w, height: h };
-    const open = () => { quick.setBounds(bounds); quick.show(); quick.focus(); quick.webContents.send('quick:open', data); };
+    const open = () => { quick.setBounds(bounds); quick.show(); quick.focus(); quick.webContents.send('quick:open', data, normTheme(settings.theme)); };
     if (quick && !quick.isDestroyed()) return open();
     quick = new BrowserWindow({
       ...bounds, frame: false, transparent: true, backgroundColor: '#00000000',
@@ -317,7 +321,7 @@ function start() {
       });
       w.setIgnoreMouseEvents(true);
       const html = `<body style="margin:0;display:grid;place-items:center;height:100vh;background:transparent">
-        <div style="width:200px;height:200px;border-radius:40px;background:rgba(20,12,12,.88);color:#f2d64b;
+        <div style="width:200px;height:200px;border-radius:40px;background:rgba(30,34,43,.92);color:#E2B062;
         font:700 120px Segoe UI,sans-serif;display:grid;place-items:center">${i + 1}</div></body>`;
       w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
       w.once('ready-to-show', () => w.showInactive());
@@ -475,7 +479,7 @@ function start() {
       b = { width: 300, height: 300, x: Math.round(wa.x + wa.width / 2 - 150), y: Math.round(wa.y + wa.height / 2 - 150) };
     }
     const w = new BrowserWindow({
-      ...b, frame: false, backgroundColor: found.tab.color || '#f2d64b', alwaysOnTop: true, skipTaskbar: true,
+      ...b, frame: false, backgroundColor: /^#[0-9a-f]{6}$/i.test(found.tab.color || '') ? found.tab.color : '#D9BA7A', alwaysOnTop: true, skipTaskbar: true,
       resizable: true, minWidth: 180, minHeight: 110, minimizable: false, maximizable: false, fullscreenable: false,
       show: false, webPreferences: webPrefs
     });
@@ -697,6 +701,7 @@ function start() {
   company.on('data', d => toDock('company:data', d));
   company.on('status', st => toDock('company:status', companyPublic(st)));
   company.on('locks', l => toDock('company:locks', l));
+  company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
   // GitHub'dan derlenen kurulu sürümde app-update.yml depo bilgisini taşır → ekibe verilecek indirme bağlantısı
   let downloadUrlCache;
@@ -719,7 +724,7 @@ function start() {
     try { return await fn(...a); }
     catch (err) { return { error: err && err.userError ? err.message : 'Beklenmeyen hata: ' + (err && err.message) }; }
   };
-  ipcMain.handle('company:get', safe(async () => { setTimeout(() => company.emitData(), 0); return companyPublic(); }));
+  ipcMain.handle('company:get', safe(async () => { setTimeout(() => { company.emitData(); company.emitPresence(true); }, 0); return companyPublic(); }));
   const uErr = msg => Object.assign(new Error(msg), { userError: true });
   // Yapıştırılan metne göre:
   //   SN2:… ekip kodu      → o ekibe katıl (ad gerekir)
@@ -872,8 +877,7 @@ function start() {
         { label: 'Üst kenar', type: 'radio', checked: settings.pos.mode === 'top', click: () => moveToDisplay(cur, 'top') },
         { label: 'Serbest (sürükleyerek)', type: 'radio', checked: settings.pos.mode === 'float', enabled: settings.pos.mode === 'float' }
       ] },
-      { label: 'Oyun modu (çubuk geç açılır)', type: 'checkbox', checked: !!settings.gameMode, click: m => setSetting('gameMode', m.checked) },
-      { label: 'Kenarda otomatik gizle', type: 'checkbox', checked: settings.autoHide, click: m => setSetting('autoHide', m.checked) },
+      { label: 'Oyun modu (panel geç açılır)', type: 'checkbox', checked: !!settings.gameMode, click: m => setSetting('gameMode', m.checked) },
       { label: 'Windows açılışında başlat', type: 'checkbox', checked: openAtLogin, click: m => setSetting('openAtLogin', m.checked) },
       { label: `Açık resimleri kapat (${refWins.size})`, enabled: refWins.size > 0, click: () => [...refWins].forEach(w => w.close()) },
       { type: 'separator' },
@@ -903,10 +907,17 @@ function start() {
   }
 
   // ---------- ayarlar ve eylemler ----------
+  // Tema: gece (koyu), açık, sistem (Windows'un açık/koyu ayarını izler). Eski adlar: dark → gece, paper → açık
+  function normTheme(v) {
+    if (v === 'night' || v === 'dark') return 'night';
+    if (v === 'light' || v === 'paper') return 'light';
+    if (v === 'system') return 'system';
+    return 'night';
+  }
   function publicSettings() {
     return {
       panelPinned: settings.panelPinned !== false,
-      theme: settings.theme === 'dark' ? 'dark' : 'paper',
+      theme: normTheme(settings.theme),
       gameMode: !!settings.gameMode,
       fonts: { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) },
       autoHide: settings.autoHide,
@@ -936,7 +947,7 @@ function start() {
     } else if (key === 'gameMode') {
       settings.gameMode = !!value; saveSettings(); rebuildTray(); pushSettings(); return;
     } else if (key === 'theme') {
-      settings.theme = value === 'dark' ? 'dark' : 'paper'; saveSettings(); pushSettings(); return;
+      settings.theme = normTheme(value); saveSettings(); pushSettings(); return;
     } else if (key === 'claudeAccess') {
       setClaudeAccess(!!value); return;
     } else if (key === 'fonts') {
@@ -1111,13 +1122,18 @@ function start() {
   app.whenReady().then(() => {
     settings = { ...DEFAULT_SETTINGS, ...readJSON(settingsFile, {}) };
     settings.pos = { ...DEFAULT_SETTINGS.pos, ...(settings.pos || {}) };
+    // ilk kurulum: varsayılan klasörde not dosyası yok (taşınmış/bulut klasörüne hiç dokunma)
+    let firstRun = false; try { firstRun = !settings.dataDir && !fs.existsSync(notesFile()); } catch {}
     data = loadData();
     rev = data.rev || 0;
+    if (firstRun) saveDataNow();   // karşılama notları hemen yazılsın; panel yalnızca ilk açılışta kendiliğinden açılır
     dailyBackup();
     registerProtocol();
     cleanupImages();
 
     createDock();
+    // ilk açılışta paneli bir kez göster: ince rayı fark etmek kolay olmayabilir
+    if (firstRun) dock.webContents.once('did-finish-load', () => setTimeout(() => { if (dock && !dock.isDestroyed()) dock.webContents.send('dock:toggle'); }, 1200));
     if (settings.company && settings.company.databaseURL) company.configure(settings.company);
     initUpdater();
     if (isClaudeOn()) {

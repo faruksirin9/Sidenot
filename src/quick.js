@@ -8,15 +8,25 @@
     tabs.forEach(t => {
       const b = document.createElement('button');
       b.className = 'chip' + (t.id === sel ? ' on' : '');
-      b.style.background = t.color; b.textContent = t.name; b.tabIndex = -1;
+      const dot = document.createElement('i'); dot.style.background = window.KenarRender ? KenarRender.tone(t.color) : t.color;
+      b.append(dot, document.createTextNode(t.name)); b.tabIndex = -1;
       b.onclick = () => { sel = t.id; render(); ta.focus(); };
       chips.appendChild(b);
     });
-    const cur = tabs.find(t => t.id === sel);
-    ta.style.background = cur ? cur.color : '#f2d64b';
   }
 
-  window.api.onQuickOpen(data => {
+  // tema: panelle aynı (gece / açık / sistem)
+  const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+  let theme = 'night';
+  function applyTheme() {
+    const t = theme === 'system' ? (mq && !mq.matches ? 'light' : 'night') : (theme === 'light' ? 'light' : 'night');
+    document.body.classList.toggle('theme-light', t === 'light');
+    document.body.classList.toggle('theme-night', t === 'night');
+  }
+  if (mq && mq.addEventListener) mq.addEventListener('change', applyTheme);
+
+  window.api.onQuickOpen((data, th) => {
+    if (th) { theme = th; applyTheme(); }
     tabs = (data && data.tabs) || [];
     if (!tabs.find(t => t.id === sel)) sel = (data && tabs.find(t => t.id === data.active) ? data.active : (tabs[0] && tabs[0].id));
     ta.value = ''; render();

@@ -1,8 +1,8 @@
-// Sidenote — çubuk ve panel
+// Sidenote — ray ve panel (tasarım: Odak)
 (() => {
   Icons.hydrate();   // data-icon taşıyan butonlara SVG ikonları yerleştir (satır içi script CSP'ye takılır)
   const COLORS = KenarRender.PALETTE;
-  const onDark = c => KenarRender.isDark(c);
+  const tone = c => KenarRender.tone(c);   // eski canlı renkler yumuşak karşılığıyla görünür
   const TAB_MIME = 'application/x-kenar-tab';
   const $ = id => document.getElementById(id);
   const uid = () => Math.random().toString(36).slice(2, 10);
@@ -71,7 +71,7 @@
           companyMembers: async () => co.members,
           companyAddMember: async e => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) ? (co.members.push({ key: e, email: e }), co.members) : { error: 'Geçerli bir e-posta yaz.' }),
           companyRemoveMember: async k => (co.members = co.members.filter(m => m.key !== k)),
-          onCompanyData: cb => { co.cbs.data = cb; }, onCompanyStatus: cb => { co.cbs.status = cb; }, onCompanyLocks: cb => { co.cbs.locks = cb; }
+          onCompanyData: cb => { co.cbs.data = cb; }, onCompanyStatus: cb => { co.cbs.status = cb; }, onCompanyLocks: cb => { co.cbs.locks = cb; }, onCompanyPresence: cb => { co.cbs.presence = cb; }
         };
       })()
     };
@@ -79,24 +79,26 @@
 
   // ---------- durum ----------
   let state = { tabs: [], active: null };
-  // İki sayfa: kişisel notlar (bu bilgisayarda) ve şirket notları (Firebase, herkeste ortak)
+  // İki sayfa: kişisel notlar (bu bilgisayarda) ve ekip notları (Firebase, herkeste ortak)
   let space = 'personal';
   const spaces = { personal: state, company: { tabs: [], active: null } };
   let company = { status: 'unconfigured', configured: false, user: null, isOwner: false, pending: 0 };
-  let companyLocks = {};
+  let companyLocks = {}, presence = [];
   const isCompany = () => space === 'company';
   const companyLive = () => !!(company.user && ['online', 'offline', 'connecting'].includes(company.status));
   const companyReady = () => companyLive() && !!company.loaded;
   let settings = {};
-  let layout = { side: 'right', mode: 'left', barCenterY: 300, autoHide: true };
-  let expanded = false, panelOpen = false, pinned = false, searching = false, dragging = false;
-  let inside = false, lastInside = 0, ignoring = null, menuTabId = null;
+  let layout = { side: 'right', mode: 'left', barCenterY: 300 };
+  let panelOpen = false, pinned = false, searching = false, dragging = false;
+  let view = 'notes', section = 'look';   // panelde notlar mı, ayarlar mı (ve hangi bölüm)
+  let inside = false, onRail = false, lastInside = 0, ignoring = null, menuTabId = null;
   let editing = null;   // { note, tab, el } — o an metni düzenlenen not
   let busy = false;     // dosya seçme penceresi açıkken panel kapanmasın
 
-  const body = document.body, bar = $('bar'), handle = $('handle'), panel = $('panel'),
-        tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), settingsMenu = $('settingsMenu'),
-        modalBg = $('modalBg'), modal = $('modal');
+  const body = document.body, rail = $('rail'), panel = $('panel'), railTabs = $('railTabs'),
+        tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), moreMenu = $('moreMenu'), noteMenu = $('noteMenu'),
+        modalBg = $('modalBg'), modal = $('modal'), composer = $('composer'), searchInput = $('searchInput');
+  const MENUS = [tabMenu, moreMenu, noteMenu];
 
   const tabById = id => state.tabs.find(t => t.id === id);
   let saveT;
@@ -113,84 +115,70 @@
   const hasContent = n => !!(n.text.trim() || hasRefs(n));
 
   // ---------- yerleşim ----------
+  const PANEL_W = 480, RAIL_W = 20, GAP = 8;
   function applyClasses() {
-    body.classList.toggle('side-right', layout.side === 'right');
-    body.classList.toggle('side-left', layout.side === 'left');
     ['left', 'right', 'float', 'top'].forEach(m => body.classList.toggle('mode-' + m, layout.mode === m));
-    body.classList.toggle('autohide', !!layout.autoHide);
-    body.classList.toggle('collapsed', !expanded && !panelOpen);
+    body.classList.toggle('side-left', layout.side === 'left');
+    body.classList.toggle('side-right', layout.side !== 'left');
     body.classList.toggle('dragging', dragging);
+    body.classList.toggle('panel-open', panelOpen);
+    body.classList.toggle('searching', panelOpen && searching && view === 'notes');
     panel.classList.toggle('open', panelOpen);
     panel.classList.toggle('hit', panelOpen);
-    body.classList.toggle('panel-open', panelOpen && !searching);
-    // çubuk sabitleme: sabitliyken kenara küçülmez, sekme başlıkları hep görünür
-    const pinBtn = $('barPin');
-    pinBtn.classList.toggle('on', !layout.autoHide);
-    pinBtn.title = layout.autoHide ? 'Çubuğu sabitle (kenara küçülmesin, başlıklar hep görünsün)' : 'Sabitlemeyi kaldır (fare çekilince kenara küçülsün)';
+    panel.classList.toggle('view-settings', view === 'settings');
+    $('settingsBtn').classList.toggle('on', panelOpen && view === 'settings');
   }
 
   function position() {
-    const H = innerHeight, W = innerWidth, cy = layout.barCenterY;
+    const W = innerWidth, H = innerHeight, maxH = layout.panelMaxH || 720;
     if (layout.mode === 'top') {
-      // yatay çubuk tepede, panel altında; ikisi de çubuğun ortasına hizalı
-      const cx = layout.barCenterX || W / 2;
-      const bw = bar.offsetWidth;
-      bar.style.left = clamp(cx - bw / 2, 10, Math.max(10, W - bw - 10)) + 'px';
-      bar.style.top = '10px';
-      const top = 10 + bar.offsetHeight + 10;
-      const ph = Math.min(640, H - top - 10);
-      panel.style.height = ph + 'px';
-      panel.style.top = top + 'px';
-      panel.style.left = clamp(cx - 180, 10, Math.max(10, W - 370)) + 'px';
-      const hw = clamp(bw * 0.6, 140, 320);
-      handle.style.width = hw + 'px'; handle.style.height = '';
-      handle.style.left = clamp(cx - hw / 2, 10, W - hw - 10) + 'px'; handle.style.top = '';
+      // yatay ray tepede, panel altında; ikisi de rayın ortasına hizalı
+      const cx = layout.barCenterX || W / 2, rw = rail.offsetWidth;
+      rail.style.left = clamp(cx - rw / 2, 0, Math.max(0, W - rw)) + 'px';
+      rail.style.top = '0px';
+      const top = RAIL_W + GAP, ph = Math.max(320, Math.min(maxH, H - top - 12));
+      panel.style.top = top + 'px'; panel.style.height = ph + 'px';
+      panel.style.left = clamp(cx - PANEL_W / 2, 12, Math.max(12, W - PANEL_W - 12)) + 'px';
       return;
     }
-    bar.style.left = ''; panel.style.left = ''; handle.style.left = ''; handle.style.width = '';
-    const bh = bar.offsetHeight;
-    bar.style.top = clamp(cy - bh / 2, 10, Math.max(10, H - bh - 10)) + 'px';
-    const ph = Math.min(640, H - 20);
+    const railX = layout.railX != null ? layout.railX : 0;
+    const panelX = layout.panelX != null ? layout.panelX : railX + RAIL_W + GAP;
+    const cy = layout.barCenterY || H / 2, rh = rail.offsetHeight;
+    rail.style.left = railX + 'px';
+    rail.style.top = clamp(cy - rh / 2, 10, Math.max(10, H - rh - 10)) + 'px';
+    const ph = Math.max(320, Math.min(maxH, H - 20));
     panel.style.height = ph + 'px';
     panel.style.top = clamp(cy - ph / 2, 10, Math.max(10, H - ph - 10)) + 'px';
-    const hh = clamp(bh * 0.8, 110, 260);   // kenarda daha kolay fark edilsin
-    handle.style.height = hh + 'px';
-    handle.style.top = clamp(cy - hh / 2, 10, H - hh - 10) + 'px';
+    panel.style.left = panelX + 'px';
   }
 
   function refreshLayout() { applyClasses(); position(); }
 
-  // ---------- fare geçirgenliği ----------
+  // ---------- fare geçirgenliği ve açılış ----------
+  // Ray her zaman görünür; fare üzerinde kısa bir süre durunca panel açılır.
+  // Oyun modunda bu süre uzar ve panel açılana kadar tıklamalar alttaki oyuna geçer.
   function setIgnore(v) { if (v !== ignoring) { ignoring = v; api.setIgnore(v); } }
-  const overlayOpen = () => tabMenu.classList.contains('show') || settingsMenu.classList.contains('show') || modalBg.classList.contains('show');
-
-  // ---------- oyun modu ----------
-  // Açıkken çubuk, fare kenarda GAME_DELAY kadar bekleyince açılır; o zamana kadar
-  // tıklamalar alttaki oyuna geçer (kazara açılıp oyunu bölmesin).
-  const GAME_DELAY = 1500;
+  const overlayOpen = () => MENUS.some(m => m.classList.contains('show')) || modalBg.classList.contains('show');
+  const HOVER_OPEN = 280, GAME_DELAY = 1500;
   const gameMode = () => !!settings.gameMode;
   let armT = null;
   function disarm() { if (armT) { clearTimeout(armT); armT = null; } body.classList.remove('arming'); }
-  function armExpand() {
-    if (armT) return;
+  function armOpen() {
+    if (armT || panelOpen || dragging) return;
     body.classList.add('arming');
     armT = setTimeout(() => {
       armT = null; body.classList.remove('arming');
-      if (inside && !expanded) { expanded = true; lastInside = Date.now(); refreshLayout(); setIgnore(false); }
-    }, GAME_DELAY);
+      if (onRail && !panelOpen && !dragging) { openPanel(); setIgnore(false); }
+    }, gameMode() ? GAME_DELAY : HOVER_OPEN);
   }
 
   function updateInside(el) {
     inside = !!(el && el.closest && el.closest('.hit'));
-    if (inside) {
-      lastInside = Date.now();
-      if (!expanded && !panelOpen) {
-        if (gameMode()) armExpand();
-        else { expanded = true; refreshLayout(); }
-      }
-    } else disarm();
+    onRail = !!(el && el.closest && el.closest('#rail'));
+    if (inside) lastInside = Date.now();
+    if (onRail && !panelOpen) armOpen(); else if (!onRail) disarm();
     if (!dragging) {
-      const passThrough = gameMode() && !expanded && !panelOpen;
+      const passThrough = gameMode() && !panelOpen;
       setIgnore((passThrough || !inside) && !overlayOpen());
     }
   }
@@ -207,7 +195,6 @@
     const away = Date.now() - lastInside;
     if (overlayOpen()) return;
     if (panelOpen && !pinned && !document.hasFocus() && away > 900) closePanel();
-    if (expanded && !panelOpen && away > 450) { expanded = false; refreshLayout(); }
   }, 150);
 
   // input'a tıklanınca pencereyi odaklanabilir yap
@@ -221,11 +208,12 @@
   const grip = $('grip');
   grip.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    e.preventDefault();
-    hideMenus();
+    e.preventDefault(); e.stopPropagation();
+    hideMenus(); disarm();
+    if (panelOpen) closePanel();
     dragging = true; setIgnore(false); refreshLayout();
     grip.setPointerCapture(e.pointerId);
-    const r = bar.getBoundingClientRect();
+    const r = rail.getBoundingClientRect();
     api.dragStart({ x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
   });
   const endDrag = () => {
@@ -241,104 +229,127 @@
     tab.notes.forEach(n => { const st = KenarRender.taskStats(n.text); total += st.total; done += st.done; });
     return { total, done };
   }
+  const tabCount = tab => { const st = taskStats(tab); return st.total ? `${st.done}/${st.total}` : String(tab.notes.length || ''); };
+
+  function tabDropHandlers(b, tab) {
+    b.draggable = true;
+    b.ondragstart = e => { b.classList.add('dragging'); e.dataTransfer.setData(TAB_MIME, tab.id); e.dataTransfer.effectAllowed = 'move'; };
+    b.ondragend = () => b.classList.remove('dragging');
+    b.ondragover = e => { e.preventDefault(); b.classList.add('drop-target'); };
+    b.ondragleave = () => b.classList.remove('drop-target');
+    b.ondrop = e => {
+      e.preventDefault(); b.classList.remove('drop-target');
+      const fromId = e.dataTransfer.getData(TAB_MIME);
+      if (fromId) {
+        const from = state.tabs.findIndex(t => t.id === fromId), to = state.tabs.indexOf(tab);
+        if (from < 0 || from === to) return;
+        const [m] = state.tabs.splice(from, 1); state.tabs.splice(to, 0, m);
+        save(); renderTabs(); return;
+      }
+      const files = imageFiles(e.dataTransfer.files);
+      if (files.length) { addImageFiles(files, null, tab, null); return; }
+      const text = (e.dataTransfer.getData('text/plain') || '').trim();
+      if (text) { addNote(tab, text); toast(`“${tab.name}” sekmesine eklendi`); }
+    };
+  }
 
   function renderTabs() {
+    const showActive = !searching && view === 'notes';
+    // ray: her sekme küçük bir nokta
+    railTabs.innerHTML = '';
+    state.tabs.forEach(tab => {
+      const b = document.createElement('button');
+      if (state.active === tab.id) b.className = 'on';
+      b.title = tab.name; b.setAttribute('aria-label', tab.name);
+      const i = document.createElement('i'); i.style.background = tone(tab.color); b.appendChild(i);
+      b.onclick = () => openTab(tab.id);
+      b.oncontextmenu = e => { e.preventDefault(); openTabMenu(tab.id, e.clientX, e.clientY); };
+      railTabs.appendChild(b);
+    });
+    // panelin sol sütunu: ad + sayı
     tabsEl.innerHTML = '';
     state.tabs.forEach(tab => {
       const b = document.createElement('button');
-      b.className = 'tab' + (panelOpen && !searching && state.active === tab.id ? ' active' : '');
-      b.style.background = tab.color;
-      b.classList.toggle('on-dark', onDark(tab.color));
-      b.textContent = tab.name;
+      b.className = 'side-row' + (showActive && state.active === tab.id ? ' on' : '');
       b.title = tab.name;
-      b.draggable = true;
-      const st = taskStats(tab);
-      const label = st.total ? `${st.done}/${st.total}` : (tab.notes.length || '');
-      if (label !== '') { const c = document.createElement('span'); c.className = 'count'; c.textContent = label; b.appendChild(c); }
-      b.onclick = () => toggleTab(tab.id);
+      b.innerHTML = '<i class="dot"></i><span class="name"></span><span class="cnt"></span>';
+      b.querySelector('.dot').style.background = tone(tab.color);
+      b.querySelector('.name').textContent = tab.name;
+      b.querySelector('.cnt').textContent = tabCount(tab);
+      b.onclick = () => openTab(tab.id);
       b.oncontextmenu = e => { e.preventDefault(); openTabMenu(tab.id, e.clientX, e.clientY); };
-      b.ondragstart = e => { b.classList.add('dragging'); e.dataTransfer.setData(TAB_MIME, tab.id); e.dataTransfer.effectAllowed = 'move'; };
-      b.ondragend = () => b.classList.remove('dragging');
-      b.ondragover = e => { e.preventDefault(); b.classList.add('drop-target'); };
-      b.ondragleave = () => b.classList.remove('drop-target');
-      b.ondrop = e => {
-        e.preventDefault(); b.classList.remove('drop-target');
-        const fromId = e.dataTransfer.getData(TAB_MIME);
-        if (fromId) {
-          const from = state.tabs.findIndex(t => t.id === fromId), to = state.tabs.indexOf(tab);
-          if (from < 0 || from === to) return;
-          const [m] = state.tabs.splice(from, 1); state.tabs.splice(to, 0, m);
-          save(); renderTabs(); return;
-        }
-        const files = imageFiles(e.dataTransfer.files);
-        if (files.length) { addImageFiles(files, null, tab, null); return; }
-        const text = (e.dataTransfer.getData('text/plain') || '').trim();
-        if (text) { addNote(tab, text); toast(`“${tab.name}” sekmesine eklendi`); }
-      };
+      tabDropHandlers(b, tab);
       tabsEl.appendChild(b);
-    });
-    // gizliyken görünen ince çizgi: sekme renklerinden oluşur
-    handle.innerHTML = '';
-    (state.tabs.length ? state.tabs : [{ color: '#e8e2dc' }]).forEach(t => {
-      const s = document.createElement('span'); s.style.background = t.color; handle.appendChild(s);
     });
     position();
   }
 
-  function toggleTab(id) {
-    if (panelOpen && state.active === id && !searching) { closePanel(); return; }
-    searching = false; state.active = id; save(); openPanel();
+  function openTab(id) {
+    searching = false; searchInput.value = ''; view = 'notes';
+    state.active = id; save();
+    if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
-  function openPanel() { panelOpen = true; expanded = true; lastInside = Date.now(); renderPanel(); renderTabs(); refreshLayout(); }
+  function openPanel() { panelOpen = true; lastInside = Date.now(); disarm(); renderPanel(); renderTabs(); refreshLayout(); }
   function closePanel() {
     if (!panelOpen) return;
-    panelOpen = false; searching = false; hideMenus();
+    const a = document.activeElement;
+    if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
+    panelOpen = false; searching = false; searchInput.value = ''; view = 'notes';
+    hideMenus(); closeModal();
     if (document.hasFocus()) api.release();
     renderTabs(); refreshLayout();
   }
 
   // ---------- panel ----------
+  const noteCountText = tab => (tab.notes.length ? tab.notes.length + ' not' : '');
   function renderPanel() {
-    $('searchBox').classList.toggle('show', searching);
-    $('pTools').style.display = searching ? 'none' : 'flex';
-    $('pMenu').style.display = searching ? 'none' : 'grid';
+    applyClasses();
+    if (view === 'settings') { body.classList.remove('gated'); renderSettings(); return; }
     $('pPin').classList.toggle('on', pinned);
+    $('pPin').title = pinned ? 'Panel açık kalıyor (kapatmak için ✕ ya da Esc)' : 'Paneli açık tut';
+    composer.placeholder = isCompany() ? 'Ekibe not yaz…' : 'Bir şey yaz…';
+    const gated = isCompany() && !companyReady();
+    body.classList.toggle('gated', gated);
+    if (gated) { renderCompanyGate(); return; }
+    if (searching) { renderSearch(); return; }
     const title = $('pTitle');
-    if (searching) {
-      title.value = 'Ara'; title.readOnly = true;
-      $('pSwatch').style.background = '#f3c3c3';
-      renderSearch(); return;
-    }
-    if (isCompany() && !companyReady()) { renderCompanyGate(); return; }
     let tab = tabById(state.active);
+    if (!tab) { tab = state.tabs[0]; if (tab) state.active = tab.id; }
     if (!tab) {
-      tab = state.tabs[0];
-      if (!tab) {
-        if (!isCompany()) { closePanel(); return; }
-        // şirket panosu boş: ilk sekmeyi açmaya davet et
-        title.value = 'Şirket notları'; title.readOnly = true; $('pSwatch').style.background = '#7c9cff';
-        $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
-        notesEl.innerHTML = '<div class="empty">Şirket panosunda henüz sekme yok.<br>Çubuktaki <b>+</b> ile ilk sekmeyi aç; herkes görecek.</div>';
-        if (company.code) {
-          const cb = document.createElement('button'); cb.className = 'btn share-code';
-          cb.textContent = company.keyMode ? 'Davet mesajını kopyala' : 'Ekip kodunu kopyala';
-          cb.title = 'Arkadaşlarına gönder; indirme bağlantısı ve ekip kodu içinde';
-          cb.onclick = () => copyText(company.keyMode ? inviteText() : company.code);
-          notesEl.querySelector('.empty').appendChild(cb);
-        }
-        return;
+      title.value = isCompany() ? 'Ekip notları' : 'Notlar'; title.readOnly = true;
+      $('pSwatch').style.background = 'var(--muted)'; $('pCount').textContent = '';
+      $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
+      notesEl.innerHTML = '';
+      const e = document.createElement('div'); e.className = 'empty';
+      e.innerHTML = isCompany() ? '<b>Ekip panosu boş.</b><br>İlk sekmeyi aç; ekipteki herkes görecek.' : '<b>Henüz sekme yok.</b><br>İlk sekmeni oluşturarak başla.';
+      const b = document.createElement('button'); b.className = 'btn primary'; b.textContent = 'Yeni sekme'; b.onclick = () => addTabDialog();
+      e.append(document.createElement('br'), b);
+      if (isCompany() && company.code) {
+        const c = document.createElement('button'); c.className = 'btn share-code';
+        c.textContent = company.keyMode ? 'Davet mesajını kopyala' : 'Ekip kodunu kopyala';
+        c.title = 'Arkadaşlarına gönder; indirme bağlantısı ve ekip kodu içinde';
+        c.style.marginLeft = '8px';
+        c.onclick = () => copyText(company.keyMode ? inviteText() : company.code);
+        e.appendChild(c);
       }
-      state.active = tab.id;
+      notesEl.appendChild(e);
+      return;
     }
+    $('pTools').style.display = ''; $('pMenu').style.display = '';
     title.readOnly = false;
     if (document.activeElement !== title) title.value = tab.name;
-    $('pSwatch').style.background = tab.color;
-    $('newNote').style.background = tab.color;
-    $('newNote').classList.toggle('on-dark', onDark(tab.color));
+    $('pSwatch').style.background = tone(tab.color);
+    $('pCount').textContent = noteCountText(tab);
     notesEl.innerHTML = '';
-    if (!tab.notes.length) { notesEl.innerHTML = '<div class="empty">Bu sekmede henüz not yok.<br>“+ Yeni not” ile başla ya da buraya metin sürükle.</div>'; return; }
+    if (!tab.notes.length) {
+      notesEl.innerHTML = isCompany()
+        ? '<div class="empty">Bu sekmede henüz not yok.<br>Yukarıya yazıp <b>Enter</b>’a bas; ekipteki herkes anında görür.</div>'
+        : '<div class="empty">Bu sekmede henüz not yok.<br>Yukarıya yazıp <b>Enter</b>’a bas ya da buraya metin veya resim sürükle.</div>';
+      return;
+    }
     sorted(tab.notes).forEach(n => notesEl.appendChild(noteEl(n, tab)));
   }
+  const refreshNotes = () => { if (view !== 'notes') return; searching ? renderSearch() : renderPanel(); };
 
   const sorted = notes => [...notes].sort((a, b) => (b.pinned - a.pinned) || (b.t - a.t));
 
@@ -362,6 +373,7 @@
         if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor, birazdan tekrar dene'); renderPanel(); return; }
         note.text = txt; save(); renderTabs();
         const b = el.querySelector('.note-body'); if (b) b.replaceWith(renderBody(note, tab, el));
+        const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
       },
       openLink: url => api.openLink(url),
       copy: txt => copyText(txt)
@@ -372,10 +384,10 @@
   function inviteText() {
     const link = company.downloadUrl;
     return [
-      'Sidenote şirket notlarına davetlisin.',
+      'Sidenote ekip notlarına davetlisin.',
       link ? `1) İndir ve kur: ${link}` : '1) Sidenote kurulum dosyasını benden iste ve kur.',
       '   Windows uyarı verirse: Ek bilgi → Yine de çalıştır.',
-      '2) Sidenote çubuğunun üstündeki kişi simgesine bas.',
+      '2) Ekranın kenarındaki ince Sidenote rayına gel; panel açılınca sol üstteki Ekip düğmesine bas.',
       '3) Aşağıdaki kodu yapıştır, adını yaz ve Bağlan de:',
       company.code || ''
     ].join('\n');
@@ -427,54 +439,109 @@
     };
     ta.onblur = () => {
       if (editing && editing.note === note) editing = null;
+      el.classList.remove('editing');
       if (lockId) setTimeout(() => api.companyUnlock(lockId), 300);   // kayıt gittikten sonra kilidi bırak
       const cleaned = KenarRender.dropEmptyTasks(note.text);
       if (cleaned !== note.text) { note.text = cleaned; save(); }
       if (!hasContent(note)) { tab.notes = tab.notes.filter(n => n !== note); save(); renderPanel(); renderTabs(); return; }
       ta.replaceWith(renderBody(note, tab, el)); renderTabs();
-      const st = el.querySelector('.stamp'); if (st) { st.textContent = fmt(note.t); st.dataset.t = note.t; }
+      const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
     };
-    old.replaceWith(ta);
+    old.replaceWith(ta); el.classList.add('editing');
     editing = { note, tab, el };
     ta.focus();
     requestAnimationFrame(() => { grow(); focusEl(ta).then(() => { const pos = caretPos == null ? ta.value.length : caretPos; ta.selectionStart = ta.selectionEnd = pos; }); });
   }
 
+
+  // ---------- not kartı ----------
+  function fillMeta(meta, note) {
+    meta.textContent = '';
+    if (isCompany() && note.by) { const b = document.createElement('b'); b.textContent = note.by; meta.append(b, ' · '); }
+    const st = document.createElement('span'); st.className = 'stamp'; st.dataset.t = note.t; st.textContent = fmt(note.t);
+    meta.appendChild(st);
+    const s = KenarRender.taskStats(note.text);
+    if (s.total) meta.append(` · ${s.done}/${s.total} tamam`);
+  }
+
   function noteEl(note, tab, showCat) {
     const el = document.createElement('div');
     el.className = 'note' + (note.pinned ? ' pinned' : '');
-    el.style.background = tab.color;
-    el.classList.toggle('on-dark', onDark(tab.color));
-    if (showCat) { const h = document.createElement('div'); h.className = 'hit-cat'; h.textContent = tab.name; el.appendChild(h); }
-    el.appendChild(renderBody(note, tab, el));
     el._note = note; el._tab = tab;
-    if (hasRefs(note)) el.appendChild(refsEl(note, tab, el));
-    const foot = document.createElement('div'); foot.className = 'note-foot';
-    const stamp = document.createElement('span'); stamp.className = 'stamp'; stamp.textContent = fmt(note.t); stamp.dataset.t = note.t;
-    if (isCompany() && note.by) {
-      const who = document.createElement('span'); who.className = 'author'; who.textContent = note.by + ' · ';
-      foot.appendChild(who);
+    if (showCat) {
+      const h = document.createElement('div'); h.className = 'hit-cat';
+      const d = document.createElement('i'); d.style.background = tone(tab.color);
+      h.append(d, tab.name); el.appendChild(h);
+    } else if (note.pinned) {
+      const p = document.createElement('div'); p.className = 'pin-label'; p.innerHTML = Icons.svg('pin') + 'SABİT'; el.appendChild(p);
     }
     if (lockedBy(note)) {
       el.classList.add('locked');
-      const lk = document.createElement('span'); lk.className = 'lock-badge'; lk.textContent = '✎ ' + lockedBy(note) + ' düzenliyor';
+      const lk = document.createElement('div'); lk.className = 'lock-badge'; lk.innerHTML = Icons.svg('pencil');
+      lk.append(lockedBy(note) + ' düzenliyor…');
       el.appendChild(lk);
     }
+    el.appendChild(renderBody(note, tab, el));
+    if (hasRefs(note)) el.appendChild(refsEl(note, tab, el));
+    const foot = document.createElement('div'); foot.className = 'note-foot';
+    const meta = document.createElement('div'); meta.className = 'note-meta';
+    fillMeta(meta, note);
     const acts = document.createElement('div'); acts.className = 'note-actions';
-    const mk = (icon, tip, fn, cls = '') => { const b = document.createElement('button'); b.innerHTML = Icons.svg(icon); b.title = tip; if (cls) b.className = cls; b.onmousedown = e => e.preventDefault(); b.onclick = e => { e.stopPropagation(); fn(e); }; acts.appendChild(b); };
-    if (!isCompany()) mk('image', 'Panodaki resmi yapıştır', () => pasteFromClipboard(note, tab, el));
-    mk('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
-    if (!isCompany()) mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id); if (!window.api) toast('Not ayrı pencerede açılır'); });
-    mk('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'En üste sabitle', () => { note.pinned = !note.pinned; save(); searching ? renderSearch() : renderPanel(); }, note.pinned ? 'on' : '');
+    acts.setAttribute('role', 'toolbar'); acts.setAttribute('aria-label', 'Not işlemleri');
+    const mk = (icon, tip, fn, cls = '') => {
+      const b = document.createElement('button'); b.innerHTML = Icons.svg(icon); b.title = tip; b.setAttribute('aria-label', tip);
+      if (cls) b.className = cls;
+      b.onmousedown = e => e.preventDefault();
+      b.onclick = e => { e.stopPropagation(); fn(e); };
+      acts.appendChild(b); return b;
+    };
+    mk('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'En üste sabitle', () => { note.pinned = !note.pinned; save(); refreshNotes(); }, note.pinned ? 'on' : '');
     mk('copy', 'Metni kopyala', () => copyText(note.text));
-    mk('trash', 'Sil', () => {
-      if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
-      const idx = tab.notes.indexOf(note);
-      tab.notes.splice(idx, 1); save(); searching ? renderSearch() : renderPanel(); renderTabs();
-      toast('Not silindi', 'Geri al', () => { tab.notes.splice(idx, 0, note); save(); renderPanel(); renderTabs(); });
-    });
-    foot.append(stamp, acts); el.appendChild(foot);
+    if (!isCompany()) mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id); if (!window.api) toast('Not ayrı pencerede açılır'); });
+    mk('more', 'Diğer: kod bloğu, resim, taşı, sil', e => openNoteMenu(note, tab, el, e.currentTarget));
+    foot.append(meta, acts); el.appendChild(foot);
     return el;
+  }
+
+  function openNoteMenu(note, tab, el, anchor) {
+    hideMenus();
+    noteMenu.innerHTML = '';
+    const item = (icon, label, fn, cls = '') => {
+      const b = document.createElement('button'); b.className = 'item' + (cls ? ' ' + cls : '');
+      b.innerHTML = Icons.svg(icon); b.append(label);
+      b.onclick = () => { hideMenus(); fn(); };
+      noteMenu.appendChild(b);
+    };
+    item('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
+    if (!isCompany()) item('image', 'Panodaki resmi ekle', () => pasteFromClipboard(note, tab, el));
+    const others = state.tabs.filter(t => t !== tab);
+    if (others.length) {
+      const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Başka sekmeye taşı'; noteMenu.appendChild(lb);
+      others.slice(0, 8).forEach(t => {
+        const b = document.createElement('button'); b.className = 'item';
+        const d = document.createElement('i'); Object.assign(d.style, { width: '8px', height: '8px', borderRadius: '50%', background: tone(t.color), flexShrink: '0', margin: '0 4px' });
+        b.append(d, t.name);
+        b.onclick = () => { hideMenus(); moveNote(note, tab, t); };
+        noteMenu.appendChild(b);
+      });
+    }
+    const sep = document.createElement('div'); sep.className = 'sep'; noteMenu.appendChild(sep);
+    item('trash', 'Notu sil', () => deleteNote(note, tab), 'danger');
+    const acts = el.querySelector('.note-actions'); if (acts) acts.classList.add('keep');
+    const r = anchor.getBoundingClientRect();
+    place(noteMenu, r.right - 210, r.bottom + 4);
+    if (noteMenu.getBoundingClientRect().bottom > innerHeight - 8) place(noteMenu, r.right - 210, r.top - noteMenu.offsetHeight - 4);
+  }
+  function moveNote(note, from, to) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    from.notes = from.notes.filter(n => n !== note); to.notes.push(note); save(); refreshNotes(); renderTabs();
+    toast(`“${to.name}” sekmesine taşındı`, 'Geri al', () => { to.notes = to.notes.filter(n => n !== note); from.notes.push(note); save(); refreshNotes(); renderTabs(); });
+  }
+  function deleteNote(note, tab) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    const idx = tab.notes.indexOf(note); if (idx < 0) return;
+    tab.notes.splice(idx, 1); save(); refreshNotes(); renderTabs();
+    toast('Not silindi', 'Geri al', () => { tab.notes.splice(idx, 0, note); save(); refreshNotes(); renderTabs(); });
   }
 
   function addCodeBlock(note, tab, el) {
@@ -495,14 +562,14 @@
     editNote(note, tab, el, prefix.length + 4);
   }
 
+
   function addNote(tab, text = '', edit = false) {
     const n = { id: uid(), text, pinned: false, t: Date.now() };
     tab.notes.push(n); save();
-    if (panelOpen && !searching && state.active === tab.id) {
+    if (panelOpen && !searching && view === 'notes' && state.active === tab.id) {
       renderPanel();
       if (edit) {
-        // yeni not, sabitlenmiş notların hemen altında durur
-        const target = notesEl.querySelectorAll('.note')[tab.notes.filter(x => x.pinned).length];
+        const target = [...notesEl.querySelectorAll('.note')].find(x => x._note === n);
         if (target) editNote(n, tab, target);
       }
     }
@@ -510,8 +577,30 @@
     return n;
   }
 
-  $('newNote').onclick = () => { const t = tabById(state.active); if (t) addNote(t, '', true); };
-  $('newTask').onclick = () => { const t = tabById(state.active); if (t) addNote(t, '[ ] ', true); };
+  // ---------- yazma kutusu: yaz, Enter → not ----------
+  function growComposer() { composer.style.height = 'auto'; composer.style.height = Math.min(160, composer.scrollHeight) + 'px'; }
+  composer.addEventListener('input', growComposer);
+  composer.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitComposer(); }
+    else if (e.key === 'Escape') { if (composer.value) { e.stopPropagation(); composer.value = ''; growComposer(); } else composer.blur(); }   // boşken Esc paneli kapatır
+  });
+  function submitComposer() {
+    const text = composer.value.replace(/\s+$/, '').replace(/^\s*\n/, '');
+    if (!text.trim()) return;
+    const tab = tabById(state.active); if (!tab) return;
+    addNote(tab, text);
+    composer.value = ''; growComposer();
+    notesEl.scrollTop = 0;
+  }
+  $('newTask').onclick = () => {
+    const t = tabById(state.active); if (!t) return;
+    const v = composer.value.trim();
+    if (v) {
+      addNote(t, v.split('\n').map(l => l.trim()).filter(Boolean).map(l => (TASK_RE.test(l) ? l : '[ ] ' + l)).join('\n'));
+      composer.value = ''; growComposer();
+    } else addNote(t, '[ ] ', true);
+  };
+  $('newImage').onclick = () => { const t = tabById(state.active); if (t) pasteFromClipboard(null, t, null); };
 
   // panele metin sürükle-bırak
   notesEl.addEventListener('dragover', e => { if (!searching && !e.dataTransfer.types.includes(TAB_MIME)) { e.preventDefault(); notesEl.classList.add('drop'); } });
@@ -537,7 +626,7 @@
   const sizeOf = n => (n.size >= 0 && n.size < SIZES.length) ? n.size : 1;
 
   async function addImageFiles(files, note, tab, el) {
-    if (isCompany()) { toast('Şirket notlarına şimdilik resim eklenemiyor'); return; }
+    if (isCompany()) { toast('Ekip notlarına şimdilik resim eklenemiyor'); return; }
     busy = true;
     try {
       const names = [];
@@ -563,7 +652,7 @@
   }
 
   async function pasteFromClipboard(note, tab, el) {
-    if (isCompany()) { toast('Şirket notlarına şimdilik resim eklenemiyor'); return; }
+    if (isCompany()) { toast('Ekip notlarına şimdilik resim eklenemiyor'); return; }
     busy = true;
     try {
       const n = await api.clipboardImage();
@@ -641,42 +730,61 @@
     else { const tab = tabById(state.active); if (tab) addImageFiles(files, null, tab, null); }
   });
 
-  function renderSearch() {
-    const q = $('searchInput').value.trim().toLocaleLowerCase('tr');
-    notesEl.innerHTML = '';
-    if (!q) { notesEl.innerHTML = `<div class="empty">${isCompany() ? 'Şirket notlarında' : 'Tüm sekmelerdeki notlarda'} aramak için yaz.</div>`; return; }
-    let hits = 0;
-    state.tabs.forEach(tab => sorted(tab.notes).forEach(n => {
-      const hay = n.text.toLocaleLowerCase('tr');
-      if (hay.includes(q)) { notesEl.appendChild(noteEl(n, tab, true)); hits++; }
-    }));
-    if (!hits) notesEl.innerHTML = '<div class="empty">Sonuç bulunamadı.</div>';
-  }
-  function openSearch() {
-    searching = true; openPanel();
-    setTimeout(() => focusEl($('searchInput')), 50);
-  }
-  $('searchBtn').onclick = () => (searching && panelOpen) ? closePanel() : openSearch();
-  $('searchInput').oninput = renderSearch;
 
+  // ---------- arama ----------
+  function renderSearch() {
+    const q = searchInput.value.trim().toLocaleLowerCase('tr');
+    notesEl.innerHTML = '';
+    let hits = 0;
+    const frag = document.createDocumentFragment();
+    state.tabs.forEach(tab => sorted(tab.notes).forEach(n => {
+      if (n.text.toLocaleLowerCase('tr').includes(q)) { frag.appendChild(noteEl(n, tab, true)); hits++; }
+    }));
+    const h = document.createElement('div'); h.className = hits ? 'results-head' : 'empty';
+    h.textContent = hits ? `${hits} sonuç · ${isCompany() ? 'ekip notlarında' : 'tüm sekmelerde'}` : 'Sonuç bulunamadı.';
+    notesEl.append(h, frag);
+  }
+  function setSearch(q) {
+    searching = !!String(q).trim();
+    applyClasses(); renderTabs();
+    searching ? renderSearch() : renderPanel();
+  }
+  searchInput.addEventListener('input', () => setSearch(searchInput.value));
+  searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { if (searchInput.value) { e.stopPropagation(); searchInput.value = ''; setSearch(''); } else searchInput.blur(); }
+  });
+  $('searchClear').onclick = e => { e.preventDefault(); searchInput.value = ''; setSearch(''); searchInput.focus(); };
+  function openSearch() {
+    view = 'notes';
+    if (!panelOpen) openPanel(); else { renderPanel(); refreshLayout(); }
+    setTimeout(() => focusEl(searchInput).then(() => searchInput.select()), 30);
+  }
+
+  // ---------- başlık ----------
   $('pTitle').oninput = e => { const t = tabById(state.active); if (!t || searching) return; t.name = e.target.value || 'Sekme'; save(); renderTabs(); };
-  $('pTitle').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+  $('pTitle').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } };
   $('pClose').onclick = closePanel;
-  $('pPin').onclick = () => {
-    pinned = !pinned; $('pPin').classList.toggle('on', pinned);
+  $('setClose').onclick = closePanel;
+  function setPinned(v) {
+    pinned = !!v; settings.panelPinned = pinned;
     api.setSetting('panelPinned', pinned);
-    toast(pinned ? 'Panel açık kalacak (✕ ile kapanır)' : 'Panel fare çekilince kapanacak');
-  };
-  $('pMenu').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); openTabMenu(state.active, r.left - 190, r.bottom + 6); };
+    $('pPin').classList.toggle('on', pinned);
+    toast(pinned ? 'Panel açık kalacak (✕ ya da Esc ile kapanır)' : 'Panel fare çekilince kapanacak');
+  }
+  $('pPin').onclick = () => setPinned(!pinned);
+  $('pMenu').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); openTabMenu(state.active, r.right - 222, r.bottom + 6); };
 
   // ---------- menüler ----------
   function place(menu, x, y) {
     menu.classList.add('show'); setIgnore(false);
     const w = menu.offsetWidth, h = menu.offsetHeight;
-    menu.style.left = clamp(x, 6, innerWidth - w - 6) + 'px';
-    menu.style.top = clamp(y, 6, innerHeight - h - 6) + 'px';
+    menu.style.left = clamp(x, 6, Math.max(6, innerWidth - w - 6)) + 'px';
+    menu.style.top = clamp(y, 6, Math.max(6, innerHeight - h - 6)) + 'px';
   }
-  function hideMenus() { tabMenu.classList.remove('show'); settingsMenu.classList.remove('show'); }
+  function hideMenus() {
+    MENUS.forEach(m => m.classList.remove('show'));
+    document.querySelectorAll('.note-actions.keep').forEach(a => a.classList.remove('keep'));
+  }
 
   function openTabMenu(id, x, y) {
     hideMenus(); menuTabId = id;
@@ -685,17 +793,17 @@
     const apply = c => { tab.color = c; save(); renderTabs(); if (panelOpen && !searching && state.active === tab.id) renderPanel(); };
     COLORS.forEach(c => {
       const s = document.createElement('span'); s.style.background = c; s.title = c;
-      if (c.toLowerCase() === String(tab.color).toLowerCase()) s.className = 'sel';
+      if (c.toLowerCase() === tone(tab.color).toLowerCase()) s.className = 'sel';
       s.onclick = () => { apply(c); hideMenus(); };
       row.appendChild(s);
     });
     // özel renk: istediğin rengi seç
     const custom = document.createElement('label');
-    custom.className = 'custom' + (COLORS.some(c => c.toLowerCase() === String(tab.color).toLowerCase()) ? '' : ' sel');
+    custom.className = 'custom' + (COLORS.some(c => c.toLowerCase() === tone(tab.color).toLowerCase()) ? '' : ' sel');
     custom.title = 'Özel renk seç';
-    if (!custom.classList.contains('sel')) custom.style.setProperty('--cur', 'transparent'); else custom.style.setProperty('--cur', tab.color);
+    if (!custom.classList.contains('sel')) custom.style.setProperty('--cur', 'transparent'); else custom.style.setProperty('--cur', tone(tab.color));
     const inp = document.createElement('input'); inp.type = 'color';
-    inp.value = /^#[0-9a-f]{6}$/i.test(tab.color) ? tab.color : '#f2b8d6';
+    inp.value = /^#[0-9a-f]{6}$/i.test(tone(tab.color)) ? tone(tab.color) : COLORS[0];
     let liveT;
     inp.addEventListener('mousedown', () => { busy = true; });
     inp.addEventListener('input', () => { clearTimeout(liveT); liveT = setTimeout(() => apply(inp.value), 60); });
@@ -709,161 +817,248 @@
     const act = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act; if (!act) return;
     const tab = tabById(menuTabId); hideMenus(); if (!tab) return;
     if (act === 'rename') askName('Sekmeyi yeniden adlandır', tab.name, v => { tab.name = v; save(); renderTabs(); if (panelOpen) renderPanel(); });
-    if (act === 'delete') confirmBox(`“${tab.name}” sekmesi ve içindeki ${tab.notes.length} not silinsin mi?${isCompany() ? ' Şirket sekmesi olduğu için herkesten silinir.' : ''}`, () => {
-      const idx = state.tabs.indexOf(tab), wasActive = state.active === tab.id;
-      state.tabs = state.tabs.filter(t => t !== tab);
-      if (wasActive) { state.active = state.tabs[0] ? state.tabs[0].id : null; if (!state.active) closePanel(); else if (panelOpen) renderPanel(); }
-      save(); renderTabs();
-      toast(`“${tab.name}” silindi`, 'Geri al', () => {
-        state.tabs.splice(Math.min(idx, state.tabs.length), 0, tab);
-        if (wasActive) state.active = tab.id;
-        save(); renderTabs();
-        if (wasActive) openPanel(); else if (panelOpen) renderPanel();
-      }, 8000);
-    });
+    if (act === 'delete') {
+      // boş sekme sorusuz silinir (geri alınabilir); dolu sekmede önce sorulur
+      if (!tab.notes.length) deleteTab(tab);
+      else confirmBox(`“${tab.name}” sekmesi ve içindeki ${tab.notes.length} not silinsin mi?${isCompany() ? ' Ekip sekmesi olduğu için herkesten silinir.' : ''}`, () => deleteTab(tab), { ok: 'Sil' });
+    }
   });
+  function deleteTab(tab) {
+    const idx = state.tabs.indexOf(tab), wasActive = state.active === tab.id;
+    state.tabs = state.tabs.filter(t => t !== tab);
+    if (wasActive) state.active = state.tabs[0] ? state.tabs[0].id : null;
+    save(); renderTabs();
+    if (panelOpen && view === 'notes') renderPanel();
+    toast(`“${tab.name}” silindi`, 'Geri al', () => {
+      state.tabs.splice(Math.min(idx, state.tabs.length), 0, tab);
+      if (wasActive) state.active = tab.id;
+      save(); renderTabs();
+      if (panelOpen && view === 'notes') renderPanel();
+    }, 8000);
+  }
 
-  $('barPin').onclick = () => {
-    layout.autoHide = !layout.autoHide;
-    expanded = true; lastInside = Date.now();
-    refreshLayout();
-    api.setSetting('autoHide', layout.autoHide);
-    settings.autoHide = layout.autoHide;
-    toast(layout.autoHide ? 'Çubuk fare çekilince kenara küçülecek' : 'Çubuk sabitlendi, başlıklar hep görünecek');
+
+  // ---------- "diğer" menüsü ----------
+  function quitConfirm() {
+    confirmBox('Notların kayıtlı. Tekrar açmak için Başlat menüsündeki ya da masaüstündeki Sidenote kısayolunu kullan.',
+      () => api.action('quit'), { title: 'Sidenote kapatılsın mı?', ok: 'Kapat' });
+  }
+  $('moreBtn').onclick = e => {
+    if (moreMenu.classList.contains('show')) { hideMenus(); return; }
+    hideMenus(); moreMenu.innerHTML = '';
+    const item = (icon, label, fn, cls = '') => {
+      const b = document.createElement('button'); b.className = 'item' + (cls ? ' ' + cls : '');
+      b.innerHTML = Icons.svg(icon); b.append(label);
+      b.onclick = () => { hideMenus(); fn(); };
+      moreMenu.appendChild(b);
+    };
+    const u = settings.update || {};
+    if (u.state === 'ready') item('download', `Yeni sürümü kur (${u.version})`, () => api.installUpdate(), 'accent');
+    item('search', 'Notlarda ara', openSearch);
+    item('sliders', 'Ayarlar', () => openSettings());
+    item('monitor', 'Ekran numaralarını göster', () => api.action('identify'));
+    item('folder', 'Veri klasörünü aç', () => api.action('openDataDir'));
+    const sep = document.createElement('div'); sep.className = 'sep'; moreMenu.appendChild(sep);
+    item('power', 'Sidenote’u kapat', quitConfirm, 'danger');
+    const r = e.currentTarget.getBoundingClientRect();
+    place(moreMenu, r.left, r.top);
+    place(moreMenu, r.left, r.top - moreMenu.offsetHeight - 6);
   };
 
+  // ---------- oyun modu ----------
   function setGameMode(on) {
     settings.gameMode = !!on;
     api.setSetting('gameMode', settings.gameMode);
     applyGameBtn();
-    if (settingsMenu.classList.contains('show')) buildSettingsMenu();
-    toast(on ? 'Oyun modu açık: çubuk, fare kenarda 1,5 sn bekleyince açılır' : 'Oyun modu kapalı', null, null, 3500);
+    if (view === 'settings') renderSettings();
+    toast(on ? 'Oyun modu açık: panel, fare rayda 1,5 sn bekleyince açılır' : 'Oyun modu kapalı', null, null, 3500);
   }
   function applyGameBtn() {
     const b = $('gameBtn');
     b.classList.toggle('on', gameMode());
-    b.title = gameMode() ? 'Oyun modunu kapat' : 'Oyun modu: çubuk ancak fare kenarda 1,5 sn bekleyince açılsın, kazara açılmasın';
+    b.setAttribute('aria-pressed', String(gameMode()));
+    b.title = gameMode() ? 'Oyun modunu kapat' : 'Oyun modu: panel ancak fare rayda 1,5 sn bekleyince açılsın, kazara açılmasın';
     body.classList.toggle('game-mode', gameMode());
   }
   $('gameBtn').onclick = () => setGameMode(!gameMode());
-
-  $('quitBtn').onclick = () => {
-    hideMenus();
-    confirmBox('Notların kayıtlı. Tekrar açmak için Başlat menüsündeki ya da masaüstündeki Sidenote kısayolunu kullan.',
-      () => api.action('quit'), { title: 'Sidenote kapatılsın mı?', ok: 'Kapat' });
-  };
 
   $('addTab').onclick = () => {
     if (isCompany() && !companyReady()) { openPanel(); return; }
     addTabDialog();
   };
-  const addTabDialog = () => askName(isCompany() ? 'Yeni şirket sekmesi' : 'Yeni sekme', '', v => {
-    const used = state.tabs.map(t => t.color);
+  const addTabDialog = () => askName(isCompany() ? 'Yeni ekip sekmesi' : 'Yeni sekme', '', v => {
+    const used = state.tabs.map(t => tone(t.color));
     const color = COLORS.find(c => !used.includes(c)) || COLORS[state.tabs.length % COLORS.length];
     const t = { id: uid(), name: v, color, notes: [] };
     state.tabs.push(t); state.active = t.id; searching = false; save(); openPanel();
   });
 
-  function buildSettingsMenu() {
-    const s = settings, m = settingsMenu;
-    const disp = (s.displays || []).map(d =>
-      `<button data-display="${d.id}" class="${d.current ? 'on' : ''}" title="${d.w}×${d.h}${d.primary ? ' (birincil)' : ''}">${d.index}</button>`).join('');
-    m.innerHTML = `
-      <div class="label">Ekran</div>
-      <div class="seg">${disp}</div>
-      <button class="item" data-act="identify">Ekran numaralarını göster</button>
-      <div class="label">Konum</div>
-      <div class="seg">
-        <button data-edge="left" class="${s.mode === 'left' ? 'on' : ''}">Sol kenar</button>
-        <button data-edge="right" class="${s.mode === 'right' ? 'on' : ''}">Sağ kenar</button>
-        <button data-edge="top" class="${s.mode === 'top' ? 'on' : ''}">Üst</button>
-      </div>
-      <div class="note-text">İstediğin noktaya koymak için çubuğu en üstteki noktalı tutamaçtan sürükle. Kenara yakın bırakırsan yapışır.${s.mode === 'float' ? '<br>Şu an: <b>serbest</b>' : ''}</div>
-      <div class="sep"></div>
-      <div class="label">Tema</div>
-      <div class="seg">
-        <button data-theme="paper" class="${theme() === 'paper' ? 'on' : ''}">Kağıt</button>
-        <button data-theme="dark" class="${theme() === 'dark' ? 'on' : ''}">Koyu</button>
-      </div>
-      <div class="sep"></div>
-      ${fontSection('Panel yazısı', 'panel', fonts())}
-      ${fontSection('Yapışkan not yazısı', 'sticky', fonts())}
-      <div class="sep"></div>
-      <button class="item" data-toggle="gameMode">Oyun modu <span class="switch ${s.gameMode ? 'on' : ''}"></span></button>
-      <div class="note-text">Açıkken çubuk, fare kenarda 1,5 sn bekleyince açılır; o zamana kadar tıklamalar oyuna geçer.</div>
-      <button class="item" data-toggle="autoHide">Kenarda otomatik gizle <span class="switch ${s.autoHide ? 'on' : ''}"></span></button>
-      <button class="item" data-toggle="openAtLogin">Windows açılışında başlat <span class="switch ${s.openAtLogin ? 'on' : ''}"></span></button>
-      <button class="item" data-toggle="claudeAccess">Claude bağlantısı <span class="switch ${s.claudeAccess ? 'on' : ''}"></span></button>
-      <div class="note-text">${s.claudeAccess ? 'Claude notlarını okuyup düzenleyebilir.' : 'Kapalı: Claude notlarına erişemez.'}</div>
-      <div class="sep"></div>
-      <div class="label">Şirket notları</div>
-      ${companySection()}
-      <div class="sep"></div>
-      <div class="label">Sürüm ${esc(s.version || '')}</div>
-      ${updateSection()}
-      <div class="sep"></div>
-      <button class="item" data-act="openDataDir">Veri klasörünü aç</button>
-      <button class="item" data-act="chooseDataDir">Veri klasörünü değiştir…</button>
-      <button class="item" data-act="openBackups">Yedekleri aç</button>
-      <div class="sep"></div>
-      <div class="note-text"><kbd>${pretty(s.hotkeyQuick)}</kbd> hızlı not<br><kbd>${pretty(s.hotkeyToggle)}</kbd> aç/kapat · <kbd>Ctrl</kbd>+<kbd>K</kbd> ara<br>Resim eklemek: nota sürükle ya da <kbd>Ctrl</kbd>+<kbd>V</kbd></div>
-      <button class="item danger" data-act="quit">Çıkış</button>`;
+
+  // ---------- ayarlar (panelin içinde) ----------
+  const SECTIONS = [['look', 'Görünüm', 'sliders'], ['behavior', 'Davranış', 'game'], ['team', 'Ekip', 'users'], ['claude', 'Claude', 'code'], ['about', 'Hakkında', 'info']];
+  function openSettings(sec) {
+    if (sec) section = sec;
+    view = 'settings'; searching = false; searchInput.value = ''; hideMenus();
+    if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
-  const theme = () => (settings.theme === 'dark' ? 'dark' : 'paper');
-  const applyTheme = () => { body.classList.toggle('theme-paper', theme() === 'paper'); };
+  function closeSettings() { view = 'notes'; renderPanel(); renderTabs(); refreshLayout(); }
+  $('settingsBtn').onclick = () => (panelOpen && view === 'settings' ? closeSettings() : openSettings());
+  $('backBtn').onclick = closeSettings;
+
+  const theme = () => (['night', 'light', 'system'].includes(settings.theme) ? settings.theme : (settings.theme === 'paper' ? 'light' : 'night'));
+  const darkMq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+  function applyTheme() {
+    const t = theme() === 'system' ? (darkMq && !darkMq.matches ? 'light' : 'night') : theme();
+    body.classList.toggle('theme-light', t === 'light');
+    body.classList.toggle('theme-night', t === 'night');
+  }
+  if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => { if (theme() === 'system') applyTheme(); });
   const fonts = () => ({ ...KenarRender.FONT_DEFAULTS, ...(settings.fonts || {}) });
-  function fontSection(title, which, f) {
-    const fam = f[which + 'Family'], size = f[which + 'Size'];
-    const chips = Object.entries(KenarRender.FONTS).map(([k, v]) =>
-      `<button data-fam="${which}:${k}" class="${k === fam ? 'on' : ''}" title="${v.name}"><b style='font-family:${v.css.replace(/"/g, '&quot;')}'>Aa</b><small>${v.name}</small></button>`).join('');
-    return `<div class="label">${title}</div>
-      <div class="fonts">${chips}</div>
-      <div class="stepper"><span class="lbl">Boyut</span>
-        <button data-step="${which}:-1" title="Küçült">${Icons.svg('minus')}</button>
-        <span class="val">${String(size).replace('.', ',')} px</span>
-        <button data-step="${which}:1" title="Büyüt">${Icons.svg('plus')}</button></div>`;
+  const pretty = k => (k || '').replace('Control', 'Ctrl').split('+').join(' + ');
+
+  function renderSettings() {
+    const list = $('secList'); list.innerHTML = '';
+    SECTIONS.forEach(([k, name, ic]) => {
+      const b = document.createElement('button'); b.className = 'side-row' + (k === section ? ' on' : '');
+      b.innerHTML = Icons.svg(ic) + '<span class="name"></span>';
+      b.querySelector('.name').textContent = name;
+      b.onclick = () => { section = k; renderSettings(); };
+      list.appendChild(b);
+    });
+    const sec = SECTIONS.find(s => s[0] === section) || SECTIONS[0];
+    $('setTitle').textContent = sec[1];
+    $('setBody').innerHTML = ({ look: setLook, behavior: setBehavior, team: setTeam, claude: setClaude, about: setAbout })[sec[0]]();
+  }
+
+  const yes = v => (v ? 'true' : 'false');
+  const toggleHtml = (key, title, desc, on) =>
+    `<button class="toggle" role="switch" aria-checked="${yes(on)}" data-toggle="${key}"><span class="tx"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span><span class="switch"></span></button>`;
+  function stepperHtml(which) {
+    const size = fonts()[which + 'Size'];
+    return `<div class="stepper"><button data-step="${which}:-1" aria-label="Küçült">A−</button><span class="val">${String(size).replace('.', ',')} px</span><button data-step="${which}:1" aria-label="Büyüt">A+</button></div>`;
+  }
+  function fontOptions(which) {
+    const f = fonts()[which + 'Family'];
+    return Object.entries(KenarRender.FONTS).map(([k, v]) => `<option value="${k}"${k === f ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
+  }
+  function setLook() {
+    const s = settings;
+    const tiles = [['night', 'Gece', ['#1E222B', '#2C323E']], ['light', 'Açık', ['#EFEAE1', '#FFFFFF']], ['system', 'Sistem', null]].map(([k, n, c]) =>
+      `<button class="tile" data-theme="${k}" aria-pressed="${yes(theme() === k)}">` +
+      (c ? `<span class="pv" style="background:${c[0]}"><i style="background:${c[1]}"></i><i style="background:${c[1]}"></i></span>`
+         : '<span class="pv split"><i style="background:#1E222B"></i><i style="background:#EFEAE1"></i></span>') +
+      `<span>${n}</span></button>`).join('');
+    const disp = (s.displays || []).map(d =>
+      `<button data-display="${d.id}" aria-pressed="${yes(d.current)}" title="${d.w}×${d.h}${d.primary ? ' (birincil)' : ''}">${d.index}</button>`).join('');
+    const edge = (k, label, ic) => `<button data-edge="${k}" aria-pressed="${yes(s.mode === k)}">${Icons.svg(ic)}${label}</button>`;
+    return `<section class="set-sec"><h2>TEMA</h2><div class="tiles">${tiles}</div></section>
+      <section class="set-sec"><h2>NOT YAZISI</h2>
+        <div class="set-row"><span>Yazı tipi</span><select class="select" data-font="panel" aria-label="Not yazı tipi">${fontOptions('panel')}</select></div>
+        <div class="set-row"><span>Boyut</span>${stepperHtml('panel')}</div></section>
+      <section class="set-sec"><h2>YAPIŞKAN NOT</h2>
+        <div class="set-row"><span>Yazı tipi</span><select class="select" data-font="sticky" aria-label="Yapışkan not yazı tipi">${fontOptions('sticky')}</select></div>
+        <div class="set-row"><span>Boyut</span>${stepperHtml('sticky')}</div></section>
+      <section class="set-sec"><h2>KONUM</h2>
+        <div class="seg3">${edge('left', 'Sol', 'edgeL')}${edge('right', 'Sağ', 'edgeR')}${edge('top', 'Üst', 'edgeT')}</div>
+        ${disp ? `<div class="set-row"><span>Ekran</span><div class="chips">${disp}</div></div>` : ''}
+        <button class="link-btn" data-act="identify">Ekran numaralarını göster</button>
+        <p class="hint">Rayı üstündeki tutamaçtan sürükleyerek de taşıyabilirsin; kenara yakın bırakınca yapışır.${s.mode === 'float' ? ' Şu an <b>serbest</b> konumda.' : ''}</p></section>`;
+  }
+  function setBehavior() {
+    const s = settings;
+    return `<section class="set-sec"><h2>AÇILIŞ</h2>
+        ${toggleHtml('gameMode', 'Oyun modu', 'Panel, fare rayın üzerinde 1,5 sn bekleyince açılır; o zamana kadar tıklamalar alttaki oyuna geçer.', s.gameMode)}
+        ${toggleHtml('panelPinned', 'Paneli açık tut', 'Açıkken panel fare çekilince kapanmaz; ✕ ya da Esc ile kapanır.', pinned)}
+        ${toggleHtml('openAtLogin', 'Windows açılışında başlat', '', s.openAtLogin)}</section>
+      <section class="set-sec"><h2>KISAYOLLAR</h2><div class="keys">
+        <kbd class="k">${esc(pretty(s.hotkeyToggle))}</kbd><span>Paneli aç / kapat</span>
+        <kbd class="k">${esc(pretty(s.hotkeyQuick))}</kbd><span>Hızlı not penceresi</span>
+        <kbd class="k">Ctrl + K</kbd><span>Notlarda ara</span>
+        <kbd class="k">Enter</kbd><span>Yazdığını not olarak kaydet</span>
+        <kbd class="k">Shift + Enter</kbd><span>Yeni satır</span>
+        <kbd class="k">Ctrl + V</kbd><span>Resmi nota yapıştır</span></div>
+        <p class="hint">Notta <b>[ ]</b> ile yapılacak maddesi, <b>\`\`\`</b> ile kod bloğu başlatabilirsin.</p></section>`;
+  }
+  function setTeam() {
+    const c = company;
+    if (!c.configured) {
+      return `<section class="set-sec"><h2>EKİP NOTLARI</h2><p class="hint">Ekibinle ortak notlar için bağlan. Ekip kodunu arkadaşından al ya da ekibi kendin kur.</p>
+        <div class="btn-row"><button class="btn primary" data-co="open">Ekibe bağlan</button></div></section>`;
+    }
+    if (!c.user) {
+      return `<section class="set-sec"><h2>EKİP NOTLARI</h2><div class="info"><span>${c.keyMode ? 'Ekipten çıkıldı.' : 'Giriş yapılmadı.'}</span></div>
+        <div class="btn-row"><button class="btn primary" data-co="open">${c.keyMode ? 'Ekibe katıl' : 'Giriş yap'}</button><button class="btn danger" data-co="disconnect">Bağlantıyı kaldır</button></div></section>`;
+    }
+    const pend = c.pending ? ` · ${c.pending} değişiklik gönderilmeyi bekliyor` : '';
+    const who = c.keyMode ? 'ekip koduyla' : esc(c.user.email) + (c.isOwner ? ' · ekip sahibi' : '');
+    return `<section class="set-sec"><h2>BAĞLANTI</h2>
+        <div class="info"><b>${esc(c.user.name || c.user.email)}</b><span>${who}</span><span>Durum: ${statusText()}${pend}</span></div>
+        <div class="btn-row"><button class="btn" data-co="name">Adımı değiştir</button></div></section>
+      <section class="set-sec"><h2>DAVET</h2>
+        <p class="hint">${c.keyMode ? 'Davet mesajında indirme bağlantısı, 3 adımlık kurulum ve ekip kodu var. Kodu yalnızca ekibinle paylaş.' : 'Ekip kodunu arkadaşlarına gönder; ekip sahibi onları üye olarak eklemeli.'}</p>
+        <div class="btn-row">${c.keyMode ? '<button class="btn primary" data-co="invite">Davet mesajını kopyala</button>' : ''}
+          <button class="btn" data-co="code">${c.keyMode ? 'Yalnızca kodu kopyala' : 'Ekip kodunu kopyala'}</button>
+          ${c.keyMode ? '' : `<button class="btn" data-co="members">${c.isOwner ? 'Üyeleri yönet' : 'Üyeler'}</button>`}</div></section>
+      <section class="set-sec"><h2>ÇIKIŞ</h2><div class="btn-row"><button class="btn" data-co="signOut">${c.keyMode ? 'Ekipten çık' : 'Çıkış yap'}</button><button class="btn danger" data-co="disconnect">Bağlantıyı kaldır</button></div></section>`;
+  }
+  function setClaude() {
+    const on = !!settings.claudeAccess;
+    return `<section class="set-sec"><h2>CLAUDE BAĞLANTISI</h2>
+        ${toggleHtml('claudeAccess', 'Claude notlarıma erişebilsin', on ? 'Açık: Claude masaüstü uygulaması kişisel notlarını okuyup düzenleyebilir.' : 'Kapalı: Claude notlarına erişemez.', on)}
+        <p class="hint">Açıp kapattıktan sonra Claude uygulamasını bir kez kapatıp açman gerekebilir. Ekip notları Claude’a açık değildir.</p></section>`;
+  }
+  function updateSection() {
+    const u = (settings && settings.update) || {};
+    if (u.state === 'ready') return `<div class="info"><b>Yeni sürüm ${esc(u.version)} hazır</b><span>Kurmak için Sidenote kendini yeniden başlatır.</span></div><div class="btn-row"><button class="btn primary" data-up="install">Şimdi kur</button></div>`;
+    if (u.state === 'downloading') return `<div class="info"><b>Yeni sürüm ${esc(u.version || '')} iniyor… %${u.percent || 0}</b></div>`;
+    if (u.state === 'checking') return '<div class="info"><b>Denetleniyor…</b></div>';
+    if (u.state === 'unsupported') return `<div class="info"><span>${esc(u.error)}</span></div>`;
+    const note = u.state === 'none' ? 'Güncel.' : u.state === 'error' ? 'Son denetim yapılamadı (internet bağlantısı?).' : 'Yeni sürümler kendiliğinden iner.';
+    return `<div class="info"><span>${note}</span></div><div class="btn-row"><button class="btn" data-up="check">Güncellemeleri denetle</button></div>`;
+  }
+  function setAbout() {
+    const s = settings;
+    return `<section class="set-sec"><h2>SÜRÜM ${esc(s.version || '')}</h2>${updateSection()}</section>
+      <section class="set-sec"><h2>VERİLER</h2><div class="info"><b>Notların burada</b><span class="path">${esc(s.dataDir || '')}</span></div>
+        <div class="btn-row"><button class="btn" data-act="openDataDir">Klasörü aç</button><button class="btn" data-act="chooseDataDir">Değiştir…</button><button class="btn" data-act="openBackups">Yedekler</button></div></section>
+      <section class="set-sec"><h2>KAPAT</h2><p class="hint">Sidenote kapanınca ray ekrandan kalkar; notların kayıtlı kalır.</p>
+        <div class="btn-row"><button class="btn danger" data-act="quitAsk">Sidenote’u kapat</button></div></section>`;
+  }
+  function applyUpdateDot() {
+    const ready = !!(settings && settings.update && settings.update.state === 'ready');
+    $('settingsBtn').classList.toggle('has-update', ready);
   }
   function changeFont(patch) {
     settings.fonts = { ...fonts(), ...patch };
     KenarRender.applyFont(document, settings.fonts.panelFamily, settings.fonts.panelSize);
     api.setSetting('fonts', patch);
-    buildSettingsMenu();
-    // menü uzadıysa pencereden taşmasın
-    settingsMenu.style.top = clamp(parseFloat(settingsMenu.style.top) || 6, 6, Math.max(6, innerHeight - settingsMenu.offsetHeight - 6)) + 'px';
-    if (panelOpen) position();
+    renderSettings();
   }
-
-  const pretty = k => (k || '').replace('Control', 'Ctrl').split('+').join('+');
-
-  $('settingsBtn').onclick = e => {
-    if (settingsMenu.classList.contains('show')) { hideMenus(); return; }
-    hideMenus(); buildSettingsMenu();
-    const r = e.currentTarget.getBoundingClientRect(), br = bar.getBoundingClientRect();
-    if (layout.mode === 'top') place(settingsMenu, r.left - 10, br.bottom + 10);
-    else place(settingsMenu, layout.side === 'right' ? br.right + 10 : br.left - 240, r.top - 10);
-  };
-  settingsMenu.addEventListener('click', e => {
+  $('setBody').addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
-    if (t.dataset.up === 'install') { hideMenus(); api.installUpdate(); return; }
-    if (t.dataset.up === 'check') { hideMenus(); api.checkUpdates(); toast('Güncellemeler denetleniyor…'); return; }
-    if (t.dataset.co) { hideMenus(); companyAction(t.dataset.co); return; }
-    if (t.dataset.theme) { settings.theme = t.dataset.theme; applyTheme(); api.setSetting('theme', t.dataset.theme); buildSettingsMenu(); return; }
-    if (t.dataset.fam) { const [w, k] = t.dataset.fam.split(':'); changeFont({ [w + 'Family']: k }); return; }
-    if (t.dataset.step) {
-      const [w, d] = t.dataset.step.split(':'), key = w + 'Size';
-      changeFont({ [key]: Math.max(10, Math.min(28, fonts()[key] + Number(d))) }); return;
+    const d = t.dataset;
+    if (d.up === 'install') { api.installUpdate(); return; }
+    if (d.up === 'check') { api.checkUpdates(); toast('Güncellemeler denetleniyor…'); return; }
+    if (d.co) { companyAction(d.co); return; }
+    if (d.theme) { settings.theme = d.theme; applyTheme(); api.setSetting('theme', d.theme); renderSettings(); return; }
+    if (d.step) {
+      const [w, n] = d.step.split(':'), key = w + 'Size';
+      changeFont({ [key]: Math.max(10, Math.min(28, fonts()[key] + Number(n))) }); return;
     }
-    if (t.dataset.display) { api.setSetting('display', Number(t.dataset.display)); hideMenus(); return; }
-    if (t.dataset.edge) { api.setSetting('edge', t.dataset.edge); hideMenus(); return; }
-    if (t.dataset.toggle) {
-      const k = t.dataset.toggle; settings[k] = !settings[k];
-      t.querySelector('.switch').classList.toggle('on', settings[k]);
-      api.setSetting(k, settings[k]);
-      if (k === 'claudeAccess') buildSettingsMenu();
-      if (k === 'gameMode') applyGameBtn();   // altındaki açıklama da hemen değişsin
-      return;
+    if (d.display) { api.setSetting('display', Number(d.display)); return; }
+    if (d.edge) { api.setSetting('edge', d.edge); settings.mode = d.edge; renderSettings(); return; }
+    if (d.toggle) {
+      const k = d.toggle;
+      if (k === 'panelPinned') { setPinned(!pinned); renderSettings(); return; }
+      if (k === 'gameMode') { setGameMode(!gameMode()); return; }
+      settings[k] = !settings[k]; api.setSetting(k, settings[k]); renderSettings(); return;
     }
-    if (t.dataset.act) { hideMenus(); api.action(t.dataset.act); }
+    if (d.act === 'quitAsk') { quitConfirm(); return; }
+    if (d.act) api.action(d.act);
+  });
+  $('setBody').addEventListener('change', e => {
+    const s = e.target.closest('select[data-font]'); if (!s) return;
+    changeFont({ [s.dataset.font + 'Family']: s.value });
   });
 
   // ---------- şirket / kişisel sayfa ----------
@@ -877,24 +1072,42 @@
     const a = document.activeElement;
     if (editing && a && a.tagName === 'TEXTAREA') a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
     hideMenus(); closeModal();
-    space = sp; state = spaces[sp]; searching = false;
+    space = sp; state = spaces[sp]; searching = false; searchInput.value = '';
     try { localStorage.setItem('sidenote-space', sp); } catch {}
     applySpaceUi(); renderTabs();
     if (panelOpen) renderPanel();
     else if (!silent && sp === 'company' && (!companyReady() || !state.tabs.length)) openPanel();
-    if (!silent) toast(sp === 'company' ? 'Şirket notları' : 'Kişisel notlar', null, null, 1200);
   }
   function applySpaceUi() {
-    const co = isCompany(), b = $('spaceBtn');
-    b.innerHTML = Icons.svg(co ? 'building' : 'user') + '<i class="sdot"></i>';
-    b.classList.toggle('on', co);
-    b.dataset.st = !co ? '' : company.status === 'online' ? 'online'
-      : (company.status === 'offline' || company.status === 'connecting') ? 'wait' : 'off';
-    const pend = co && company.pending ? ` · ${company.pending} değişiklik gönderilmeyi bekliyor` : '';
-    b.title = co ? `Şirket notları (${statusText()}${pend})\nKişisel notlarıma geç` : 'Kişisel notlar\nŞirket notlarına geç';
+    const co = isCompany();
+    document.querySelectorAll('#spaceSeg [data-space]').forEach(b => b.setAttribute('aria-pressed', yes(b.dataset.space === space)));
+    $('coDot').className = 'st-dot' + (!company.configured ? '' : company.status === 'online' ? ' online'
+      : (company.status === 'offline' || company.status === 'connecting') ? ' wait' : ' off');
+    const pend = company.pending ? ` · ${company.pending} değişiklik gönderilmeyi bekliyor` : '';
+    $('spaceSeg').querySelector('[data-space="company"]').title = company.configured ? `Ekip notları (${statusText()}${pend})` : 'Ekip notları: ekibinle ortak notlar';
     body.classList.toggle('space-company', co);
+    renderOnline();
   }
-  $('spaceBtn').onclick = () => setSpace(isCompany() ? 'personal' : 'company');
+  $('spaceSeg').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (b) setSpace(b.dataset.space); });
+
+  // kim çevrimiçi (ekip koduyla kullanımda)
+  const AV = [['#E2B062', '#2A1E0B'], ['#76C6B5', '#0F2A25'], ['#86AED6', '#0F2238'], ['#D69AA0', '#3A1518'], ['#AE9FD6', '#221A3A'], ['#93C29B', '#132A17']];
+  const avatarColors = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return AV[h % AV.length]; };
+  const initials = n => (String(n || '?').trim().split(/\s+/).map(w => w[0]).join('').slice(0, 2) || '?').toLocaleUpperCase('tr');
+  function renderOnline() {
+    const box = $('online');
+    box.innerHTML = '';
+    if (!isCompany() || !companyReady() || !presence.length) return;
+    const lb = document.createElement('div'); lb.className = 'side-label'; lb.textContent = 'ÇEVRİMİÇİ'; box.appendChild(lb);
+    presence.slice(0, 6).forEach(p => {
+      const r = document.createElement('div'); r.className = 'who';
+      const av = document.createElement('span'); av.className = 'av'; av.textContent = initials(p.name);
+      const [bg, fg] = avatarColors(p.uid); av.style.background = bg; av.style.color = fg;
+      const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = p.name + (p.me ? ' (sen)' : '');
+      r.append(av, nm); box.appendChild(r);
+    });
+    if (presence.length > 6) { const m = document.createElement('div'); m.className = 'who'; m.textContent = `+${presence.length - 6} kişi`; box.appendChild(m); }
+  }
 
   // giriş yapılmadıysa / bağlanmadıysa panelde gösterilen ekran
   let gateMode = 'signin';
@@ -904,13 +1117,9 @@
     if (r.created) toast('Ekip hazır. Arkadaşlarına davet mesajını gönder', 'Davet mesajını kopyala', () => copyText(inviteText()), 9000);
   }
   function renderCompanyGate() {
-    const title = $('pTitle');
-    title.value = 'Şirket notları'; title.readOnly = true;
-    $('pSwatch').style.background = '#8aa4ff';
-    $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
     notesEl.innerHTML = '';
     const box = document.createElement('div'); box.className = 'gate';
-    const head = (h, p) => `<div class="gate-ic">${Icons.svg('building')}</div><h4>${h}</h4>${p ? `<p>${p}</p>` : ''}`;
+    const head = (h, p) => `<div class="gate-ic">${Icons.svg('users')}</div><h4>${h}</h4>${p ? `<p>${p}</p>` : ''}`;
     const nameInput = `<input data-f="name" type="text" maxlength="40" placeholder="Adın (notlarda görünür)" spellcheck="false" value="${esc((company.user && company.user.name) || lastName())}">`;
     const st = company.status;
     const wire = (fn, label) => {
@@ -928,7 +1137,7 @@
     };
     const val = k => { const el = box.querySelector(`[data-f="${k}"]`); return el ? el.value.trim() : ''; };
     if (!company.configured) {
-      box.innerHTML = head('Şirket notlarına bağlan',
+      box.innerHTML = head('Ekip notlarına bağlan',
         'Ekip arkadaşından aldığın <b>SN2:</b> ile başlayan kodu yapıştır. Ekibi ilk kuran sensen Firebase’deki <b>firebaseConfig</b> kodunu yapıştır; ekip kodu senin için oluşturulur.') +
         `<textarea rows="4" spellcheck="false" placeholder="SN2:…   ya da   const firebaseConfig = { … }"></textarea>
          ${nameInput}
@@ -952,7 +1161,7 @@
     } else if (!company.user) {
       const up = gateMode === 'signup';
       box.innerHTML = head(up ? 'Hesap oluştur' : 'Giriş yap',
-        company.detail ? esc(company.detail) : (up ? 'Adın, şirket notlarında kimin yazdığını göstermek için kullanılır.' : 'Şirket notlarını görmek için ekip hesabınla giriş yap.')) +
+        company.detail ? esc(company.detail) : (up ? 'Adın, ekip notlarında kimin yazdığını göstermek için kullanılır.' : 'Ekip notlarını görmek için ekip hesabınla giriş yap.')) +
         (up ? '<input data-f="name" type="text" maxlength="40" placeholder="Adın (ör. Faruk)" spellcheck="false">' : '') +
         `<input data-f="email" type="email" placeholder="E-posta" spellcheck="false">
          <input data-f="pw" type="password" placeholder="${up ? 'Şifre (en az 6 karakter)' : 'Şifre'}">
@@ -1000,7 +1209,7 @@
       };
     } else {
       box.innerHTML = head(st === 'offline' ? 'Bağlantı yok' : 'Bağlanıyor…',
-        st === 'offline' ? esc(company.detail || 'İnternet bağlantısı bekleniyor, yeniden deneniyor…') : 'Şirket notları yükleniyor.');
+        st === 'offline' ? esc(company.detail || 'İnternet bağlantısı bekleniyor, yeniden deneniyor…') : 'Ekip notları yükleniyor.');
       box.classList.add('wait');
     }
     notesEl.appendChild(box);
@@ -1010,51 +1219,17 @@
   const lastName = () => { try { return localStorage.getItem('sidenote-name') || ''; } catch { return ''; } };
   const rememberName = n => { try { if (n) localStorage.setItem('sidenote-name', n); } catch {} };
 
-  function updateSection() {
-    const u = (settings && settings.update) || {};
-    if (u.state === 'ready') return `<button class="item update-ready" data-up="install">Yeni sürümü kur (${esc(u.version)}) · yeniden başlatır</button>`;
-    if (u.state === 'downloading') return `<div class="note-text">Yeni sürüm ${esc(u.version || '')} indiriliyor… %${u.percent || 0}</div>`;
-    if (u.state === 'checking') return '<div class="note-text">Denetleniyor…</div>';
-    if (u.state === 'unsupported') return `<div class="note-text">${esc(u.error)}</div>`;
-    const note = u.state === 'none' ? 'Güncel.' : u.state === 'error' ? 'Son denetim yapılamadı (internet?).' : 'Yeni sürümler kendiliğinden iner.';
-    return `<div class="note-text">${note}</div><button class="item" data-up="check">Güncellemeleri denetle</button>`;
-  }
-  function applyUpdateDot() {
-    const ready = !!(settings && settings.update && settings.update.state === 'ready');
-    $('settingsBtn').classList.toggle('has-update', ready);
-  }
-  if (api.onUpdateReady) api.onUpdateReady(v => {
-    toast(`Sidenote ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000);
-  });
-
-  function companySection() {
-    const c = company;
-    if (!c.configured) return `<div class="note-text">Bağlı değil. Ekibinle ortak notlar için bağlan.</div><button class="item" data-co="open">Şirket notlarına bağlan…</button>`;
-    if (!c.user) return `<div class="note-text">${c.keyMode ? 'Ekipten çıkıldı.' : 'Giriş yapılmadı.'}</div><button class="item" data-co="open">${c.keyMode ? 'Ekibe katıl…' : 'Giriş yap…'}</button><button class="item" data-co="disconnect">Bağlantıyı kaldır</button>`;
-    const pend = c.pending ? `<br>${c.pending} değişiklik gönderilmeyi bekliyor` : '';
-    if (c.keyMode) return `<div class="note-text"><b>${esc(c.user.name)}</b> · ekip koduyla<br>Durum: ${statusText()}${pend}</div>
-      <button class="item" data-co="name">Adımı değiştir…</button>
-      <button class="item" data-co="invite">Davet mesajını kopyala</button>
-      <button class="item" data-co="code">Yalnızca ekip kodunu kopyala</button>
-      <button class="item" data-co="signOut">Ekipten çık</button>
-      <button class="item" data-co="disconnect">Bağlantıyı kaldır</button>`;
-    return `<div class="note-text"><b>${esc(c.user.name || c.user.email)}</b>${c.isOwner ? ' · ekip sahibi' : ''}<br>${esc(c.user.email)}<br>Durum: ${statusText()}${pend}</div>
-      <button class="item" data-co="name">Adımı değiştir…</button>
-      <button class="item" data-co="code">Ekip kodunu kopyala</button>
-      <button class="item" data-co="members">${c.isOwner ? 'Üyeleri yönet…' : 'Üyeler…'}</button>
-      <button class="item" data-co="signOut">Çıkış yap</button>`;
-  }
   async function companyAction(act) {
-    if (act === 'open') { setSpace('company', true); openPanel(); api.focus(); return; }
+    if (act === 'open') { view = 'notes'; setSpace('company', true); openPanel(); renderPanel(); refreshLayout(); return; }
     if (act === 'signOut') {
-      confirmBox(company.keyMode ? 'Bu bilgisayar ekipten çıksın mı? Notlar ekipte kalır; tekrar katılmak için adını yazman yeterli.' : 'Şirket notlarından çıkış yapılsın mı? Kişisel notların etkilenmez.', async () => {
+      confirmBox(company.keyMode ? 'Bu bilgisayar ekipten çıksın mı? Notlar ekipte kalır; tekrar katılmak için adını yazman yeterli.' : 'Ekip notlarından çıkış yapılsın mı? Kişisel notların etkilenmez.', async () => {
         const r = await api.companySignOut(); if (r && !r.error) company = r;
         spaces.company.tabs = []; applySpaceUi(); renderTabs(); if (panelOpen) renderPanel();
       }, { title: company.keyMode ? 'Ekipten çık' : 'Çıkış yap', ok: company.keyMode ? 'Çık' : 'Çıkış yap' });
       return;
     }
     if (act === 'disconnect') {
-      confirmBox('Bu bilgisayardaki şirket bağlantısı silinir. Ekipteki notlar silinmez' + (company.keyMode ? '; geri dönmek için ekip kodunu yeniden yapıştırman gerekir.' : '.'), async () => {
+      confirmBox('Bu bilgisayardaki ekip bağlantısı silinir. Ekipteki notlar silinmez' + (company.keyMode ? '; geri dönmek için ekip kodunu yeniden yapıştırman gerekir.' : '.'), async () => {
         const r = await api.companyDisconnect(); if (r && !r.error) company = r;
         spaces.company.tabs = []; gateMode = 'signin'; applySpaceUi(); renderTabs(); if (panelOpen) renderPanel();
       }, { title: 'Bağlantıyı kaldır', ok: 'Kaldır' });
@@ -1065,6 +1240,7 @@
     if (act === 'name') {
       askName('Notlarda görünen adın', (company.user && company.user.name) || '', async v => {
         const r = await api.companySetName(v); if (r && !r.error) company = r;
+        if (panelOpen && view === 'settings') renderSettings();
         toast('Adın güncellendi');
       });
       const inp = modal.querySelector('input'); if (inp) { inp.maxLength = 40; inp.placeholder = 'Adın'; }
@@ -1081,7 +1257,7 @@
       <div class="members"></div>
       ${own ? `<div class="add-member"><input type="email" placeholder="ekip@arkadasi.com" spellcheck="false"><button class="btn primary" data-add>Ekle</button></div>
       <div class="err"></div>
-      <p class="muted">Eklediğin kişi Sidenote’ta bu e-postayla hesap oluşturunca şirket notlarını görür. Ona ayarlardaki <b>ekip kodunu</b> gönder.</p>` : ''}
+      <p class="muted">Eklediğin kişi Sidenote’ta bu e-postayla hesap oluşturunca ekip notlarını görür. Ona ayarlardaki <b>ekip kodunu</b> gönder.</p>` : ''}
       <div class="row"><button class="btn" data-x>Kapat</button></div>`;
     const box = modal.querySelector('.members'), err = modal.querySelector('.err');
     const draw = items => {
@@ -1113,16 +1289,13 @@
     } else showModal();
   }
 
+
   // ---------- diyaloglar ----------
   function showModal() {
-    // diyalog panelin olduğu yerde açılsın
-    if (layout.mode === 'top') {
-      const pl = parseFloat(panel.style.left) || 10, pt = parseFloat(panel.style.top) || 84;
-      Object.assign(modalBg.style, { left: pl + 'px', width: '360px', top: pt + 'px', bottom: '10px', right: 'auto' });
-    } else {
-      const left = layout.side === 'right' ? 10 + 64 + 10 : 10;
-      Object.assign(modalBg.style, { left: left + 'px', width: '360px', top: '10px', bottom: '10px', right: 'auto' });
-    }
+    // diyalog panelin üstünde açılır
+    if (!panelOpen) openPanel();
+    const r = panel.getBoundingClientRect();
+    Object.assign(modalBg.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
     modalBg.classList.add('show'); setIgnore(false);
   }
   function closeModal() { modalBg.classList.remove('show'); }
@@ -1152,8 +1325,18 @@
   function toast(msg, actionLabel, action, duration) {
     const t = $('toast'); t.innerHTML = ''; t.append(document.createTextNode(msg));
     t.classList.toggle('action', !!action); t.classList.toggle('hit', !!action);
-    if (action) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = actionLabel; b.onclick = () => { action(); t.classList.remove('show'); }; t.appendChild(b); }
-    t.classList.add('show'); clearTimeout(toastT);
+    if (action) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = actionLabel; b.onclick = () => { action(); t.classList.remove('show', 'hit'); }; t.appendChild(b); }
+    t.style.left = '0px'; t.style.top = '0px';   // eski konum genişliği daraltmasın
+    t.classList.add('show');
+    // panel açıksa altında, değilse rayın yanında
+    const r = (panelOpen ? panel : rail).getBoundingClientRect(), w = t.offsetWidth, h = t.offsetHeight;
+    let x, y;
+    if (panelOpen) { x = r.left + (r.width - w) / 2; y = r.bottom - h - 16; }
+    else if (layout.mode === 'top') { x = r.left + (r.width - w) / 2; y = r.bottom + 10; }
+    else { x = r.left < innerWidth / 2 ? r.right + 10 : r.left - w - 10; y = r.top + r.height / 2 - h / 2; }
+    t.style.left = clamp(x, 6, Math.max(6, innerWidth - w - 6)) + 'px';
+    t.style.top = clamp(y, 6, Math.max(6, innerHeight - h - 6)) + 'px';
+    clearTimeout(toastT);
     toastT = setTimeout(() => t.classList.remove('show', 'hit'), duration || (action ? 5000 : 2000));
   }
 
@@ -1162,22 +1345,24 @@
     if (e.key === 'Escape') {
       if (modalBg.classList.contains('show')) closeModal();
       else if (overlayOpen()) hideMenus();
+      else if (view === 'settings' && panelOpen) closeSettings();
       else closePanel();
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   });
   document.addEventListener('mousedown', e => {
-    if (!e.target.closest('.menu') && !e.target.closest('#settingsBtn') && !e.target.closest('#pMenu') && !e.target.closest('.note-actions')) hideMenus();
+    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('.note-actions')) hideMenus();
   });
 
   // ---------- ana süreçten gelenler ----------
   api.onBlur(() => { hideMenus(); if (panelOpen && !pinned) closePanel(); });
   api.onToggle(() => {
     if (panelOpen) { closePanel(); return; }
-    searching = false;
+    searching = false; view = 'notes';
     if (!tabById(state.active)) state.active = state.tabs[0] && state.tabs[0].id;
-    if (!state.active && !isCompany()) return;
-    openPanel(); api.focus();
+    openPanel();
+    // kısayolla açılınca hemen yazılabilsin
+    if (!body.classList.contains('gated')) focusEl(composer); else api.focus();
   });
   // Gelen veriyi mevcut nesnelerin üstüne birleştir: düzenlenen notun nesnesi ve metni korunur
   function mergeState(d, target = spaces.personal) {
@@ -1204,42 +1389,41 @@
     mergeState(d, spaces.personal);
     if (space !== 'personal') return;
     renderTabs();
-    if (panelOpen && !editing) searching ? renderSearch() : renderPanel();
+    if (panelOpen && !editing) refreshNotes();
   });
   if (api.onCompanyData) api.onCompanyData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
     mergeState(d, spaces.company);
     if (!isCompany()) return;
     renderTabs();
-    if (panelOpen && !editing) searching ? renderSearch() : renderPanel();
+    if (panelOpen && !editing) refreshNotes();
   });
   if (api.onCompanyStatus) api.onCompanyStatus(st => {
     const wasReady = companyReady();
     company = st || company;
     applySpaceUi();
-    if (settingsMenu.classList.contains('show')) buildSettingsMenu();
-    if (isCompany() && panelOpen && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
+    if (panelOpen && view === 'settings' && section === 'team') renderSettings();
+    if (isCompany() && panelOpen && view === 'notes' && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
   });
   if (api.onCompanyLocks) api.onCompanyLocks(l => {
     companyLocks = l || {};
-    if (isCompany() && panelOpen && !editing) searching ? renderSearch() : renderPanel();
+    if (isCompany() && panelOpen && !editing) refreshNotes();
   });
+  if (api.onCompanyPresence) api.onCompanyPresence(list => { presence = Array.isArray(list) ? list : []; renderOnline(); });
   api.onSettings(s => {
     settings = s;
+    pinned = settings.panelPinned !== false;
     applyUpdateDot();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     applyTheme();
     applyGameBtn();
-    if (settingsMenu.classList.contains('show')) buildSettingsMenu();
+    if (panelOpen && view === 'settings') renderSettings();
+    else if (panelOpen) $('pPin').classList.toggle('on', pinned);
   });
   api.onLayout(l => { layout = l; refreshLayout(); });
   if (api.onToast) api.onToast(msg => toast(msg, null, null, 6000));
+  if (api.onUpdateReady) api.onUpdateReady(v => { toast(`Sidenote ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
   addEventListener('resize', position);
-  tabsEl.addEventListener('wheel', e => {
-    if (layout.mode !== 'top' || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
-    e.preventDefault(); tabsEl.scrollLeft += e.deltaY;
-  }, { passive: false });
-
   // "az önce / 5 dk önce" yazılarını dakikada bir tazele (sadece panel açıkken)
   setInterval(() => {
     if (!panelOpen) return;
@@ -1250,19 +1434,18 @@
   (async () => {
     const [d, s, l] = await Promise.all([api.getData(), api.getSettings(), api.getLayout()]);
     if (d && Array.isArray(d.tabs)) state = d;
-    else state = { tabs: [{ id: uid(), name: 'Notlar', color: COLORS[1], notes: [] }], active: null };
+    else state = { tabs: [{ id: uid(), name: 'Notlar', color: COLORS[0], notes: [] }], active: null };
     spaces.personal = state;
     if (api.companyGet) { try { const st = await api.companyGet(); if (st && !st.error) company = st; } catch {} }
+    settings = s || {}; layout = l || layout;
+    pinned = settings.panelPinned !== false;
     let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
     if (last === 'company') setSpace('company', true);
     applySpaceUi();
-    settings = s || {}; layout = l || layout;
     applyUpdateDot();
     applyTheme();
     applyGameBtn();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
-    pinned = settings.panelPinned !== false;
-    expanded = !layout.autoHide;
     renderTabs(); refreshLayout();
     setIgnore(true);
   })();

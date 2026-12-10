@@ -154,10 +154,21 @@ window.KenarRender = (() => {
     doc.documentElement.style.setProperty('--note-size', (Number(size) || 14) + 'px');
   }
 
-  // 16 hazır renk (ilk 8'i eski renkler, sıra korunuyor)
-  const PALETTE = ['#f2b8d6', '#f2d64b', '#9fd8a8', '#9ec9f2', '#c5b3f2', '#f5a97f', '#e8e2dc', '#7fe0d6',
-                   '#ff9e8a', '#ffcf70', '#cde67c', '#8fd3c8', '#a7b4f5', '#e7a6e0', '#c9b49a', '#9aa7b1'];
+  // 16 hazır renk: göz yormayan, hem koyu hem açık temada seçilebilen yumuşak tonlar
+  const PALETTE = ['#D69AA0', '#D9BA7A', '#93C29B', '#86AED6', '#AE9FD6', '#D29E7E', '#7FC4B8', '#9AA6B8',
+                   '#E3A98C', '#C9B06B', '#B5B77C', '#6FB3A6', '#7EA0C8', '#C98DB4', '#A58AB8', '#B9A992'];
   // Arka plan koyuysa yazı açık renk olmalı mı? (iki yazı rengiyle kontrast karşılaştırması)
+  // 1.4 öncesi canlı renkler ekranda yumuşak karşılıklarıyla gösterilir (kayıtlı veri değişmez;
+  // ekip panosunda herkese yazma olmasın diye dönüşüm yalnızca görüntüde)
+  const OLD = ['#f2b8d6', '#f2d64b', '#9fd8a8', '#9ec9f2', '#c5b3f2', '#f5a97f', '#e8e2dc', '#7fe0d6',
+               '#ff9e8a', '#ffcf70', '#cde67c', '#8fd3c8', '#a7b4f5', '#e7a6e0', '#c9b49a', '#9aa7b1', '#8aa4ff'];
+  const NEW = ['#D69AA0', '#D9BA7A', '#93C29B', '#86AED6', '#AE9FD6', '#D29E7E', '#B9A992', '#7FC4B8',
+               '#E3A98C', '#C9B06B', '#B5B77C', '#6FB3A6', '#7EA0C8', '#C98DB4', '#B9A992', '#9AA6B8', '#7EA0C8'];
+  function tone(c) {
+    const k = String(c || '').trim().toLowerCase();
+    const i = OLD.indexOf(k);
+    return i >= 0 ? NEW[i] : (c || PALETTE[0]);
+  }
   function isDark(hex) {
     const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || '').trim());
     if (!m) return false;
@@ -168,5 +179,5 @@ window.KenarRender = (() => {
     return lightText > darkText;
   }
 
-  return { render, taskStats, dropEmptyTasks, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark };
+  return { render, taskStats, dropEmptyTasks, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark, tone };
 })();

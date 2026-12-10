@@ -4,14 +4,15 @@
 // (id ve zaman argümanlardan gelir) — uygulamanın çakışma onarımı buna dayanıyor.
 'use strict';
 
-const COLORS = ['#f2b8d6', '#f2d64b', '#9fd8a8', '#9ec9f2', '#c5b3f2', '#f5a97f', '#e8e2dc', '#7fe0d6',
-                '#ff9e8a', '#ffcf70', '#cde67c', '#8fd3c8', '#a7b4f5', '#e7a6e0', '#c9b49a', '#9aa7b1'];
+// 16 yumuşak renk (arayüzdeki paletle aynı sıra)
+const COLORS = ['#D69AA0', '#D9BA7A', '#93C29B', '#86AED6', '#AE9FD6', '#D29E7E', '#7FC4B8', '#9AA6B8',
+                '#E3A98C', '#C9B06B', '#B5B77C', '#6FB3A6', '#7EA0C8', '#C98DB4', '#A58AB8', '#B9A992'];
 const COLOR_NAMES = {
-  pembe: '#f2b8d6', sari: '#f2d64b', 'sarı': '#f2d64b', yesil: '#9fd8a8', 'yeşil': '#9fd8a8', mavi: '#9ec9f2',
-  mor: '#c5b3f2', turuncu: '#f5a97f', gri: '#e8e2dc', turkuaz: '#7fe0d6',
-  mercan: '#ff9e8a', bal: '#ffcf70', fistik: '#cde67c', 'fıstık': '#cde67c', deniz: '#8fd3c8', lavanta: '#a7b4f5',
-  orkide: '#e7a6e0', kraft: '#c9b49a', arduvaz: '#9aa7b1',
-  pink: '#f2b8d6', yellow: '#f2d64b', green: '#9fd8a8', blue: '#9ec9f2', purple: '#c5b3f2', orange: '#f5a97f', gray: '#e8e2dc', teal: '#7fe0d6'
+  pembe: '#D69AA0', sari: '#D9BA7A', 'sarı': '#D9BA7A', yesil: '#93C29B', 'yeşil': '#93C29B', mavi: '#86AED6',
+  mor: '#AE9FD6', turuncu: '#D29E7E', gri: '#9AA6B8', turkuaz: '#7FC4B8',
+  mercan: '#E3A98C', bal: '#C9B06B', fistik: '#B5B77C', 'fıstık': '#B5B77C', deniz: '#6FB3A6', lavanta: '#7EA0C8',
+  orkide: '#C98DB4', erik: '#A58AB8', kraft: '#B9A992', arduvaz: '#9AA6B8',
+  pink: '#D69AA0', yellow: '#D9BA7A', green: '#93C29B', blue: '#86AED6', purple: '#AE9FD6', orange: '#D29E7E', gray: '#9AA6B8', teal: '#7FC4B8'
 };
 const TASK_RE = /^\s*\[([ xX])\]\s?(.*)$/;
 const FENCE_RE = /^\s*```/;

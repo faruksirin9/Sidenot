@@ -23,6 +23,8 @@ const crypto = require('crypto');
 
 const LOCK_TTL = 75e3;          // bu süre yenilenmeyen kilit sahipsiz sayılır
 const LOCK_REFRESH = 25e3;
+// Kim çevrimiçi: her bilgisayar kendi kaydını aralıklarla yeniler (yalnızca ekip koduyla kullanımda)
+const PRESENCE_EVERY = 30e3, PRESENCE_TTL = 75e3;
 const RETRY_MS = [1e3, 2e3, 5e3, 10e3, 20e3, 30e3];
 
 // ekip anahtarı: 24 karakter, tahmin edilemez (144 bit), Firebase anahtarlarında geçerli karakterler
@@ -88,9 +90,12 @@ function connectionCode({ apiKey, databaseURL, team }) {
 class CompanySync extends EventEmitter {
   // store: { loadAuth, saveAuth, clearAuth, loadCache, saveCache }
   // endpoints: testlerde sahte sunucu adresleri verilir
-  constructor({ store, endpoints = {}, fetchImpl, deniedRetryMs = 15e3 } = {}) {
+  constructor({ store, endpoints = {}, fetchImpl, deniedRetryMs = 15e3, presenceEveryMs = PRESENCE_EVERY, presenceTtlMs = PRESENCE_TTL } = {}) {
     super();
     this.deniedRetryMs = deniedRetryMs;
+    this.presenceEvery = presenceEveryMs; this.presenceTtl = presenceTtlMs;
+    this.presenceSeen = {};   // "uid:at" → yerelde ilk görüldüğü an (bilgisayar saatleri farklı olabilir)
+    this.presenceT = null; this.presenceTick = null; this.lastPresenceSig = '';
     this.store = store;
     this.fetch = fetchImpl || ((...a) => fetch(...a));
     this.ep = {
@@ -186,7 +191,7 @@ class CompanySync extends EventEmitter {
     this.store && this.store.saveAuth && this.store.saveAuth(this.auth);
   }
   async signUp(email, password, name) {
-    if (!this.cfg) throw userErr('Önce şirket bağlantısını ayarla.');
+    if (!this.cfg) throw userErr('Önce ekip bağlantısını ayarla.');
     const j = await this.authPost(`${this.ep.identity}/accounts:signUp?key=${encodeURIComponent(this.cfg.apiKey)}`,
       { email, password, returnSecureToken: true });
     const nm = String(name || '').trim() || email.split('@')[0];
@@ -208,7 +213,7 @@ class CompanySync extends EventEmitter {
     return true;
   }
   async resetPassword(email) {
-    if (!this.cfg) throw userErr('Önce şirket bağlantısını ayarla.');
+    if (!this.cfg) throw userErr('Önce ekip bağlantısını ayarla.');
     const e = String(email || '').trim();
     if (!e) throw userErr('Önce e-postanı yaz.');
     await this.authPost(`${this.ep.identity}/accounts:sendOobCode?key=${encodeURIComponent(this.cfg.apiKey)}`,
@@ -223,7 +228,7 @@ class CompanySync extends EventEmitter {
     return this.publicStatus();
   }
   async signIn(email, password) {
-    if (!this.cfg) throw userErr('Önce şirket bağlantısını ayarla.');
+    if (!this.cfg) throw userErr('Önce ekip bağlantısını ayarla.');
     const j = await this.authPost(`${this.ep.identity}/accounts:signInWithPassword?key=${encodeURIComponent(this.cfg.apiKey)}`,
       { email, password, returnSecureToken: true });
     this.setAuthFrom(j, j.displayName);
@@ -232,6 +237,7 @@ class CompanySync extends EventEmitter {
   }
   signOut() {
     for (const id of [...this.myLocks.keys()]) this.unlock(id);
+    this.stopPresence(true);
     this.stop();
     this.auth = null; this.mirror = {}; this.pending = {}; this.base = { tabs: {}, notes: {} };
     this.store && this.store.clearAuth && this.store.clearAuth();
@@ -244,6 +250,7 @@ class CompanySync extends EventEmitter {
     this.auth.name = String(name || '').trim() || this.auth.name;
     this.store && this.store.saveAuth && this.store.saveAuth(this.auth);
     this.emit('status', this.publicStatus());
+    this.beat();
   }
   async token() {
     if (!this.auth) throw userErr('Giriş yapılmamış.');
@@ -277,6 +284,7 @@ class CompanySync extends EventEmitter {
 
   // ---------- canlı akış ----------
   stop() {
+    this.stopPresence();
     this.gen++;
     if (this.stream) { try { this.stream.abort(); } catch {} this.stream = null; }
     clearTimeout(this.flushT);
@@ -339,7 +347,7 @@ class CompanySync extends EventEmitter {
       let data = null; try { data = JSON.parse(dataStr); } catch {}
       if (event === 'put' || event === 'patch') {
         this.applyEvent(event, data);
-        if (first) { first = false; this.retry = 0; this.deniedOnce = false; this.setStatus('online'); this.flushSoon(0); }
+        if (first) { first = false; this.retry = 0; this.deniedOnce = false; this.setStatus('online'); this.flushSoon(0); this.startPresence(); }
         this.emitData();
       } else if (event === 'cancel') {
         return { denied: true };
@@ -413,7 +421,62 @@ class CompanySync extends EventEmitter {
       const key = id + ':' + (l && l.at);
       if (!this.lockSeen[key]) this.lockSeen[key] = now;
     }
+    const pres = (this.mirror.presence) || {};
+    for (const uid of Object.keys(pres)) {
+      const key = uid + ':' + (pres[uid] && pres[uid].at);
+      if (!this.presenceSeen[key]) this.presenceSeen[key] = now;
+    }
+    // Sunucu saatiyle yerel saat farkı: kendi kalp atışımız geri geldiğinde ölçülür.
+    // Böylece kapanmış (ya da çökmüş) birinin eski kaydı, bağlanır bağlanmaz "çevrimiçi" görünmez.
+    const mine = this.auth && pres[this.auth.uid];
+    if (mine && typeof mine.at === 'number' && this.beatSentAt) {
+      const k = this.auth.uid + ':' + mine.at;
+      if (this.presenceSeen[k] >= this.beatSentAt && this.skewKey !== k) { this.skewKey = k; this.presenceSkew = this.presenceSeen[k] - mine.at; }
+    }
     this.saveCacheSoon();
+  }
+
+  // ---------- kim çevrimiçi ----------
+  onlineList() {
+    if (!this.keyMode() || !this.auth) return [];
+    const pres = this.mirror.presence || {}, now = Date.now(), out = [];
+    const skew = this.presenceSkew;   // bilinmiyorsa (ilk kalp atışı dönmeden) yalnızca kendimizi gösteririz
+    for (const [uid, p] of Object.entries(pres)) {
+      if (!p || typeof p !== 'object') continue;
+      const me = uid === this.auth.uid;
+      const fresh = me || (typeof p.at === 'number' && skew !== undefined && now - skew - p.at < this.presenceTtl);
+      if (fresh) out.push({ uid, name: String(p.name || 'Biri').slice(0, 40), me });
+    }
+    if (this.status === 'online' && !out.some(x => x.me)) out.push({ uid: this.auth.uid, name: this.auth.name, me: true });
+    return out.sort((a, b) => (b.me - a.me) || a.name.localeCompare(b.name, 'tr'));
+  }
+  emitPresence(force) {
+    const list = this.onlineList();
+    const sig = JSON.stringify(list);
+    // eski görülme kayıtlarını temizle
+    const cut = Date.now() - 10 * 60e3;
+    for (const [k, t] of Object.entries(this.presenceSeen)) if (t < cut) delete this.presenceSeen[k];
+    if (!force && sig === this.lastPresenceSig) return;
+    this.lastPresenceSig = sig;
+    this.emit('presence', list);
+  }
+  beat() {
+    if (!this.keyMode() || !this.auth || this.status !== 'online') return;
+    if (!this.beatSentAt) this.beatSentAt = Date.now();
+    this.rest('PUT', `presence/${this.auth.uid}`, { name: this.auth.name, at: { '.sv': 'timestamp' } }).catch(() => {});
+  }
+  startPresence() {
+    this.stopPresence();
+    if (!this.keyMode()) return;
+    this.beat();
+    this.presenceT = setInterval(() => this.beat(), this.presenceEvery);
+    this.presenceTick = setInterval(() => this.emitPresence(), Math.min(15e3, this.presenceTtl / 3));
+    this.emitPresence(true);
+  }
+  stopPresence(remove) {
+    clearInterval(this.presenceT); clearInterval(this.presenceTick); this.presenceT = this.presenceTick = null;
+    this.beatSentAt = 0;
+    if (remove && this.keyMode() && this.auth) this.rest('DELETE', `presence/${this.auth.uid}`).catch(() => {});
   }
 
   // ---------- arayüz için veri ----------
@@ -448,6 +511,7 @@ class CompanySync extends EventEmitter {
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
     this.emit('data', ui);
     this.emit('locks', this.activeLocks());
+    this.emitPresence();
   }
 
   // ---------- arayüzden gelen kayıt: sadece değişenleri yaz ----------
