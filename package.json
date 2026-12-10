@@ -11,6 +11,9 @@
     "start": "electron .",
     "dist": "electron-builder --win"
   },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
   "devDependencies": {
     "electron": "^45.0.0",
     "electron-builder": "^26.0.0"
@@ -42,7 +45,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "shortcutName": "Sidenote",
-      "artifactName": "Sidenote-Setup-${version}.${ext}"
+      "artifactName": "Sidenote-Setup.${ext}"
     },
     "portable": {
       "artifactName": "Sidenote-Portable-${version}.${ext}"

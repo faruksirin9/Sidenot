@@ -465,3 +465,10 @@ body.theme-paper .modal .member{background:rgba(58,42,28,.06)}
 .note.locked .task input{pointer-events:none;opacity:.6}
 .empty .share-code{display:block;margin:14px auto 0;padding:8px 14px}
 .gate .btn + .btn{margin-top:-2px}
+/* güncelleme hazır: ayar düğmesinde nokta, menüde vurgulu düğme */
+.dot.settings{position:relative}
+.dot.settings.has-update::after{content:'';position:absolute;right:-2px;top:-2px;width:10px;height:10px;border-radius:50%;background:#3ccf6e;border:2px solid #1b1714}
+body.theme-paper .dot.settings.has-update::after{border-color:var(--paper)}
+.menu .item.update-ready{background:#3ccf6e;color:#10301c;font-weight:700}
+.menu .item.update-ready:hover{background:#4bdc7c}
+body.theme-paper .menu .item.update-ready{background:#3ccf6e;color:#10301c}

@@ -1,0 +1,67 @@
+# Sidenote — sürüm yayınlama
+#
+# main dalına her gönderimde çalışır. package.json'daki "version" için GitHub'da henüz
+# bir sürüm (release) yoksa Windows kurulum dosyasını oluşturur ve yayınlar.
+# Kurulu uygulamalar yeni sürümü kendiliğinden indirir.
+# Yeni sürüm çıkarmak için: package.json'daki version'ı artır (ör. 1.3.0 → 1.3.1) ve gönder.
+name: Sürüm yayınla
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Sürüm numarasını oku
+        id: v
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::v$v zaten yayında. Yeni sürüm için package.json'daki version'ı artır."
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "v$v yayınlanacak."
+          fi
+
+      - name: Yayın ayarını ekle (bu depo)
+        if: steps.v.outputs.exists == 'false'
+        shell: bash
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+            const [owner, repo] = process.env.GITHUB_REPOSITORY.split('/');
+            p.repository = 'https://github.com/' + owner + '/' + repo;
+            p.build.publish = { provider: 'github', owner, repo, releaseType: 'release' };
+            fs.writeFileSync('package.json', JSON.stringify(p, null, 2));
+          "
+
+      - name: Paketleri kur
+        if: steps.v.outputs.exists == 'false'
+        shell: bash
+        run: npm install --no-audit --no-fund
+
+      - name: Kurulum dosyasını oluştur ve yayınla
+        if: steps.v.outputs.exists == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npx electron-builder --win nsis --x64 --publish always

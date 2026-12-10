@@ -757,6 +757,66 @@ function start() {
   ipcMain.handle('company:addMember', safe(async email => company.addMember(email)));
   ipcMain.handle('company:removeMember', safe(async key => company.removeMember(key)));
 
+  // ---------- otomatik güncelleme (GitHub Releases) ----------
+  // Kurulu sürüm, GitHub'da yayınlanan yeni sürümü arka planda indirir; "Yeniden başlat" deyince kurulur.
+  // Kullanıcı hiç basmazsa uygulama kapanırken (ör. bilgisayar kapanırken) kendiliğinden kurulur.
+  let updater = null, manualCheck = false;
+  const update = { state: 'idle', version: null, percent: 0, error: '' };   // idle | checking | none | downloading | ready | error | unsupported
+  const updateChanged = () => { pushSettings(); rebuildTray(); };
+  function initUpdater() {
+    if (!app.isPackaged) { update.state = 'unsupported'; update.error = 'Geliştirme sürümünde otomatik güncelleme yok.'; return; }
+    try { updater = require('electron-updater').autoUpdater; }
+    catch { update.state = 'unsupported'; update.error = 'Bu kurulum otomatik güncellemeyi desteklemiyor.'; return; }
+    updater.autoDownload = true;
+    updater.autoInstallOnAppQuit = true;
+    updater.logger = null;
+    updater.on('checking-for-update', () => { update.state = 'checking'; updateChanged(); });
+    updater.on('update-not-available', () => {
+      update.state = 'none'; update.error = ''; updateChanged();
+      if (manualCheck) dockToast(`Sidenote güncel (sürüm ${app.getVersion()})`);
+      manualCheck = false;
+    });
+    updater.on('update-available', info => {
+      update.state = 'downloading'; update.version = (info && info.version) || null; update.percent = 0; updateChanged();
+      if (manualCheck) dockToast(`Yeni sürüm ${update.version || ''} indiriliyor…`);
+      manualCheck = false;
+    });
+    updater.on('download-progress', p => {
+      const pc = Math.floor((p && p.percent) || 0);
+      if (Math.floor(pc / 10) !== Math.floor(update.percent / 10)) { update.percent = pc; pushSettings(); }
+      else update.percent = pc;
+    });
+    updater.on('update-downloaded', info => {
+      update.state = 'ready'; update.version = (info && info.version) || update.version; update.percent = 100; updateChanged();
+      toDock('update:ready', update.version);
+    });
+    updater.on('error', e => {
+      // internet yoksa vb. sessizce geç; elle denetlendiyse söyle
+      const was = update.state;
+      update.state = was === 'ready' ? 'ready' : 'error';
+      update.error = String((e && e.message) || e || '').split('\n')[0].slice(0, 160);
+      updateChanged();
+      if (manualCheck) dockToast('Güncelleme denetlenemedi. İnternet bağlantını kontrol et.');
+      manualCheck = false;
+    });
+    setTimeout(() => checkUpdates(false), 20e3);
+    setInterval(() => checkUpdates(false), 3 * 3600e3);
+  }
+  function checkUpdates(manual) {
+    if (!updater) { if (manual) dockToast(update.error || 'Otomatik güncelleme kullanılamıyor.'); return; }
+    if (update.state === 'ready') { if (manual) toDock('update:ready', update.version); return; }
+    if (update.state === 'downloading' || update.state === 'checking') { if (manual) dockToast('Güncelleme zaten indiriliyor…'); return; }
+    manualCheck = !!manual;
+    try { const r = updater.checkForUpdates(); if (r && r.catch) r.catch(() => {}); } catch {}
+  }
+  function installUpdate() {
+    if (!updater || update.state !== 'ready') return;
+    // sessiz kur ve yeni sürümü aç; notlar ve pencere konumları before-quit'te kaydedilir
+    setImmediate(() => { try { updater.quitAndInstall(true, true); } catch (e) { console.error(e); } });
+  }
+  ipcMain.on('update:check', () => checkUpdates(true));
+  ipcMain.on('update:install', () => installUpdate());
+
   // ---------- tepsi ----------
   function notify(msg) {
     if (tray) tray.displayBalloon({ title: 'Sidenote', content: msg, iconType: 'info' });
@@ -802,6 +862,10 @@ function start() {
       { label: 'Veri klasörünü değiştir…', click: () => doAction('chooseDataDir') },
       { label: 'Yedekleri aç', click: () => doAction('openBackups') },
       { type: 'separator' },
+      update.state === 'ready'
+        ? { label: `Güncellemeyi kur (${update.version}) ve yeniden başlat`, click: installUpdate }
+        : { label: `Güncellemeleri denetle (sürüm ${app.getVersion()})`, enabled: !!updater, click: () => checkUpdates(true) },
+      { type: 'separator' },
       { label: 'Çıkış', click: () => app.quit() }
     ]);
     tray.setContextMenu(menu);
@@ -829,6 +893,8 @@ function start() {
       autoHide: settings.autoHide,
       openAtLogin: isOpenAtLogin(),
       claudeAccess: isClaudeOn(),
+      version: app.getVersion(),
+      update: { ...update },
       hotkeyToggle: settings.hotkeyToggle,
       hotkeyQuick: settings.hotkeyQuick,
       dataDir: dataDir(),
@@ -1033,7 +1099,8 @@ function start() {
     cleanupImages();
 
     createDock();
-    if (settings.company && settings.company.apiKey) company.configure(settings.company);
+    if (settings.company && settings.company.databaseURL) company.configure(settings.company);
+    initUpdater();
     if (isClaudeOn()) {
       startControlServer();
       // açıkça açılmışsa ve exe yeri değiştiyse (ör. geliştirme sürümünden kurulu sürüme geçiş) girdiyi güncelle

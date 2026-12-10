@@ -4,13 +4,29 @@
 
 Ekranın kenarına yapışan, her zaman üstte duran not çubuğu (Windows, Electron).
 
-## Çalıştırma
+## Kurulum (ekip için)
+
+Kurulum dosyası GitHub'daki son sürümden indirilir:
+
+`https://github.com/KULLANICI_ADI/sidenote/releases/latest/download/Sidenote-Setup.exe`
+
+(`KULLANICI_ADI` yerine deponun sahibinin GitHub adı gelir.) Windows "bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**. Bu uyarı yalnızca ilk kurulumda çıkar.
+
+Kurulu Sidenote yeni sürümleri kendiliğinden indirir. İndirme bitince "Sidenote x.y.z hazır · Yeniden başlat" bildirimi çıkar; basılmazsa güncelleme uygulama kapanırken kurulur. Elle denetlemek için ⚙ → **Sürüm** → **Güncellemeleri denetle** ya da tepsi simgesi → **Güncellemeleri denetle**.
+
+## Yeni sürüm yayınlama
+
+1. `package.json` içindeki `"version"` değerini artır (örnek: `1.3.0` → `1.3.1`).
+2. Değişiklikleri GitHub'a gönder (GitHub Desktop: **Commit to main** → **Push origin**).
+3. GitHub, `.github/workflows/release.yml` ile kurulum dosyasını kendi bilgisayarlarında oluşturur ve sürümü yayınlar (5-10 dakika). İlerlemeyi deponun **Actions** sekmesinde görebilirsin.
+
+Sürüm numarası artırılmadan gönderilen değişiklikler yayınlanmaz; depoda durur ve bir sonraki sürüme girer.
+
+## Geliştirme (kendi bilgisayarında çalıştırma)
 
 1. Node.js LTS kurulu olmalı: https://nodejs.org
-2. `Kur_ve_Baslat.bat` dosyasına çift tıkla. İlk çalıştırmada paketler indirilir.
-3. Kurulum dosyası (.exe) için `Exe_Olustur.bat` dosyasını çalıştır. Çıktılar `dist` klasörüne yazılır:
-   - `Sidenote-Setup-1.3.0.exe`: normal kurulum (eski Kenar Notları kurulumunun yerine geçer)
-   - `Sidenote-Portable-1.3.0.exe`: kurulum gerektirmez
+2. `Kur_ve_Baslat.bat` dosyasına çift tıkla. İlk çalıştırmada paketler indirilir. Geliştirme sürümü kendini güncellemez.
+3. Kurulum dosyasını kendi bilgisayarında oluşturmak istersen `Exe_Olustur.bat` dosyasını çalıştır. Çıktılar `dist` klasörüne yazılır.
 
 ## Kullanım
 
@@ -91,3 +107,4 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `src/preload.js`: arayüz ile ana süreç arasındaki köprü
 - `src/company.js`: şirket notları senkronu (Firebase giriş + Realtime Database, canlı akış, kilit, çevrimdışı kuyruk)
 - `firebase/database.rules.json`: Firebase güvenlik kuralları · `firebase/FIREBASE_KURULUM.md`: kurulum rehberi
+- `.github/workflows/release.yml`: GitHub'da kurulum dosyasını oluşturup sürümü yayınlayan otomatik iş

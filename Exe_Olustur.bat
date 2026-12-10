@@ -7,7 +7,8 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist node_modules ( call npm install || ( pause & exit /b 1 ) )
+rem paketleri her seferinde kontrol et (yeni eklenen paketler de kurulsun)
+call npm install --no-audit --no-fund || ( pause & exit /b 1 )
 echo Windows kurulum dosyasi olusturuluyor...
 call npm run dist
 if errorlevel 1 ( pause & exit /b 1 )

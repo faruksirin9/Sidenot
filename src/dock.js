@@ -18,9 +18,11 @@
     const noop = () => {};
     return {
       getData: async () => d, saveData: x => { try { localStorage.setItem(K, JSON.stringify(x)); } catch {} },
-      onData: noop, getSettings: async () => ({ autoHide: false, openAtLogin: false, hotkeyToggle: 'Control+Alt+Space', hotkeyQuick: 'Control+Alt+N', mode: 'left',
+      onData: noop, getSettings: async () => ({ version: '1.3.0', update: (window.__upState || { state: 'none' }), autoHide: false, openAtLogin: false, hotkeyToggle: 'Control+Alt+Space', hotkeyQuick: 'Control+Alt+N', mode: 'left',
         displays: [{ index: 1, id: 1, w: 2560, h: 1440, primary: true, current: true }, { index: 2, id: 2, w: 1920, h: 1080 }, { index: 3, id: 3, w: 1920, h: 1080 }] }),
       setSetting: noop, onSettings: noop,
+      checkUpdates: () => { window.__upChecked = (window.__upChecked || 0) + 1; }, installUpdate: () => { window.__upInstalled = true; },
+      onUpdateReady: cb => { window.__upReady = cb; },
       getLayout: async () => { let o = null; try { o = JSON.parse(localStorage.getItem('kenar-preview-layout')); } catch {} return { side: 'right', mode: 'left', barCenterY: Math.round(innerHeight / 2), barCenterX: Math.round(innerWidth / 2), autoHide: false, ...(o || {}) }; },
       onLayout: noop, action: noop, setIgnore: noop, focus: async () => {}, release: noop,
       dragStart: noop, dragEnd: noop, onBlur: noop, onCursor: noop, onToggle: noop,
@@ -784,6 +786,9 @@
       <div class="label">Şirket notları</div>
       ${companySection()}
       <div class="sep"></div>
+      <div class="label">Sürüm ${esc(s.version || '')}</div>
+      ${updateSection()}
+      <div class="sep"></div>
       <button class="item" data-act="openDataDir">Veri klasörünü aç</button>
       <button class="item" data-act="chooseDataDir">Veri klasörünü değiştir…</button>
       <button class="item" data-act="openBackups">Yedekleri aç</button>
@@ -826,6 +831,8 @@
   };
   settingsMenu.addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.up === 'install') { hideMenus(); api.installUpdate(); return; }
+    if (t.dataset.up === 'check') { hideMenus(); api.checkUpdates(); toast('Güncellemeler denetleniyor…'); return; }
     if (t.dataset.co) { hideMenus(); companyAction(t.dataset.co); return; }
     if (t.dataset.theme) { settings.theme = t.dataset.theme; applyTheme(); api.setSetting('theme', t.dataset.theme); buildSettingsMenu(); return; }
     if (t.dataset.fam) { const [w, k] = t.dataset.fam.split(':'); changeFont({ [w + 'Family']: k }); return; }
@@ -989,6 +996,23 @@
   // son yazılan ad, bir sonraki formda hazır gelsin
   const lastName = () => { try { return localStorage.getItem('sidenote-name') || ''; } catch { return ''; } };
   const rememberName = n => { try { if (n) localStorage.setItem('sidenote-name', n); } catch {} };
+
+  function updateSection() {
+    const u = (settings && settings.update) || {};
+    if (u.state === 'ready') return `<button class="item update-ready" data-up="install">Yeni sürümü kur (${esc(u.version)}) · yeniden başlatır</button>`;
+    if (u.state === 'downloading') return `<div class="note-text">Yeni sürüm ${esc(u.version || '')} indiriliyor… %${u.percent || 0}</div>`;
+    if (u.state === 'checking') return '<div class="note-text">Denetleniyor…</div>';
+    if (u.state === 'unsupported') return `<div class="note-text">${esc(u.error)}</div>`;
+    const note = u.state === 'none' ? 'Güncel.' : u.state === 'error' ? 'Son denetim yapılamadı (internet?).' : 'Yeni sürümler kendiliğinden iner.';
+    return `<div class="note-text">${note}</div><button class="item" data-up="check">Güncellemeleri denetle</button>`;
+  }
+  function applyUpdateDot() {
+    const ready = !!(settings && settings.update && settings.update.state === 'ready');
+    $('settingsBtn').classList.toggle('has-update', ready);
+  }
+  if (api.onUpdateReady) api.onUpdateReady(v => {
+    toast(`Sidenote ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000);
+  });
 
   function companySection() {
     const c = company;
@@ -1187,6 +1211,7 @@
   });
   api.onSettings(s => {
     settings = s;
+    applyUpdateDot();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     applyTheme();
     applyGameBtn();
@@ -1217,6 +1242,7 @@
     if (last === 'company') setSpace('company', true);
     applySpaceUi();
     settings = s || {}; layout = l || layout;
+    applyUpdateDot();
     applyTheme();
     applyGameBtn();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);

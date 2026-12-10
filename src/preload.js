@@ -45,6 +45,11 @@ contextBridge.exposeInMainWorld('api', {
   copyText: text => ipcRenderer.invoke('clip:write', text),
   openLink: url => ipcRenderer.send('link:open', url),
 
+  // otomatik güncelleme
+  checkUpdates: () => ipcRenderer.send('update:check'),
+  installUpdate: () => ipcRenderer.send('update:install'),
+  onUpdateReady: cb => on('update:ready', cb),
+
   // şirket notları
   companyGet: () => ipcRenderer.invoke('company:get'),
   companyConfigure: (text, name) => ipcRenderer.invoke('company:configure', text, name),

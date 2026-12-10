@@ -1,2 +1,6 @@
+# paketler ve derleme çıktıları depoya girmez
 node_modules/
 dist/
+*.log
+.DS_Store
+Thumbs.db
