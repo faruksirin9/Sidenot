@@ -902,13 +902,21 @@ function start() {
   // ---------- Windows açılışında başlat ----------
   // Yazarken ve okurken AYNI yol/argüman verilmeli; yoksa Windows kaydı bulunamaz ve ayar "kapalı" görünür.
   // Kayıt adı sabit: kurulu sürüm, geliştirme sürümünün eski kaydının üstüne yazar (iki kayıt oluşmaz).
+  const LOGIN_NAME = 'KenarNotlari';   // Windows'ta "Run" kaydının adı (eski sürümlerle aynı)
   function loginOpts() {
     return app.isPackaged
-      ? { name: 'KenarNotlari', path: process.execPath, args: [] }
-      : { name: 'KenarNotlari', path: process.execPath, args: [path.resolve(__dirname, '..')] };
+      ? { name: LOGIN_NAME, path: process.execPath, args: [] }
+      : { name: LOGIN_NAME, path: process.execPath, args: [path.resolve(__dirname, '..')] };
   }
   function isOpenAtLogin() {
-    try { return !!app.getLoginItemSettings(loginOpts()).openAtLogin; } catch { return false; }
+    try {
+      const s = app.getLoginItemSettings(loginOpts());
+      // Windows'ta Electron'un "openAtLogin" değeri kayıtları yalnızca varsayılan adla (uygulama kimliği) arar;
+      // biz kendi adımızla yazdığımız için kaydı başlangıç listesinden (launchItems) buluyoruz.
+      // Görev Yöneticisi'nden kapatılmışsa (enabled: false) açık sayılmaz.
+      if (Array.isArray(s.launchItems)) return s.launchItems.some(it => it && it.name === LOGIN_NAME && it.enabled !== false);
+      return !!s.openAtLogin;
+    } catch { return false; }
   }
 
   // ---------- ayarlar ve eylemler ----------
