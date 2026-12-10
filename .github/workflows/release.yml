@@ -1,9 +1,13 @@
 # Sidenote — sürüm yayınlama
 #
 # main dalına her gönderimde çalışır. package.json'daki "version" için GitHub'da henüz
-# bir sürüm (release) yoksa Windows kurulum dosyasını oluşturur ve yayınlar.
+# eksiksiz bir sürüm (release) yoksa Windows kurulum dosyasını oluşturur ve yayınlar.
 # Kurulu uygulamalar yeni sürümü kendiliğinden indirir.
-# Yeni sürüm çıkarmak için: package.json'daki version'ı artır (ör. 1.3.0 → 1.3.1) ve gönder.
+# Yeni sürüm çıkarmak için: package.json'daki version'ı artır (ör. 1.3.1 → 1.3.2) ve gönder.
+#
+# Not: Yayınlamayı electron-builder'a bırakmıyoruz; o aynı anda iki sürüm oluşturmaya çalışıp
+# "422 Published releases must have a valid tag" hatasıyla yarıda kalabiliyor. Kurulum dosyası
+# electron-builder ile oluşturulur, etiket ve sürüm gh ile tek seferde yayınlanır.
 name: Sürüm yayınla
 
 on:
@@ -21,24 +25,40 @@ concurrency:
 jobs:
   release:
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
     steps:
       - uses: actions/checkout@v5
 
       - name: Sürüm numarasını oku
         id: v
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
         run: |
           v=$(node -p "require('./package.json').version")
           echo "version=$v" >> "$GITHUB_OUTPUT"
-          if gh release view "v$v" > /dev/null 2>&1; then
+          # yalnızca taslak olmayan ve latest.yml içeren sürüm "yayında" sayılır
+          assets=$(gh release view "v$v" --json isDraft,assets --jq 'select(.isDraft == false) | .assets[].name' 2>/dev/null || true)
+          if printf '%s\n' "$assets" | grep -qx 'latest.yml'; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
             echo "::notice::v$v zaten yayında. Yeni sürüm için package.json'daki version'ı artır."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
             echo "v$v yayınlanacak."
+          fi
+
+      - name: Yarım kalmış sürümü temizle
+        if: steps.v.outputs.exists == 'false'
+        shell: bash
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          if gh release view "v$v" > /dev/null 2>&1; then
+            echo "Yarım kalmış v$v sürümü siliniyor."
+            gh release delete "v$v" --yes --cleanup-tag
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" > /dev/null 2>&1; then
+            echo "Sürümsüz kalmış v$v etiketi siliniyor."
+            git push origin ":refs/tags/v$v"
           fi
 
       - name: Yayın ayarını ekle (bu depo)
@@ -59,9 +79,37 @@ jobs:
         shell: bash
         run: npm install --no-audit --no-fund
 
-      - name: Kurulum dosyasını oluştur ve yayınla
+      - name: Kurulum dosyasını oluştur
         if: steps.v.outputs.exists == 'false'
         shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: npx electron-builder --win nsis --x64 --publish always
+        run: npx electron-builder --win nsis --x64 --publish never
+
+      - name: Sürümü yayınla
+        if: steps.v.outputs.exists == 'false'
+        shell: bash
+        run: |
+          v="${{ steps.v.outputs.version }}"
+          ls -l dist
+          test -f dist/Sidenote-Setup.exe || { echo "::error::dist/Sidenote-Setup.exe oluşmadı"; exit 1; }
+          # güncelleme bilgisi dosyası (electron-builder normalde kendisi yazar; yoksa burada oluştur)
+          if [ ! -f dist/latest.yml ]; then
+            echo "latest.yml yok, oluşturuluyor."
+            node -e "
+              const fs = require('fs'), crypto = require('crypto');
+              const b = fs.readFileSync('dist/Sidenote-Setup.exe');
+              const sha = crypto.createHash('sha512').update(b).digest('base64');
+              const v = require('./package.json').version;
+              fs.writeFileSync('dist/latest.yml',
+                'version: ' + v + '\n' +
+                'files:\n  - url: Sidenote-Setup.exe\n    sha512: ' + sha + '\n    size: ' + b.length + '\n' +
+                'path: Sidenote-Setup.exe\nsha512: ' + sha + '\n' +
+                'releaseDate: \'' + new Date().toISOString() + '\'\n');
+            "
+          fi
+          cat dist/latest.yml
+          files=(dist/Sidenote-Setup.exe dist/latest.yml)
+          [ -f dist/Sidenote-Setup.exe.blockmap ] && files+=(dist/Sidenote-Setup.exe.blockmap)
+          git tag "v$v" "$GITHUB_SHA"
+          git push origin "refs/tags/v$v"
+          gh release create "v$v" "${files[@]}" --verify-tag --title "Sidenote $v" \
+            --notes "Kurulu Sidenote uygulamaları bu sürümü kendiliğinden indirir. İlk kez kuracaklar için: Sidenote-Setup.exe"

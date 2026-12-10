@@ -698,8 +698,21 @@ function start() {
   company.on('status', st => toDock('company:status', companyPublic(st)));
   company.on('locks', l => toDock('company:locks', l));
   company.on('error', msg => dockToast(msg));
+  // GitHub'dan derlenen kurulu sürümde app-update.yml depo bilgisini taşır → ekibe verilecek indirme bağlantısı
+  let downloadUrlCache;
+  function downloadUrl() {
+    if (downloadUrlCache !== undefined) return downloadUrlCache;
+    downloadUrlCache = null;
+    try {
+      const y = fs.readFileSync(path.join(process.resourcesPath || '', 'app-update.yml'), 'utf8');
+      const owner = (/^owner:\s*['"]?([^'"\s]+)/m.exec(y) || [])[1];
+      const repo = (/^repo:\s*['"]?([^'"\s]+)/m.exec(y) || [])[1];
+      if (owner && repo) downloadUrlCache = `https://github.com/${owner}/${repo}/releases/latest/download/Sidenote-Setup.exe`;
+    } catch {}
+    return downloadUrlCache;
+  }
   function companyPublic(st = company.publicStatus()) {
-    return { ...st, code: company.cfg ? connectionCode(company.cfg) : null };
+    return { ...st, code: company.cfg ? connectionCode(company.cfg) : null, downloadUrl: downloadUrl() };
   }
   // invoke yanıtları: hata fırlatmak yerine { error } döndür (arayüz Türkçe mesajı gösterir)
   const safe = fn => async (e, ...a) => {

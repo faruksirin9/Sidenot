@@ -65,6 +65,7 @@ Sürüm numarası artırılmadan gönderilen değişiklikler yayınlanmaz; depod
 - İnternet yokken yazılanlar bekler ve bağlantı gelince gönderilir.
 - Kişisel notlar Firebase'e hiç gitmez.
 - Hesap gerekmez: ekibi kuran kişi Firebase kodunu yapıştırır, Sidenote gizli bir ekip kodu (`SN2:…`) üretir. Bu kodu yapıştırıp adını yazan ekibe katılır. Kodu yalnızca ekibinle paylaş.
+- Ekibe katılım için ⚙ → **Şirket notları** → **Davet mesajını kopyala**: indirme bağlantısı, 3 adım ve ekip kodu tek mesajda.
 - Kurulum için `firebase/FIREBASE_KURULUM.md` dosyasına bak. Bu kurulumu yalnızca ekibi kuran kişi bir kez yapar.
 
 ## Claude ile kullanım (MCP)

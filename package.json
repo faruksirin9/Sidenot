@@ -1,7 +1,7 @@
 {
   "name": "sidenote",
   "productName": "Sidenote",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Ekran kenarına yapışan, her zaman üstte duran not çubuğu",
   "main": "src/main.js",
   "author": "Sidenote",

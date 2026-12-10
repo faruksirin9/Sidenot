@@ -52,7 +52,7 @@
             if (/^SN1:/.test(t || '')) { co.st = { ...co.st, configured: true, keyMode: false, status: 'signedOut', code: 'SN1:onizleme' }; return { ...co.st }; }
             if (!/SN2:|apiKey|firebaseio|firebasedatabase/.test(t || '')) return { error: 'Bu metinde ekip kodu ya da Firebase bilgisi bulunamadı. Arkadaşından aldığın SN2: ile başlayan kodu ya da Firebase’deki firebaseConfig kodunu yapıştır.' };
             if (!n) return { error: 'Adını yaz; notlarda kimin yazdığı böyle görünecek.' };
-            co.st = { ...co.st, configured: true, keyMode: true, code: 'SN2:onizlemeKodu' };
+            co.st = { ...co.st, configured: true, keyMode: true, code: 'SN2:onizlemeKodu', downloadUrl: 'https://github.com/ornek/Sidenot/releases/latest/download/Sidenote-Setup.exe' };
             const r = login('', n); r.isOwner = false; co.st.isOwner = false; r.created = !/SN2:/.test(t); return r;
           },
           companyJoin: async n => (n ? login('', n) : { error: 'Adını yaz; notlarda görünecek.' }),
@@ -320,9 +320,10 @@
         $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
         notesEl.innerHTML = '<div class="empty">Şirket panosunda henüz sekme yok.<br>Çubuktaki <b>+</b> ile ilk sekmeyi aç; herkes görecek.</div>';
         if (company.code) {
-          const cb = document.createElement('button'); cb.className = 'btn share-code'; cb.textContent = 'Ekip kodunu kopyala';
-          cb.title = 'Arkadaşlarına gönder; kodu yapıştırıp adını yazan ekibe katılır';
-          cb.onclick = () => copyText(company.code);
+          const cb = document.createElement('button'); cb.className = 'btn share-code';
+          cb.textContent = company.keyMode ? 'Davet mesajını kopyala' : 'Ekip kodunu kopyala';
+          cb.title = 'Arkadaşlarına gönder; indirme bağlantısı ve ekip kodu içinde';
+          cb.onclick = () => copyText(company.keyMode ? inviteText() : company.code);
           notesEl.querySelector('.empty').appendChild(cb);
         }
         return;
@@ -367,6 +368,18 @@
     });
   }
 
+  // ekip arkadaşına gönderilecek hazır mesaj: indirme bağlantısı + 3 adım + ekip kodu
+  function inviteText() {
+    const link = company.downloadUrl;
+    return [
+      'Sidenote şirket notlarına davetlisin.',
+      link ? `1) İndir ve kur: ${link}` : '1) Sidenote kurulum dosyasını benden iste ve kur.',
+      '   Windows uyarı verirse: Ek bilgi → Yine de çalıştır.',
+      '2) Sidenote çubuğunun üstündeki kişi simgesine bas.',
+      '3) Aşağıdaki kodu yapıştır, adını yaz ve Bağlan de:',
+      company.code || ''
+    ].join('\n');
+  }
   async function copyText(txt) {
     let ok = false;
     try { ok = await api.copyText(txt); } catch {}
@@ -888,7 +901,7 @@
   // yeni ekip kurulunca kodu hemen paylaşmayı öner
   function afterConnect(r) {
     company = r; applySpaceUi(); renderPanel();
-    if (r.created) toast('Ekip hazır. Arkadaşlarına ekip kodunu gönder', 'Kodu kopyala', () => copyText(r.code), 9000);
+    if (r.created) toast('Ekip hazır. Arkadaşlarına davet mesajını gönder', 'Davet mesajını kopyala', () => copyText(inviteText()), 9000);
   }
   function renderCompanyGate() {
     const title = $('pTitle');
@@ -1021,7 +1034,8 @@
     const pend = c.pending ? `<br>${c.pending} değişiklik gönderilmeyi bekliyor` : '';
     if (c.keyMode) return `<div class="note-text"><b>${esc(c.user.name)}</b> · ekip koduyla<br>Durum: ${statusText()}${pend}</div>
       <button class="item" data-co="name">Adımı değiştir…</button>
-      <button class="item" data-co="code">Ekip kodunu kopyala</button>
+      <button class="item" data-co="invite">Davet mesajını kopyala</button>
+      <button class="item" data-co="code">Yalnızca ekip kodunu kopyala</button>
       <button class="item" data-co="signOut">Ekipten çık</button>
       <button class="item" data-co="disconnect">Bağlantıyı kaldır</button>`;
     return `<div class="note-text"><b>${esc(c.user.name || c.user.email)}</b>${c.isOwner ? ' · ekip sahibi' : ''}<br>${esc(c.user.email)}<br>Durum: ${statusText()}${pend}</div>
@@ -1047,6 +1061,7 @@
       return;
     }
     if (act === 'code') { if (company.code) copyText(company.code); else toast('Ekip kodu yok'); return; }
+    if (act === 'invite') { if (company.code) copyText(inviteText()); else toast('Ekip kodu yok'); return; }
     if (act === 'name') {
       askName('Notlarda görünen adın', (company.user && company.user.name) || '', async v => {
         const r = await api.companySetName(v); if (r && !r.error) company = r;
