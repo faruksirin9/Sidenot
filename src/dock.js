@@ -1,0 +1,1228 @@
+// Sidenote — çubuk ve panel
+(() => {
+  Icons.hydrate();   // data-icon taşıyan butonlara SVG ikonları yerleştir (satır içi script CSP'ye takılır)
+  const COLORS = KenarRender.PALETTE;
+  const onDark = c => KenarRender.isDark(c);
+  const TAB_MIME = 'application/x-kenar-tab';
+  const $ = id => document.getElementById(id);
+  const uid = () => Math.random().toString(36).slice(2, 10);
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const TASK_RE = /^\s*\[([ xX])\]\s?(.*)$/;
+
+  // Tarayıcı önizlemesinde resimler bellekte tutulur
+  const previewImgs = {};
+  // Electron dışında (tarayıcıda önizleme) çalışabilmesi için yedek API
+  const api = window.api || (() => {
+    const K = 'kenar-preview';
+    let d = null; try { d = JSON.parse(localStorage.getItem(K)); } catch {}
+    const noop = () => {};
+    return {
+      getData: async () => d, saveData: x => { try { localStorage.setItem(K, JSON.stringify(x)); } catch {} },
+      onData: noop, getSettings: async () => ({ autoHide: false, openAtLogin: false, hotkeyToggle: 'Control+Alt+Space', hotkeyQuick: 'Control+Alt+N', mode: 'left',
+        displays: [{ index: 1, id: 1, w: 2560, h: 1440, primary: true, current: true }, { index: 2, id: 2, w: 1920, h: 1080 }, { index: 3, id: 3, w: 1920, h: 1080 }] }),
+      setSetting: noop, onSettings: noop,
+      getLayout: async () => { let o = null; try { o = JSON.parse(localStorage.getItem('kenar-preview-layout')); } catch {} return { side: 'right', mode: 'left', barCenterY: Math.round(innerHeight / 2), barCenterX: Math.round(innerWidth / 2), autoHide: false, ...(o || {}) }; },
+      onLayout: noop, action: noop, setIgnore: noop, focus: async () => {}, release: noop,
+      dragStart: noop, dragEnd: noop, onBlur: noop, onCursor: noop, onToggle: noop,
+      saveImage: async (bytes, ext) => {
+        const name = 'p' + Math.random().toString(36).slice(2, 8) + '.' + ext;
+        previewImgs[name] = URL.createObjectURL(new Blob([bytes], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
+        return name;
+      },
+      clipboardImage: async () => null,
+      copyText: async t => { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } },
+      openLink: u => { window.__lastLink = u; }, openSticky: id => { window.__lastSticky = id; },
+      openRef: src => { window.__lastRef = src; },
+      // önizleme: sahte şirket bağlantısı (gerçeği ana süreçte, Firebase ile)
+      ...(() => {
+        const co = { st: { status: 'unconfigured', configured: false, user: null, isOwner: false, owner: null, pending: 0, loaded: false, code: null },
+          data: { tabs: [], ver: 1 }, locks: {}, members: [], cbs: {} };
+        window.__co = co;
+        const cp = x => JSON.parse(JSON.stringify(x));
+        const login = (email, name) => {
+          co.st = { ...co.st, user: { uid: 'u1', email, name }, status: 'online', loaded: true, isOwner: true, owner: { email, name }, verified: true };
+          setTimeout(() => { co.cbs.data && co.cbs.data(cp(co.data)); co.cbs.locks && co.cbs.locks(cp(co.locks)); });
+          return { ...co.st };
+        };
+        return {
+          companyGet: async () => ({ ...co.st }),
+          companyConfigure: async (t, n) => {
+            if (/^SN1:/.test(t || '')) { co.st = { ...co.st, configured: true, keyMode: false, status: 'signedOut', code: 'SN1:onizleme' }; return { ...co.st }; }
+            if (!/SN2:|apiKey|firebaseio|firebasedatabase/.test(t || '')) return { error: 'Bu metinde ekip kodu ya da Firebase bilgisi bulunamadı. Arkadaşından aldığın SN2: ile başlayan kodu ya da Firebase’deki firebaseConfig kodunu yapıştır.' };
+            if (!n) return { error: 'Adını yaz; notlarda kimin yazdığı böyle görünecek.' };
+            co.st = { ...co.st, configured: true, keyMode: true, code: 'SN2:onizlemeKodu' };
+            const r = login('', n); r.isOwner = false; co.st.isOwner = false; r.created = !/SN2:/.test(t); return r;
+          },
+          companyJoin: async n => (n ? login('', n) : { error: 'Adını yaz; notlarda görünecek.' }),
+          companyToKeyMode: async n => { if (!n) return { error: 'Adını yaz; notlarda kimin yazdığı böyle görünecek.' }; co.st = { ...co.st, keyMode: true, code: 'SN2:onizlemeKodu' }; return { ...login('', n), created: true }; },
+          companySignIn: async (e, p) => (p.length < 6 ? { error: 'E-posta ya da şifre yanlış.' } : login(e, e.split('@')[0])),
+          companySignUp: async (e, p, n) => (p.length < 6 ? { error: 'Şifre en az 6 karakter olmalı.' } : login(e, n)),
+          companySignOut: async () => (co.st = { ...co.st, user: null, status: 'signedOut', loaded: false }, { ...co.st }),
+          companySendVerification: async () => true,
+          companyResetPassword: async e => (e ? true : { error: 'Önce e-postanı yaz.' }),
+          companyRetry: async () => ({ ...co.st }),
+          companyDisconnect: async () => (co.st = { ...co.st, user: null, configured: false, status: 'unconfigured', loaded: false, code: null }, { ...co.st }),
+          companySetName: async n => (co.st.user.name = n, { ...co.st }),
+          companySave: ui => { co.data = cp({ tabs: ui.tabs, ver: ui.ver }); },
+          companyLock: async id => (co.locks[id] ? { ok: false, by: co.locks[id].name } : { ok: true }),
+          companyUnlock: noop,
+          companyMembers: async () => co.members,
+          companyAddMember: async e => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e) ? (co.members.push({ key: e, email: e }), co.members) : { error: 'Geçerli bir e-posta yaz.' }),
+          companyRemoveMember: async k => (co.members = co.members.filter(m => m.key !== k)),
+          onCompanyData: cb => { co.cbs.data = cb; }, onCompanyStatus: cb => { co.cbs.status = cb; }, onCompanyLocks: cb => { co.cbs.locks = cb; }
+        };
+      })()
+    };
+  })();
+
+  // ---------- durum ----------
+  let state = { tabs: [], active: null };
+  // İki sayfa: kişisel notlar (bu bilgisayarda) ve şirket notları (Firebase, herkeste ortak)
+  let space = 'personal';
+  const spaces = { personal: state, company: { tabs: [], active: null } };
+  let company = { status: 'unconfigured', configured: false, user: null, isOwner: false, pending: 0 };
+  let companyLocks = {};
+  const isCompany = () => space === 'company';
+  const companyLive = () => !!(company.user && ['online', 'offline', 'connecting'].includes(company.status));
+  const companyReady = () => companyLive() && !!company.loaded;
+  let settings = {};
+  let layout = { side: 'right', mode: 'left', barCenterY: 300, autoHide: true };
+  let expanded = false, panelOpen = false, pinned = false, searching = false, dragging = false;
+  let inside = false, lastInside = 0, ignoring = null, menuTabId = null;
+  let editing = null;   // { note, tab, el } — o an metni düzenlenen not
+  let busy = false;     // dosya seçme penceresi açıkken panel kapanmasın
+
+  const body = document.body, bar = $('bar'), handle = $('handle'), panel = $('panel'),
+        tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), settingsMenu = $('settingsMenu'),
+        modalBg = $('modalBg'), modal = $('modal');
+
+  const tabById = id => state.tabs.find(t => t.id === id);
+  let saveT;
+  // kayıt, o an hangi sayfadaysak oraya gider (sayfa değişse de bekleyen kayıt doğru yere gider)
+  const saveTs = {};
+  const sendSave = (sp, st) => { if (sp === 'company') { if (api.companySave) api.companySave(st); } else api.saveData(st); };
+  const save = () => { const sp = space, st = state; clearTimeout(saveTs[sp]); saveTs[sp] = setTimeout(() => sendSave(sp, st), 200); };
+  const saveNow = () => { const sp = space; clearTimeout(saveTs[sp]); sendSave(sp, state); };
+  const baseName = p => String(p || '').split(/[\\/]/).pop();
+  const imgSrc = name => window.api ? 'kref://img/' + encodeURIComponent(name) : (previewImgs[name] || '');
+  // notta küçük kopya gösterilir; büyük pencerede orijinal açılır
+  const thumbSrc = name => window.api ? 'kref://thumb/' + encodeURIComponent(name) : (previewImgs[name] || '');
+  const hasRefs = n => !!(n.images && n.images.length);
+  const hasContent = n => !!(n.text.trim() || hasRefs(n));
+
+  // ---------- yerleşim ----------
+  function applyClasses() {
+    body.classList.toggle('side-right', layout.side === 'right');
+    body.classList.toggle('side-left', layout.side === 'left');
+    ['left', 'right', 'float', 'top'].forEach(m => body.classList.toggle('mode-' + m, layout.mode === m));
+    body.classList.toggle('autohide', !!layout.autoHide);
+    body.classList.toggle('collapsed', !expanded && !panelOpen);
+    body.classList.toggle('dragging', dragging);
+    panel.classList.toggle('open', panelOpen);
+    panel.classList.toggle('hit', panelOpen);
+    body.classList.toggle('panel-open', panelOpen && !searching);
+    // çubuk sabitleme: sabitliyken kenara küçülmez, sekme başlıkları hep görünür
+    const pinBtn = $('barPin');
+    pinBtn.classList.toggle('on', !layout.autoHide);
+    pinBtn.title = layout.autoHide ? 'Çubuğu sabitle (kenara küçülmesin, başlıklar hep görünsün)' : 'Sabitlemeyi kaldır (fare çekilince kenara küçülsün)';
+  }
+
+  function position() {
+    const H = innerHeight, W = innerWidth, cy = layout.barCenterY;
+    if (layout.mode === 'top') {
+      // yatay çubuk tepede, panel altında; ikisi de çubuğun ortasına hizalı
+      const cx = layout.barCenterX || W / 2;
+      const bw = bar.offsetWidth;
+      bar.style.left = clamp(cx - bw / 2, 10, Math.max(10, W - bw - 10)) + 'px';
+      bar.style.top = '10px';
+      const top = 10 + bar.offsetHeight + 10;
+      const ph = Math.min(640, H - top - 10);
+      panel.style.height = ph + 'px';
+      panel.style.top = top + 'px';
+      panel.style.left = clamp(cx - 180, 10, Math.max(10, W - 370)) + 'px';
+      const hw = clamp(bw * 0.6, 140, 320);
+      handle.style.width = hw + 'px'; handle.style.height = '';
+      handle.style.left = clamp(cx - hw / 2, 10, W - hw - 10) + 'px'; handle.style.top = '';
+      return;
+    }
+    bar.style.left = ''; panel.style.left = ''; handle.style.left = ''; handle.style.width = '';
+    const bh = bar.offsetHeight;
+    bar.style.top = clamp(cy - bh / 2, 10, Math.max(10, H - bh - 10)) + 'px';
+    const ph = Math.min(640, H - 20);
+    panel.style.height = ph + 'px';
+    panel.style.top = clamp(cy - ph / 2, 10, Math.max(10, H - ph - 10)) + 'px';
+    const hh = clamp(bh * 0.8, 110, 260);   // kenarda daha kolay fark edilsin
+    handle.style.height = hh + 'px';
+    handle.style.top = clamp(cy - hh / 2, 10, H - hh - 10) + 'px';
+  }
+
+  function refreshLayout() { applyClasses(); position(); }
+
+  // ---------- fare geçirgenliği ----------
+  function setIgnore(v) { if (v !== ignoring) { ignoring = v; api.setIgnore(v); } }
+  const overlayOpen = () => tabMenu.classList.contains('show') || settingsMenu.classList.contains('show') || modalBg.classList.contains('show');
+
+  // ---------- oyun modu ----------
+  // Açıkken çubuk, fare kenarda GAME_DELAY kadar bekleyince açılır; o zamana kadar
+  // tıklamalar alttaki oyuna geçer (kazara açılıp oyunu bölmesin).
+  const GAME_DELAY = 1500;
+  const gameMode = () => !!settings.gameMode;
+  let armT = null;
+  function disarm() { if (armT) { clearTimeout(armT); armT = null; } body.classList.remove('arming'); }
+  function armExpand() {
+    if (armT) return;
+    body.classList.add('arming');
+    armT = setTimeout(() => {
+      armT = null; body.classList.remove('arming');
+      if (inside && !expanded) { expanded = true; lastInside = Date.now(); refreshLayout(); setIgnore(false); }
+    }, GAME_DELAY);
+  }
+
+  function updateInside(el) {
+    inside = !!(el && el.closest && el.closest('.hit'));
+    if (inside) {
+      lastInside = Date.now();
+      if (!expanded && !panelOpen) {
+        if (gameMode()) armExpand();
+        else { expanded = true; refreshLayout(); }
+      }
+    } else disarm();
+    if (!dragging) {
+      const passThrough = gameMode() && !expanded && !panelOpen;
+      setIgnore((passThrough || !inside) && !overlayOpen());
+    }
+  }
+  document.addEventListener('mousemove', e => updateInside(e.target));
+  api.onCursor(({ x, y, w, h }) => {
+    if (dragging) return;
+    const inWin = x >= 0 && y >= 0 && x < w && y < h;
+    updateInside(inWin ? document.elementFromPoint(x, y) : null);
+  });
+
+  setInterval(() => {
+    if (dragging) return;
+    if (inside || busy) lastInside = Date.now();
+    const away = Date.now() - lastInside;
+    if (overlayOpen()) return;
+    if (panelOpen && !pinned && !document.hasFocus() && away > 900) closePanel();
+    if (expanded && !panelOpen && away > 450) { expanded = false; refreshLayout(); }
+  }, 150);
+
+  // input'a tıklanınca pencereyi odaklanabilir yap
+  document.addEventListener('mousedown', e => {
+    const f = e.target.closest && e.target.closest('input:not([type=checkbox]),textarea');
+    if (f && !document.hasFocus()) api.focus().then(() => f.focus());
+  }, true);
+  async function focusEl(el) { if (!document.hasFocus()) await api.focus(); el && el.focus(); }
+
+  // ---------- sürükleyerek taşıma ----------
+  const grip = $('grip');
+  grip.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    hideMenus();
+    dragging = true; setIgnore(false); refreshLayout();
+    grip.setPointerCapture(e.pointerId);
+    const r = bar.getBoundingClientRect();
+    api.dragStart({ x: Math.round(r.left), y: Math.round(r.top), width: Math.round(r.width), height: Math.round(r.height) });
+  });
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging = false; api.dragEnd(); lastInside = Date.now(); refreshLayout();
+  };
+  grip.addEventListener('pointerup', endDrag);
+  grip.addEventListener('lostpointercapture', endDrag);
+
+  // ---------- sekmeler ----------
+  function taskStats(tab) {
+    let total = 0, done = 0;
+    tab.notes.forEach(n => { const st = KenarRender.taskStats(n.text); total += st.total; done += st.done; });
+    return { total, done };
+  }
+
+  function renderTabs() {
+    tabsEl.innerHTML = '';
+    state.tabs.forEach(tab => {
+      const b = document.createElement('button');
+      b.className = 'tab' + (panelOpen && !searching && state.active === tab.id ? ' active' : '');
+      b.style.background = tab.color;
+      b.classList.toggle('on-dark', onDark(tab.color));
+      b.textContent = tab.name;
+      b.title = tab.name;
+      b.draggable = true;
+      const st = taskStats(tab);
+      const label = st.total ? `${st.done}/${st.total}` : (tab.notes.length || '');
+      if (label !== '') { const c = document.createElement('span'); c.className = 'count'; c.textContent = label; b.appendChild(c); }
+      b.onclick = () => toggleTab(tab.id);
+      b.oncontextmenu = e => { e.preventDefault(); openTabMenu(tab.id, e.clientX, e.clientY); };
+      b.ondragstart = e => { b.classList.add('dragging'); e.dataTransfer.setData(TAB_MIME, tab.id); e.dataTransfer.effectAllowed = 'move'; };
+      b.ondragend = () => b.classList.remove('dragging');
+      b.ondragover = e => { e.preventDefault(); b.classList.add('drop-target'); };
+      b.ondragleave = () => b.classList.remove('drop-target');
+      b.ondrop = e => {
+        e.preventDefault(); b.classList.remove('drop-target');
+        const fromId = e.dataTransfer.getData(TAB_MIME);
+        if (fromId) {
+          const from = state.tabs.findIndex(t => t.id === fromId), to = state.tabs.indexOf(tab);
+          if (from < 0 || from === to) return;
+          const [m] = state.tabs.splice(from, 1); state.tabs.splice(to, 0, m);
+          save(); renderTabs(); return;
+        }
+        const files = imageFiles(e.dataTransfer.files);
+        if (files.length) { addImageFiles(files, null, tab, null); return; }
+        const text = (e.dataTransfer.getData('text/plain') || '').trim();
+        if (text) { addNote(tab, text); toast(`“${tab.name}” sekmesine eklendi`); }
+      };
+      tabsEl.appendChild(b);
+    });
+    // gizliyken görünen ince çizgi: sekme renklerinden oluşur
+    handle.innerHTML = '';
+    (state.tabs.length ? state.tabs : [{ color: '#e8e2dc' }]).forEach(t => {
+      const s = document.createElement('span'); s.style.background = t.color; handle.appendChild(s);
+    });
+    position();
+  }
+
+  function toggleTab(id) {
+    if (panelOpen && state.active === id && !searching) { closePanel(); return; }
+    searching = false; state.active = id; save(); openPanel();
+  }
+  function openPanel() { panelOpen = true; expanded = true; lastInside = Date.now(); renderPanel(); renderTabs(); refreshLayout(); }
+  function closePanel() {
+    if (!panelOpen) return;
+    panelOpen = false; searching = false; hideMenus();
+    if (document.hasFocus()) api.release();
+    renderTabs(); refreshLayout();
+  }
+
+  // ---------- panel ----------
+  function renderPanel() {
+    $('searchBox').classList.toggle('show', searching);
+    $('pTools').style.display = searching ? 'none' : 'flex';
+    $('pMenu').style.display = searching ? 'none' : 'grid';
+    $('pPin').classList.toggle('on', pinned);
+    const title = $('pTitle');
+    if (searching) {
+      title.value = 'Ara'; title.readOnly = true;
+      $('pSwatch').style.background = '#f3c3c3';
+      renderSearch(); return;
+    }
+    if (isCompany() && !companyReady()) { renderCompanyGate(); return; }
+    let tab = tabById(state.active);
+    if (!tab) {
+      tab = state.tabs[0];
+      if (!tab) {
+        if (!isCompany()) { closePanel(); return; }
+        // şirket panosu boş: ilk sekmeyi açmaya davet et
+        title.value = 'Şirket notları'; title.readOnly = true; $('pSwatch').style.background = '#7c9cff';
+        $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
+        notesEl.innerHTML = '<div class="empty">Şirket panosunda henüz sekme yok.<br>Çubuktaki <b>+</b> ile ilk sekmeyi aç; herkes görecek.</div>';
+        if (company.code) {
+          const cb = document.createElement('button'); cb.className = 'btn share-code'; cb.textContent = 'Ekip kodunu kopyala';
+          cb.title = 'Arkadaşlarına gönder; kodu yapıştırıp adını yazan ekibe katılır';
+          cb.onclick = () => copyText(company.code);
+          notesEl.querySelector('.empty').appendChild(cb);
+        }
+        return;
+      }
+      state.active = tab.id;
+    }
+    title.readOnly = false;
+    if (document.activeElement !== title) title.value = tab.name;
+    $('pSwatch').style.background = tab.color;
+    $('newNote').style.background = tab.color;
+    $('newNote').classList.toggle('on-dark', onDark(tab.color));
+    notesEl.innerHTML = '';
+    if (!tab.notes.length) { notesEl.innerHTML = '<div class="empty">Bu sekmede henüz not yok.<br>“+ Yeni not” ile başla ya da buraya metin sürükle.</div>'; return; }
+    sorted(tab.notes).forEach(n => notesEl.appendChild(noteEl(n, tab)));
+  }
+
+  const sorted = notes => [...notes].sort((a, b) => (b.pinned - a.pinned) || (b.t - a.t));
+
+  function fmt(t) {
+    const s = (Date.now() - t) / 1000;
+    if (s < 60) return 'az önce';
+    if (s < 3600) return Math.floor(s / 60) + ' dk önce';
+    if (s < 86400) return Math.floor(s / 3600) + ' sa önce';
+    return new Date(t).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+  }
+
+  function renderBody(note, tab, el) {
+    return KenarRender.render(note, {
+      emptyHint: hasRefs(note) ? 'Açıklama ekle…' : null,
+      onEdit: pos => editNote(note, tab, el, pos == null ? null : pos),
+      onAddTask: (txt, pos) => {
+        if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+        note.text = txt; note.t = Date.now(); save(); editNote(note, tab, el, pos);
+      },
+      onToggle: txt => {
+        if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor, birazdan tekrar dene'); renderPanel(); return; }
+        note.text = txt; save(); renderTabs();
+        const b = el.querySelector('.note-body'); if (b) b.replaceWith(renderBody(note, tab, el));
+      },
+      openLink: url => api.openLink(url),
+      copy: txt => copyText(txt)
+    });
+  }
+
+  async function copyText(txt) {
+    let ok = false;
+    try { ok = await api.copyText(txt); } catch {}
+    toast(ok ? 'Kopyalandı' : 'Kopyalanamadı');
+  }
+
+  // şirket notunda başkası düzenliyorsa onun adı
+  const lockedBy = note => (isCompany() && companyLocks[note.id] ? companyLocks[note.id].name || 'Biri' : null);
+
+  // Şirket notu düzenlenmeden önce kilitlenir; başkası düzenliyorsa açılmaz
+  function editNote(note, tab, el, caretPos = null) {
+    if (!isCompany()) return editNoteNow(note, tab, el, caretPos, null);
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    const sp = space;
+    api.companyLock(note.id).then(r => {
+      if (!r || r.error || !r.ok) { toast(((r && r.by) || 'Biri') + ' bu notu düzenliyor'); return; }
+      if (space !== sp || !el.isConnected) { api.companyUnlock(note.id); return; }
+      editNoteNow(note, tab, el, caretPos, note.id);
+    });
+  }
+  function editNoteNow(note, tab, el, caretPos, lockId) {
+    const old = el.querySelector('.note-body'); if (!old) { if (lockId) api.companyUnlock(lockId); return; }
+    const ta = document.createElement('textarea');
+    ta.value = note.text; ta.placeholder = 'Bir şeyler yaz…  [ ] = yapılacak · ``` = kod bloğu'; ta.spellcheck = false;
+    const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+    ta.oninput = () => { note.text = ta.value; note.t = Date.now(); grow(); save(); };
+    ta.onkeydown = e => {
+      // yapılacak satırında Enter → yeni [ ] satırı
+      if (e.key === 'Enter' && !e.shiftKey) {
+        const before = ta.value.slice(0, ta.selectionStart);
+        const cur = before.split('\n').pop();
+        if (TASK_RE.test(cur)) {
+          e.preventDefault();
+          if (/^\s*\[[ xX]\]\s*$/.test(cur)) { // boş madde → listeden çık
+            ta.value = before.slice(0, before.length - cur.length) + ta.value.slice(ta.selectionStart);
+          } else {
+            const pos = ta.selectionStart;
+            ta.value = ta.value.slice(0, pos) + '\n[ ] ' + ta.value.slice(pos);
+            ta.selectionStart = ta.selectionEnd = pos + 5;
+          }
+          ta.oninput();
+        }
+      }
+      if (e.key === 'Escape') { e.stopPropagation(); ta.blur(); }
+    };
+    ta.onblur = () => {
+      if (editing && editing.note === note) editing = null;
+      if (lockId) setTimeout(() => api.companyUnlock(lockId), 300);   // kayıt gittikten sonra kilidi bırak
+      const cleaned = KenarRender.dropEmptyTasks(note.text);
+      if (cleaned !== note.text) { note.text = cleaned; save(); }
+      if (!hasContent(note)) { tab.notes = tab.notes.filter(n => n !== note); save(); renderPanel(); renderTabs(); return; }
+      ta.replaceWith(renderBody(note, tab, el)); renderTabs();
+      const st = el.querySelector('.stamp'); if (st) { st.textContent = fmt(note.t); st.dataset.t = note.t; }
+    };
+    old.replaceWith(ta);
+    editing = { note, tab, el };
+    ta.focus();
+    requestAnimationFrame(() => { grow(); focusEl(ta).then(() => { const pos = caretPos == null ? ta.value.length : caretPos; ta.selectionStart = ta.selectionEnd = pos; }); });
+  }
+
+  function noteEl(note, tab, showCat) {
+    const el = document.createElement('div');
+    el.className = 'note' + (note.pinned ? ' pinned' : '');
+    el.style.background = tab.color;
+    el.classList.toggle('on-dark', onDark(tab.color));
+    if (showCat) { const h = document.createElement('div'); h.className = 'hit-cat'; h.textContent = tab.name; el.appendChild(h); }
+    el.appendChild(renderBody(note, tab, el));
+    el._note = note; el._tab = tab;
+    if (hasRefs(note)) el.appendChild(refsEl(note, tab, el));
+    const foot = document.createElement('div'); foot.className = 'note-foot';
+    const stamp = document.createElement('span'); stamp.className = 'stamp'; stamp.textContent = fmt(note.t); stamp.dataset.t = note.t;
+    if (isCompany() && note.by) {
+      const who = document.createElement('span'); who.className = 'author'; who.textContent = note.by + ' · ';
+      foot.appendChild(who);
+    }
+    if (lockedBy(note)) {
+      el.classList.add('locked');
+      const lk = document.createElement('span'); lk.className = 'lock-badge'; lk.textContent = '✎ ' + lockedBy(note) + ' düzenliyor';
+      el.appendChild(lk);
+    }
+    const acts = document.createElement('div'); acts.className = 'note-actions';
+    const mk = (icon, tip, fn, cls = '') => { const b = document.createElement('button'); b.innerHTML = Icons.svg(icon); b.title = tip; if (cls) b.className = cls; b.onmousedown = e => e.preventDefault(); b.onclick = e => { e.stopPropagation(); fn(e); }; acts.appendChild(b); };
+    if (!isCompany()) mk('image', 'Panodaki resmi yapıştır', () => pasteFromClipboard(note, tab, el));
+    mk('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
+    if (!isCompany()) mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id); if (!window.api) toast('Not ayrı pencerede açılır'); });
+    mk('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'En üste sabitle', () => { note.pinned = !note.pinned; save(); searching ? renderSearch() : renderPanel(); }, note.pinned ? 'on' : '');
+    mk('copy', 'Metni kopyala', () => copyText(note.text));
+    mk('trash', 'Sil', () => {
+      if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+      const idx = tab.notes.indexOf(note);
+      tab.notes.splice(idx, 1); save(); searching ? renderSearch() : renderPanel(); renderTabs();
+      toast('Not silindi', 'Geri al', () => { tab.notes.splice(idx, 0, note); save(); renderPanel(); renderTabs(); });
+    });
+    foot.append(stamp, acts); el.appendChild(foot);
+    return el;
+  }
+
+  function addCodeBlock(note, tab, el) {
+    if (editing && editing.note === note) {
+      const ta = el.querySelector('textarea');
+      if (ta) {
+        const pos = ta.selectionStart, v = ta.value;
+        const pre = (pos > 0 && v[pos - 1] !== '\n') ? '\n' : '';
+        ta.value = v.slice(0, pos) + pre + '```\n\n```\n' + v.slice(pos);
+        ta.selectionStart = ta.selectionEnd = pos + pre.length + 4;
+        ta.oninput(); ta.focus(); return;
+      }
+    }
+    const base = note.text.replace(/\s+$/, '');
+    const prefix = base ? base + '\n' : '';
+    note.text = prefix + '```\n\n```';
+    note.t = Date.now(); save();
+    editNote(note, tab, el, prefix.length + 4);
+  }
+
+  function addNote(tab, text = '', edit = false) {
+    const n = { id: uid(), text, pinned: false, t: Date.now() };
+    tab.notes.push(n); save();
+    if (panelOpen && !searching && state.active === tab.id) {
+      renderPanel();
+      if (edit) {
+        // yeni not, sabitlenmiş notların hemen altında durur
+        const target = notesEl.querySelectorAll('.note')[tab.notes.filter(x => x.pinned).length];
+        if (target) editNote(n, tab, target);
+      }
+    }
+    renderTabs();
+    return n;
+  }
+
+  $('newNote').onclick = () => { const t = tabById(state.active); if (t) addNote(t, '', true); };
+  $('newTask').onclick = () => { const t = tabById(state.active); if (t) addNote(t, '[ ] ', true); };
+
+  // panele metin sürükle-bırak
+  notesEl.addEventListener('dragover', e => { if (!searching && !e.dataTransfer.types.includes(TAB_MIME)) { e.preventDefault(); notesEl.classList.add('drop'); } });
+  notesEl.addEventListener('dragleave', () => notesEl.classList.remove('drop'));
+  notesEl.addEventListener('drop', e => {
+    notesEl.classList.remove('drop');
+    if (searching) return;
+    const files = imageFiles(e.dataTransfer.files);
+    if (files.length) {
+      e.preventDefault();
+      const noteNode = e.target.closest && e.target.closest('.note');
+      const tab = noteNode ? noteNode._tab : tabById(state.active);
+      if (tab) addImageFiles(files, noteNode ? noteNode._note : null, tab, noteNode);
+      return;
+    }
+    const tab = tabById(state.active), text = (e.dataTransfer.getData('text/plain') || '').trim();
+    if (tab && text) { e.preventDefault(); addNote(tab, text); }
+  });
+
+  // ---------- resimler ----------
+  const imageFiles = list => [...(list || [])].filter(f => /^image\/(png|jpe?g|webp|gif|bmp)$/.test(f.type));
+  const SIZES = [5, 3, 2, 1];               // satırdaki küçük resim sayısı: küçük → büyük
+  const sizeOf = n => (n.size >= 0 && n.size < SIZES.length) ? n.size : 1;
+
+  async function addImageFiles(files, note, tab, el) {
+    if (isCompany()) { toast('Şirket notlarına şimdilik resim eklenemiyor'); return; }
+    busy = true;
+    try {
+      const names = [];
+      for (const f of files) {
+        const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
+        const n = await api.saveImage(new Uint8Array(await f.arrayBuffer()), ext);
+        if (n) names.push(n);
+      }
+      if (!names.length) { toast('Resim eklenemedi'); return; }
+      addImageNames(names, note, tab, el);
+    } finally { busy = false; lastInside = Date.now(); }
+  }
+
+  function addImageNames(names, note, tab, el) {
+    if (!note) {
+      note = { id: uid(), text: '', pinned: false, t: Date.now(), images: [] };
+      tab.notes.push(note); el = null;
+    }
+    (note.images = note.images || []).push(...names);
+    note.t = Date.now(); saveNow();
+    afterRefChange(note, tab, el);
+    toast(names.length === 1 ? 'Resim eklendi' : `${names.length} resim eklendi`);
+  }
+
+  async function pasteFromClipboard(note, tab, el) {
+    if (isCompany()) { toast('Şirket notlarına şimdilik resim eklenemiyor'); return; }
+    busy = true;
+    try {
+      const n = await api.clipboardImage();
+      if (!n) { toast('Panoda resim yok — önce bir resim ya da ekran görüntüsü kopyala'); return; }
+      addImageNames([n], note, tab, el);
+    } finally { busy = false; lastInside = Date.now(); }
+  }
+
+  // Not düzenlenirken bütün paneli yeniden çizmeden sadece resim bölümünü güncelle
+  function afterRefChange(note, tab, el) {
+    if (el && el.isConnected) {
+      const old = el.querySelector('.refs');
+      const nu = hasRefs(note) ? refsEl(note, tab, el) : null;
+      if (old && nu) old.replaceWith(nu);
+      else if (old) old.remove();
+      else if (nu) el.insertBefore(nu, el.querySelector('.note-foot'));
+      const b = el.querySelector('.note-body');
+      if (b && !editing) b.replaceWith(renderBody(note, tab, el));
+    } else if (panelOpen) {
+      searching ? renderSearch() : renderPanel();
+    }
+    renderTabs();
+  }
+
+  function refsEl(note, tab, el) {
+    const box = document.createElement('div'); box.className = 'refs';
+    box.onclick = e => e.stopPropagation();
+    const size = sizeOf(note);
+
+    const head = document.createElement('div'); head.className = 'ref-head';
+    const lb = document.createElement('span'); lb.innerHTML = Icons.svg('image') + `<span>${note.images.length} resim</span>`;
+    const mkBtn = (txt, tip, fn, disabled) => {
+      const b = document.createElement('button'); b.innerHTML = Icons.svg(txt === '+' ? 'plus' : 'minus'); b.title = tip; b.disabled = !!disabled;
+      b.onmousedown = e => e.preventDefault();
+      b.onclick = e => { e.stopPropagation(); fn(); };
+      return b;
+    };
+    const resize = d => { note.size = Math.max(0, Math.min(SIZES.length - 1, size + d)); save(); afterRefChange(note, tab, el); };
+    head.append(lb,
+      mkBtn('−', 'Küçük resimleri küçült', () => resize(-1), size === 0),
+      mkBtn('+', 'Küçük resimleri büyüt', () => resize(1), size === SIZES.length - 1));
+    box.appendChild(head);
+
+    const grid = document.createElement('div');
+    grid.className = 'grid' + (SIZES[size] === 1 ? ' single' : '');
+    grid.style.gridTemplateColumns = `repeat(${SIZES[size]}, 1fr)`;
+    note.images.forEach((name, idx) => {
+      const t = document.createElement('div'); t.className = 'thumb';
+      t.title = 'Tıkla: büyük aç · Sağ tık: kaldır';
+      const img = document.createElement('img');
+      img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.draggable = false; img.src = thumbSrc(name);
+      img.onerror = () => t.classList.add('broken');
+      t.appendChild(img);
+      t.onclick = e => { e.stopPropagation(); api.openRef(imgSrc(name)); if (!window.api) toast('Resim büyük pencerede açılır'); };
+      t.oncontextmenu = e => {
+        e.preventDefault(); e.stopPropagation();
+        const i = note.images.indexOf(name);
+        note.images.splice(i, 1); saveNow(); afterRefChange(note, tab, el);
+        toast('Resim kaldırıldı', 'Geri al', () => { note.images.splice(i, 0, name); saveNow(); afterRefChange(note, tab, el); });
+      };
+      grid.appendChild(t);
+    });
+    box.appendChild(grid);
+    return box;
+  }
+
+  // Ctrl+V: panodaki resmi düzenlenen nota, yoksa yeni nota ekle
+  document.addEventListener('paste', e => {
+    if (!panelOpen || searching) return;
+    const files = [...((e.clipboardData && e.clipboardData.items) || [])]
+      .filter(i => i.kind === 'file' && /^image\//.test(i.type)).map(i => i.getAsFile()).filter(Boolean);
+    if (!files.length) return;
+    e.preventDefault();
+    if (editing) addImageFiles(files, editing.note, editing.tab, editing.el);
+    else { const tab = tabById(state.active); if (tab) addImageFiles(files, null, tab, null); }
+  });
+
+  function renderSearch() {
+    const q = $('searchInput').value.trim().toLocaleLowerCase('tr');
+    notesEl.innerHTML = '';
+    if (!q) { notesEl.innerHTML = `<div class="empty">${isCompany() ? 'Şirket notlarında' : 'Tüm sekmelerdeki notlarda'} aramak için yaz.</div>`; return; }
+    let hits = 0;
+    state.tabs.forEach(tab => sorted(tab.notes).forEach(n => {
+      const hay = n.text.toLocaleLowerCase('tr');
+      if (hay.includes(q)) { notesEl.appendChild(noteEl(n, tab, true)); hits++; }
+    }));
+    if (!hits) notesEl.innerHTML = '<div class="empty">Sonuç bulunamadı.</div>';
+  }
+  function openSearch() {
+    searching = true; openPanel();
+    setTimeout(() => focusEl($('searchInput')), 50);
+  }
+  $('searchBtn').onclick = () => (searching && panelOpen) ? closePanel() : openSearch();
+  $('searchInput').oninput = renderSearch;
+
+  $('pTitle').oninput = e => { const t = tabById(state.active); if (!t || searching) return; t.name = e.target.value || 'Sekme'; save(); renderTabs(); };
+  $('pTitle').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+  $('pClose').onclick = closePanel;
+  $('pPin').onclick = () => {
+    pinned = !pinned; $('pPin').classList.toggle('on', pinned);
+    api.setSetting('panelPinned', pinned);
+    toast(pinned ? 'Panel açık kalacak (✕ ile kapanır)' : 'Panel fare çekilince kapanacak');
+  };
+  $('pMenu').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); openTabMenu(state.active, r.left - 190, r.bottom + 6); };
+
+  // ---------- menüler ----------
+  function place(menu, x, y) {
+    menu.classList.add('show'); setIgnore(false);
+    const w = menu.offsetWidth, h = menu.offsetHeight;
+    menu.style.left = clamp(x, 6, innerWidth - w - 6) + 'px';
+    menu.style.top = clamp(y, 6, innerHeight - h - 6) + 'px';
+  }
+  function hideMenus() { tabMenu.classList.remove('show'); settingsMenu.classList.remove('show'); }
+
+  function openTabMenu(id, x, y) {
+    hideMenus(); menuTabId = id;
+    const tab = tabById(id); if (!tab) return;
+    const row = $('colorRow'); row.innerHTML = '';
+    const apply = c => { tab.color = c; save(); renderTabs(); if (panelOpen && !searching && state.active === tab.id) renderPanel(); };
+    COLORS.forEach(c => {
+      const s = document.createElement('span'); s.style.background = c; s.title = c;
+      if (c.toLowerCase() === String(tab.color).toLowerCase()) s.className = 'sel';
+      s.onclick = () => { apply(c); hideMenus(); };
+      row.appendChild(s);
+    });
+    // özel renk: istediğin rengi seç
+    const custom = document.createElement('label');
+    custom.className = 'custom' + (COLORS.some(c => c.toLowerCase() === String(tab.color).toLowerCase()) ? '' : ' sel');
+    custom.title = 'Özel renk seç';
+    if (!custom.classList.contains('sel')) custom.style.setProperty('--cur', 'transparent'); else custom.style.setProperty('--cur', tab.color);
+    const inp = document.createElement('input'); inp.type = 'color';
+    inp.value = /^#[0-9a-f]{6}$/i.test(tab.color) ? tab.color : '#f2b8d6';
+    let liveT;
+    inp.addEventListener('mousedown', () => { busy = true; });
+    inp.addEventListener('input', () => { clearTimeout(liveT); liveT = setTimeout(() => apply(inp.value), 60); });
+    inp.addEventListener('change', () => { clearTimeout(liveT); apply(inp.value); busy = false; hideMenus(); });
+    inp.addEventListener('blur', () => { busy = false; });
+    custom.appendChild(inp);
+    row.appendChild(custom);
+    place(tabMenu, x, y);
+  }
+  tabMenu.addEventListener('click', e => {
+    const act = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act; if (!act) return;
+    const tab = tabById(menuTabId); hideMenus(); if (!tab) return;
+    if (act === 'rename') askName('Sekmeyi yeniden adlandır', tab.name, v => { tab.name = v; save(); renderTabs(); if (panelOpen) renderPanel(); });
+    if (act === 'delete') confirmBox(`“${tab.name}” sekmesi ve içindeki ${tab.notes.length} not silinsin mi?${isCompany() ? ' Şirket sekmesi olduğu için herkesten silinir.' : ''}`, () => {
+      const idx = state.tabs.indexOf(tab), wasActive = state.active === tab.id;
+      state.tabs = state.tabs.filter(t => t !== tab);
+      if (wasActive) { state.active = state.tabs[0] ? state.tabs[0].id : null; if (!state.active) closePanel(); else if (panelOpen) renderPanel(); }
+      save(); renderTabs();
+      toast(`“${tab.name}” silindi`, 'Geri al', () => {
+        state.tabs.splice(Math.min(idx, state.tabs.length), 0, tab);
+        if (wasActive) state.active = tab.id;
+        save(); renderTabs();
+        if (wasActive) openPanel(); else if (panelOpen) renderPanel();
+      }, 8000);
+    });
+  });
+
+  $('barPin').onclick = () => {
+    layout.autoHide = !layout.autoHide;
+    expanded = true; lastInside = Date.now();
+    refreshLayout();
+    api.setSetting('autoHide', layout.autoHide);
+    settings.autoHide = layout.autoHide;
+    toast(layout.autoHide ? 'Çubuk fare çekilince kenara küçülecek' : 'Çubuk sabitlendi, başlıklar hep görünecek');
+  };
+
+  function setGameMode(on) {
+    settings.gameMode = !!on;
+    api.setSetting('gameMode', settings.gameMode);
+    applyGameBtn();
+    if (settingsMenu.classList.contains('show')) buildSettingsMenu();
+    toast(on ? 'Oyun modu açık: çubuk, fare kenarda 1,5 sn bekleyince açılır' : 'Oyun modu kapalı', null, null, 3500);
+  }
+  function applyGameBtn() {
+    const b = $('gameBtn');
+    b.classList.toggle('on', gameMode());
+    b.title = gameMode() ? 'Oyun modunu kapat' : 'Oyun modu: çubuk ancak fare kenarda 1,5 sn bekleyince açılsın, kazara açılmasın';
+    body.classList.toggle('game-mode', gameMode());
+  }
+  $('gameBtn').onclick = () => setGameMode(!gameMode());
+
+  $('quitBtn').onclick = () => {
+    hideMenus();
+    confirmBox('Notların kayıtlı. Tekrar açmak için Başlat menüsündeki ya da masaüstündeki Sidenote kısayolunu kullan.',
+      () => api.action('quit'), { title: 'Sidenote kapatılsın mı?', ok: 'Kapat' });
+  };
+
+  $('addTab').onclick = () => {
+    if (isCompany() && !companyReady()) { openPanel(); return; }
+    addTabDialog();
+  };
+  const addTabDialog = () => askName(isCompany() ? 'Yeni şirket sekmesi' : 'Yeni sekme', '', v => {
+    const used = state.tabs.map(t => t.color);
+    const color = COLORS.find(c => !used.includes(c)) || COLORS[state.tabs.length % COLORS.length];
+    const t = { id: uid(), name: v, color, notes: [] };
+    state.tabs.push(t); state.active = t.id; searching = false; save(); openPanel();
+  });
+
+  function buildSettingsMenu() {
+    const s = settings, m = settingsMenu;
+    const disp = (s.displays || []).map(d =>
+      `<button data-display="${d.id}" class="${d.current ? 'on' : ''}" title="${d.w}×${d.h}${d.primary ? ' (birincil)' : ''}">${d.index}</button>`).join('');
+    m.innerHTML = `
+      <div class="label">Ekran</div>
+      <div class="seg">${disp}</div>
+      <button class="item" data-act="identify">Ekran numaralarını göster</button>
+      <div class="label">Konum</div>
+      <div class="seg">
+        <button data-edge="left" class="${s.mode === 'left' ? 'on' : ''}">Sol kenar</button>
+        <button data-edge="right" class="${s.mode === 'right' ? 'on' : ''}">Sağ kenar</button>
+        <button data-edge="top" class="${s.mode === 'top' ? 'on' : ''}">Üst</button>
+      </div>
+      <div class="note-text">İstediğin noktaya koymak için çubuğu en üstteki noktalı tutamaçtan sürükle. Kenara yakın bırakırsan yapışır.${s.mode === 'float' ? '<br>Şu an: <b>serbest</b>' : ''}</div>
+      <div class="sep"></div>
+      <div class="label">Tema</div>
+      <div class="seg">
+        <button data-theme="paper" class="${theme() === 'paper' ? 'on' : ''}">Kağıt</button>
+        <button data-theme="dark" class="${theme() === 'dark' ? 'on' : ''}">Koyu</button>
+      </div>
+      <div class="sep"></div>
+      ${fontSection('Panel yazısı', 'panel', fonts())}
+      ${fontSection('Yapışkan not yazısı', 'sticky', fonts())}
+      <div class="sep"></div>
+      <button class="item" data-toggle="gameMode">Oyun modu <span class="switch ${s.gameMode ? 'on' : ''}"></span></button>
+      <div class="note-text">Açıkken çubuk, fare kenarda 1,5 sn bekleyince açılır; o zamana kadar tıklamalar oyuna geçer.</div>
+      <button class="item" data-toggle="autoHide">Kenarda otomatik gizle <span class="switch ${s.autoHide ? 'on' : ''}"></span></button>
+      <button class="item" data-toggle="openAtLogin">Windows açılışında başlat <span class="switch ${s.openAtLogin ? 'on' : ''}"></span></button>
+      <button class="item" data-toggle="claudeAccess">Claude bağlantısı <span class="switch ${s.claudeAccess ? 'on' : ''}"></span></button>
+      <div class="note-text">${s.claudeAccess ? 'Claude notlarını okuyup düzenleyebilir.' : 'Kapalı: Claude notlarına erişemez.'}</div>
+      <div class="sep"></div>
+      <div class="label">Şirket notları</div>
+      ${companySection()}
+      <div class="sep"></div>
+      <button class="item" data-act="openDataDir">Veri klasörünü aç</button>
+      <button class="item" data-act="chooseDataDir">Veri klasörünü değiştir…</button>
+      <button class="item" data-act="openBackups">Yedekleri aç</button>
+      <div class="sep"></div>
+      <div class="note-text"><kbd>${pretty(s.hotkeyQuick)}</kbd> hızlı not<br><kbd>${pretty(s.hotkeyToggle)}</kbd> aç/kapat · <kbd>Ctrl</kbd>+<kbd>K</kbd> ara<br>Resim eklemek: nota sürükle ya da <kbd>Ctrl</kbd>+<kbd>V</kbd></div>
+      <button class="item danger" data-act="quit">Çıkış</button>`;
+  }
+  const theme = () => (settings.theme === 'dark' ? 'dark' : 'paper');
+  const applyTheme = () => { body.classList.toggle('theme-paper', theme() === 'paper'); };
+  const fonts = () => ({ ...KenarRender.FONT_DEFAULTS, ...(settings.fonts || {}) });
+  function fontSection(title, which, f) {
+    const fam = f[which + 'Family'], size = f[which + 'Size'];
+    const chips = Object.entries(KenarRender.FONTS).map(([k, v]) =>
+      `<button data-fam="${which}:${k}" class="${k === fam ? 'on' : ''}" title="${v.name}"><b style='font-family:${v.css.replace(/"/g, '&quot;')}'>Aa</b><small>${v.name}</small></button>`).join('');
+    return `<div class="label">${title}</div>
+      <div class="fonts">${chips}</div>
+      <div class="stepper"><span class="lbl">Boyut</span>
+        <button data-step="${which}:-1" title="Küçült">${Icons.svg('minus')}</button>
+        <span class="val">${String(size).replace('.', ',')} px</span>
+        <button data-step="${which}:1" title="Büyüt">${Icons.svg('plus')}</button></div>`;
+  }
+  function changeFont(patch) {
+    settings.fonts = { ...fonts(), ...patch };
+    KenarRender.applyFont(document, settings.fonts.panelFamily, settings.fonts.panelSize);
+    api.setSetting('fonts', patch);
+    buildSettingsMenu();
+    // menü uzadıysa pencereden taşmasın
+    settingsMenu.style.top = clamp(parseFloat(settingsMenu.style.top) || 6, 6, Math.max(6, innerHeight - settingsMenu.offsetHeight - 6)) + 'px';
+    if (panelOpen) position();
+  }
+
+  const pretty = k => (k || '').replace('Control', 'Ctrl').split('+').join('+');
+
+  $('settingsBtn').onclick = e => {
+    if (settingsMenu.classList.contains('show')) { hideMenus(); return; }
+    hideMenus(); buildSettingsMenu();
+    const r = e.currentTarget.getBoundingClientRect(), br = bar.getBoundingClientRect();
+    if (layout.mode === 'top') place(settingsMenu, r.left - 10, br.bottom + 10);
+    else place(settingsMenu, layout.side === 'right' ? br.right + 10 : br.left - 240, r.top - 10);
+  };
+  settingsMenu.addEventListener('click', e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.co) { hideMenus(); companyAction(t.dataset.co); return; }
+    if (t.dataset.theme) { settings.theme = t.dataset.theme; applyTheme(); api.setSetting('theme', t.dataset.theme); buildSettingsMenu(); return; }
+    if (t.dataset.fam) { const [w, k] = t.dataset.fam.split(':'); changeFont({ [w + 'Family']: k }); return; }
+    if (t.dataset.step) {
+      const [w, d] = t.dataset.step.split(':'), key = w + 'Size';
+      changeFont({ [key]: Math.max(10, Math.min(28, fonts()[key] + Number(d))) }); return;
+    }
+    if (t.dataset.display) { api.setSetting('display', Number(t.dataset.display)); hideMenus(); return; }
+    if (t.dataset.edge) { api.setSetting('edge', t.dataset.edge); hideMenus(); return; }
+    if (t.dataset.toggle) {
+      const k = t.dataset.toggle; settings[k] = !settings[k];
+      t.querySelector('.switch').classList.toggle('on', settings[k]);
+      api.setSetting(k, settings[k]);
+      if (k === 'claudeAccess') buildSettingsMenu();
+      if (k === 'gameMode') applyGameBtn();   // altındaki açıklama da hemen değişsin
+      return;
+    }
+    if (t.dataset.act) { hideMenus(); api.action(t.dataset.act); }
+  });
+
+  // ---------- şirket / kişisel sayfa ----------
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  function statusText() {
+    return ({ online: 'bağlı', offline: 'çevrimdışı', connecting: 'bağlanıyor', denied: 'erişim yok',
+      signedOut: 'giriş yapılmadı', unconfigured: 'kurulmadı' })[company.status] || company.status;
+  }
+  function setSpace(sp, silent) {
+    if (sp === space) return;
+    const a = document.activeElement;
+    if (editing && a && a.tagName === 'TEXTAREA') a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
+    hideMenus(); closeModal();
+    space = sp; state = spaces[sp]; searching = false;
+    try { localStorage.setItem('sidenote-space', sp); } catch {}
+    applySpaceUi(); renderTabs();
+    if (panelOpen) renderPanel();
+    else if (!silent && sp === 'company' && (!companyReady() || !state.tabs.length)) openPanel();
+    if (!silent) toast(sp === 'company' ? 'Şirket notları' : 'Kişisel notlar', null, null, 1200);
+  }
+  function applySpaceUi() {
+    const co = isCompany(), b = $('spaceBtn');
+    b.innerHTML = Icons.svg(co ? 'building' : 'user') + '<i class="sdot"></i>';
+    b.classList.toggle('on', co);
+    b.dataset.st = !co ? '' : company.status === 'online' ? 'online'
+      : (company.status === 'offline' || company.status === 'connecting') ? 'wait' : 'off';
+    const pend = co && company.pending ? ` · ${company.pending} değişiklik gönderilmeyi bekliyor` : '';
+    b.title = co ? `Şirket notları (${statusText()}${pend})\nKişisel notlarıma geç` : 'Kişisel notlar\nŞirket notlarına geç';
+    body.classList.toggle('space-company', co);
+  }
+  $('spaceBtn').onclick = () => setSpace(isCompany() ? 'personal' : 'company');
+
+  // giriş yapılmadıysa / bağlanmadıysa panelde gösterilen ekran
+  let gateMode = 'signin';
+  // yeni ekip kurulunca kodu hemen paylaşmayı öner
+  function afterConnect(r) {
+    company = r; applySpaceUi(); renderPanel();
+    if (r.created) toast('Ekip hazır. Arkadaşlarına ekip kodunu gönder', 'Kodu kopyala', () => copyText(r.code), 9000);
+  }
+  function renderCompanyGate() {
+    const title = $('pTitle');
+    title.value = 'Şirket notları'; title.readOnly = true;
+    $('pSwatch').style.background = '#8aa4ff';
+    $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
+    notesEl.innerHTML = '';
+    const box = document.createElement('div'); box.className = 'gate';
+    const head = (h, p) => `<div class="gate-ic">${Icons.svg('building')}</div><h4>${h}</h4>${p ? `<p>${p}</p>` : ''}`;
+    const nameInput = `<input data-f="name" type="text" maxlength="40" placeholder="Adın (notlarda görünür)" spellcheck="false" value="${esc((company.user && company.user.name) || lastName())}">`;
+    const st = company.status;
+    const wire = (fn, label) => {
+      const go = box.querySelector('[data-go]'), err = box.querySelector('.err');
+      const run = async () => {
+        err.textContent = ''; go.disabled = true; go.textContent = 'Bekle…';
+        let r; try { r = await fn(); } catch (e) { r = { error: String(e && e.message || e) }; }
+        go.disabled = false; go.textContent = label;
+        if (!r) return;
+        if (r.error) { err.textContent = r.error; return; }
+        afterConnect(r);
+      };
+      go.onclick = run;
+      box.querySelectorAll('input').forEach(i => { i.onkeydown = e => { if (e.key === 'Enter') run(); }; });
+    };
+    const val = k => { const el = box.querySelector(`[data-f="${k}"]`); return el ? el.value.trim() : ''; };
+    if (!company.configured) {
+      box.innerHTML = head('Şirket notlarına bağlan',
+        'Ekip arkadaşından aldığın <b>SN2:</b> ile başlayan kodu yapıştır. Ekibi ilk kuran sensen Firebase’deki <b>firebaseConfig</b> kodunu yapıştır; ekip kodu senin için oluşturulur.') +
+        `<textarea rows="4" spellcheck="false" placeholder="SN2:…   ya da   const firebaseConfig = { … }"></textarea>
+         ${nameInput}
+         <button class="btn primary" data-go>Bağlan</button><div class="err"></div>`;
+      const ta = box.querySelector('textarea');
+      wire(async () => { rememberName(val('name')); return api.companyConfigure(ta.value, val('name')); }, 'Bağlan');
+    } else if (!company.user && company.keyMode) {
+      box.innerHTML = head('Ekibe katıl', 'Notların altında kimin yazdığı bu adla görünür.') +
+        `${nameInput}<button class="btn primary" data-go>Katıl</button><div class="err"></div>
+         <button class="link subtle" data-reset>Bağlantıyı değiştir</button>`;
+      wire(async () => { rememberName(val('name')); return api.companyJoin(val('name')); }, 'Katıl');
+      box.querySelector('[data-reset]').onclick = () => companyAction('disconnect');
+      setTimeout(() => { const i = box.querySelector('input'); if (i) focusEl(i); }, 50);
+    } else if (!company.user && gateMode === 'tokey') {
+      box.innerHTML = head('Hesapsız kullan', 'Hesap açmadan, gizli bir ekip koduyla çalışırsınız. Kodu bilen herkes ekibe girer; kodu yalnızca ekibinle paylaş.') +
+        `${nameInput}<button class="btn primary" data-go>Ekip kodu oluştur</button><div class="err"></div>
+         <button class="link subtle" data-back>Geri</button>`;
+      wire(async () => { rememberName(val('name')); const r = await api.companyToKeyMode(val('name')); if (r && !r.error) gateMode = 'signin'; return r; }, 'Ekip kodu oluştur');
+      box.querySelector('[data-back]').onclick = () => { gateMode = 'signin'; renderPanel(); };
+      setTimeout(() => { const i = box.querySelector('input'); if (i) focusEl(i); }, 50);
+    } else if (!company.user) {
+      const up = gateMode === 'signup';
+      box.innerHTML = head(up ? 'Hesap oluştur' : 'Giriş yap',
+        company.detail ? esc(company.detail) : (up ? 'Adın, şirket notlarında kimin yazdığını göstermek için kullanılır.' : 'Şirket notlarını görmek için ekip hesabınla giriş yap.')) +
+        (up ? '<input data-f="name" type="text" maxlength="40" placeholder="Adın (ör. Faruk)" spellcheck="false">' : '') +
+        `<input data-f="email" type="email" placeholder="E-posta" spellcheck="false">
+         <input data-f="pw" type="password" placeholder="${up ? 'Şifre (en az 6 karakter)' : 'Şifre'}">
+         <button class="btn primary" data-go>${up ? 'Hesap oluştur' : 'Giriş yap'}</button><div class="err"></div>
+         <button class="btn" data-tokey>Hesapsız kullan (ekip koduyla)</button>
+         <button class="link" data-swap>${up ? 'Hesabın var mı? Giriş yap' : 'Hesabın yok mu? Hesap oluştur'}</button>
+         ${up ? '' : '<button class="link subtle" data-forgot>Şifremi unuttum</button>'}
+         <button class="link subtle" data-reset>Bağlantıyı değiştir</button>`;
+      const err = box.querySelector('.err');
+      wire(async () => {
+        const email = val('email'), pw = (box.querySelector('[data-f="pw"]') || {}).value || '';
+        if (!email || !pw) return { error: 'E-posta ve şifreyi yaz.' };
+        if (up && !val('name')) return { error: 'Adını yaz; notlarda görünecek.' };
+        return up ? api.companySignUp(email, pw, val('name')) : api.companySignIn(email, pw);
+      }, up ? 'Hesap oluştur' : 'Giriş yap');
+      box.querySelector('[data-tokey]').onclick = () => { gateMode = 'tokey'; renderPanel(); };
+      box.querySelector('[data-swap]').onclick = () => { gateMode = up ? 'signin' : 'signup'; renderPanel(); };
+      box.querySelector('[data-reset]').onclick = () => companyAction('disconnect');
+      const fg = box.querySelector('[data-forgot]');
+      if (fg) fg.onclick = async () => {
+        err.textContent = '';
+        const r = await api.companyResetPassword(val('email'));
+        if (r && r.error) { err.textContent = r.error; return; }
+        toast('Şifre sıfırlama bağlantısı e-postana gönderildi', null, null, 4000);
+      };
+    } else if (st === 'denied' && company.keyMode) {
+      box.innerHTML = head('Ekibe bağlanılamadı', esc(company.detail)) +
+        `<button class="btn primary" data-retry>Tekrar dene</button>
+         <button class="link subtle" data-reset>Bağlantıyı değiştir</button>`;
+      box.querySelector('[data-retry]').onclick = async () => { const r = await api.companyRetry(); if (r && !r.error) company = r; applySpaceUi(); renderPanel(); };
+      box.querySelector('[data-reset]').onclick = () => companyAction('disconnect');
+    } else if (st === 'denied') {
+      const v = company.verified;
+      box.innerHTML = head(v ? 'Ekibe henüz eklenmedin' : 'E-postanı doğrula', esc(company.detail || 'Ekip sahibinden e-postanı eklemesini iste.')) +
+        `<p class="muted">Giriş yapılan hesap: <b>${esc(company.user.email)}</b><br>Hazır olunca notlar kendiliğinden açılır.</p>
+         <button class="btn primary" data-retry>${v ? 'Tekrar dene' : 'Doğruladım, tekrar dene'}</button>
+         ${v ? '' : '<button class="link" data-resend>Doğrulama e-postasını tekrar gönder</button>'}
+         <button class="link subtle" data-out>Çıkış yap</button>`;
+      box.querySelector('[data-out]').onclick = () => companyAction('signOut');
+      box.querySelector('[data-retry]').onclick = async () => { const r = await api.companyRetry(); if (r && !r.error) company = r; applySpaceUi(); renderPanel(); };
+      const rs = box.querySelector('[data-resend]');
+      if (rs) rs.onclick = async () => {
+        const r = await api.companySendVerification();
+        toast(r && r.error ? r.error : 'Doğrulama e-postası gönderildi (gereksiz kutusuna da bak)', null, null, 4000);
+      };
+    } else {
+      box.innerHTML = head(st === 'offline' ? 'Bağlantı yok' : 'Bağlanıyor…',
+        st === 'offline' ? esc(company.detail || 'İnternet bağlantısı bekleniyor, yeniden deneniyor…') : 'Şirket notları yükleniyor.');
+      box.classList.add('wait');
+    }
+    notesEl.appendChild(box);
+    if (!company.configured) setTimeout(() => { const t = box.querySelector('textarea'); if (t) focusEl(t); }, 50);
+  }
+  // son yazılan ad, bir sonraki formda hazır gelsin
+  const lastName = () => { try { return localStorage.getItem('sidenote-name') || ''; } catch { return ''; } };
+  const rememberName = n => { try { if (n) localStorage.setItem('sidenote-name', n); } catch {} };
+
+  function companySection() {
+    const c = company;
+    if (!c.configured) return `<div class="note-text">Bağlı değil. Ekibinle ortak notlar için bağlan.</div><button class="item" data-co="open">Şirket notlarına bağlan…</button>`;
+    if (!c.user) return `<div class="note-text">${c.keyMode ? 'Ekipten çıkıldı.' : 'Giriş yapılmadı.'}</div><button class="item" data-co="open">${c.keyMode ? 'Ekibe katıl…' : 'Giriş yap…'}</button><button class="item" data-co="disconnect">Bağlantıyı kaldır</button>`;
+    const pend = c.pending ? `<br>${c.pending} değişiklik gönderilmeyi bekliyor` : '';
+    if (c.keyMode) return `<div class="note-text"><b>${esc(c.user.name)}</b> · ekip koduyla<br>Durum: ${statusText()}${pend}</div>
+      <button class="item" data-co="name">Adımı değiştir…</button>
+      <button class="item" data-co="code">Ekip kodunu kopyala</button>
+      <button class="item" data-co="signOut">Ekipten çık</button>
+      <button class="item" data-co="disconnect">Bağlantıyı kaldır</button>`;
+    return `<div class="note-text"><b>${esc(c.user.name || c.user.email)}</b>${c.isOwner ? ' · ekip sahibi' : ''}<br>${esc(c.user.email)}<br>Durum: ${statusText()}${pend}</div>
+      <button class="item" data-co="name">Adımı değiştir…</button>
+      <button class="item" data-co="code">Ekip kodunu kopyala</button>
+      <button class="item" data-co="members">${c.isOwner ? 'Üyeleri yönet…' : 'Üyeler…'}</button>
+      <button class="item" data-co="signOut">Çıkış yap</button>`;
+  }
+  async function companyAction(act) {
+    if (act === 'open') { setSpace('company', true); openPanel(); api.focus(); return; }
+    if (act === 'signOut') {
+      confirmBox(company.keyMode ? 'Bu bilgisayar ekipten çıksın mı? Notlar ekipte kalır; tekrar katılmak için adını yazman yeterli.' : 'Şirket notlarından çıkış yapılsın mı? Kişisel notların etkilenmez.', async () => {
+        const r = await api.companySignOut(); if (r && !r.error) company = r;
+        spaces.company.tabs = []; applySpaceUi(); renderTabs(); if (panelOpen) renderPanel();
+      }, { title: company.keyMode ? 'Ekipten çık' : 'Çıkış yap', ok: company.keyMode ? 'Çık' : 'Çıkış yap' });
+      return;
+    }
+    if (act === 'disconnect') {
+      confirmBox('Bu bilgisayardaki şirket bağlantısı silinir. Ekipteki notlar silinmez' + (company.keyMode ? '; geri dönmek için ekip kodunu yeniden yapıştırman gerekir.' : '.'), async () => {
+        const r = await api.companyDisconnect(); if (r && !r.error) company = r;
+        spaces.company.tabs = []; gateMode = 'signin'; applySpaceUi(); renderTabs(); if (panelOpen) renderPanel();
+      }, { title: 'Bağlantıyı kaldır', ok: 'Kaldır' });
+      return;
+    }
+    if (act === 'code') { if (company.code) copyText(company.code); else toast('Ekip kodu yok'); return; }
+    if (act === 'name') {
+      askName('Notlarda görünen adın', (company.user && company.user.name) || '', async v => {
+        const r = await api.companySetName(v); if (r && !r.error) company = r;
+        toast('Adın güncellendi');
+      });
+      const inp = modal.querySelector('input'); if (inp) { inp.maxLength = 40; inp.placeholder = 'Adın'; }
+      return;
+    }
+    if (act === 'members') return showMembers();
+  }
+  async function showMembers() {
+    const list = await api.companyMembers();
+    if (list && list.error) { toast(list.error); return; }
+    const own = company.isOwner, o = company.owner;
+    modal.innerHTML = `<h3>Ekip üyeleri</h3>
+      ${o ? `<p>Sahip: <b>${esc(o.name || o.email)}</b>${o.name ? ' · ' + esc(o.email) : ''}</p>` : ''}
+      <div class="members"></div>
+      ${own ? `<div class="add-member"><input type="email" placeholder="ekip@arkadasi.com" spellcheck="false"><button class="btn primary" data-add>Ekle</button></div>
+      <div class="err"></div>
+      <p class="muted">Eklediğin kişi Sidenote’ta bu e-postayla hesap oluşturunca şirket notlarını görür. Ona ayarlardaki <b>ekip kodunu</b> gönder.</p>` : ''}
+      <div class="row"><button class="btn" data-x>Kapat</button></div>`;
+    const box = modal.querySelector('.members'), err = modal.querySelector('.err');
+    const draw = items => {
+      box.innerHTML = items.length ? '' : '<p class="muted">Henüz üye yok.</p>';
+      items.forEach(m => {
+        const row = document.createElement('div'); row.className = 'member';
+        row.innerHTML = `<span>${esc(m.email)}</span>`;
+        if (own) {
+          const x = document.createElement('button'); x.className = 'mini'; x.title = 'Ekipten çıkar'; x.innerHTML = Icons.svg('x');
+          x.onclick = async () => { const r = await api.companyRemoveMember(m.key); if (r && r.error) { err.textContent = r.error; return; } draw(r); };
+          row.appendChild(x);
+        }
+        box.appendChild(row);
+      });
+    };
+    draw(Array.isArray(list) ? list : []);
+    modal.querySelector('[data-x]').onclick = closeModal;
+    if (own) {
+      const inp = modal.querySelector('.add-member input');
+      const add = async () => {
+        err.textContent = '';
+        const r = await api.companyAddMember(inp.value);
+        if (r && r.error) { err.textContent = r.error; return; }
+        inp.value = ''; draw(r); toast('Eklendi');
+      };
+      modal.querySelector('[data-add]').onclick = add;
+      inp.onkeydown = e => { if (e.key === 'Enter') add(); if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } };
+      showModal(); focusEl(inp);
+    } else showModal();
+  }
+
+  // ---------- diyaloglar ----------
+  function showModal() {
+    // diyalog panelin olduğu yerde açılsın
+    if (layout.mode === 'top') {
+      const pl = parseFloat(panel.style.left) || 10, pt = parseFloat(panel.style.top) || 84;
+      Object.assign(modalBg.style, { left: pl + 'px', width: '360px', top: pt + 'px', bottom: '10px', right: 'auto' });
+    } else {
+      const left = layout.side === 'right' ? 10 + 64 + 10 : 10;
+      Object.assign(modalBg.style, { left: left + 'px', width: '360px', top: '10px', bottom: '10px', right: 'auto' });
+    }
+    modalBg.classList.add('show'); setIgnore(false);
+  }
+  function closeModal() { modalBg.classList.remove('show'); }
+  modalBg.onclick = e => { if (e.target === modalBg) closeModal(); };
+  function askName(title, val, cb) {
+    modal.innerHTML = `<h3></h3><input maxlength="24" placeholder="Sekme adı" spellcheck="false"><div class="row"><button class="btn" data-x>Vazgeç</button><button class="btn primary" data-ok>Kaydet</button></div>`;
+    modal.querySelector('h3').textContent = title;
+    const inp = modal.querySelector('input'); inp.value = val;
+    const ok = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } closeModal(); cb(v); };
+    modal.querySelector('[data-ok]').onclick = ok;
+    modal.querySelector('[data-x]').onclick = closeModal;
+    inp.onkeydown = e => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') { e.stopPropagation(); closeModal(); } };
+    showModal();
+    focusEl(inp).then(() => inp.select());
+  }
+  function confirmBox(msg, cb, { title = 'Emin misin?', ok = 'Sil' } = {}) {
+    modal.innerHTML = `<h3></h3><p></p><div class="row"><button class="btn" data-x>Vazgeç</button><button class="btn danger" data-ok></button></div>`;
+    modal.querySelector('h3').textContent = title;
+    modal.querySelector('p').textContent = msg;
+    modal.querySelector('[data-ok]').textContent = ok;
+    modal.querySelector('[data-ok]').onclick = () => { closeModal(); cb(); };
+    modal.querySelector('[data-x]').onclick = closeModal;
+    showModal();
+  }
+
+  let toastT;
+  function toast(msg, actionLabel, action, duration) {
+    const t = $('toast'); t.innerHTML = ''; t.append(document.createTextNode(msg));
+    t.classList.toggle('action', !!action); t.classList.toggle('hit', !!action);
+    if (action) { const b = document.createElement('button'); b.className = 'btn'; b.textContent = actionLabel; b.onclick = () => { action(); t.classList.remove('show'); }; t.appendChild(b); }
+    t.classList.add('show'); clearTimeout(toastT);
+    toastT = setTimeout(() => t.classList.remove('show', 'hit'), duration || (action ? 5000 : 2000));
+  }
+
+  // ---------- klavye ----------
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      if (modalBg.classList.contains('show')) closeModal();
+      else if (overlayOpen()) hideMenus();
+      else closePanel();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+  });
+  document.addEventListener('mousedown', e => {
+    if (!e.target.closest('.menu') && !e.target.closest('#settingsBtn') && !e.target.closest('#pMenu') && !e.target.closest('.note-actions')) hideMenus();
+  });
+
+  // ---------- ana süreçten gelenler ----------
+  api.onBlur(() => { hideMenus(); if (panelOpen && !pinned) closePanel(); });
+  api.onToggle(() => {
+    if (panelOpen) { closePanel(); return; }
+    searching = false;
+    if (!tabById(state.active)) state.active = state.tabs[0] && state.tabs[0].id;
+    if (!state.active && !isCompany()) return;
+    openPanel(); api.focus();
+  });
+  // Gelen veriyi mevcut nesnelerin üstüne birleştir: düzenlenen notun nesnesi ve metni korunur
+  function mergeState(d, target = spaces.personal) {
+    const oldTabs = new Map(target.tabs.map(t => [t.id, t]));
+    const oldNotes = new Map(target.tabs.flatMap(t => t.notes).map(n => [n.id, n]));
+    target.tabs = d.tabs.map(t => {
+      const notes = (t.notes || []).map(n => {
+        const o = oldNotes.get(n.id);
+        if (!o) return n;
+        if (editing && editing.note === o) { const keep = o.text; Object.assign(o, n); o.text = keep; }
+        else Object.assign(o, n);
+        return o;
+      });
+      const tab = oldTabs.get(t.id) || t;
+      Object.assign(tab, t); tab.notes = notes;
+      return tab;
+    });
+    if (d.active !== undefined) target.active = d.active;
+    if (d.rev !== undefined) target.rev = d.rev;   // ana süreçte yapılan değişikliklerden haberdarız
+    if (d.ver !== undefined) target.ver = d.ver;   // şirket verisinin hangi sürümünü gördük
+  }
+  api.onData(d => {
+    if (!d || !Array.isArray(d.tabs)) return;
+    mergeState(d, spaces.personal);
+    if (space !== 'personal') return;
+    renderTabs();
+    if (panelOpen && !editing) searching ? renderSearch() : renderPanel();
+  });
+  if (api.onCompanyData) api.onCompanyData(d => {
+    if (!d || !Array.isArray(d.tabs)) return;
+    mergeState(d, spaces.company);
+    if (!isCompany()) return;
+    renderTabs();
+    if (panelOpen && !editing) searching ? renderSearch() : renderPanel();
+  });
+  if (api.onCompanyStatus) api.onCompanyStatus(st => {
+    const wasReady = companyReady();
+    company = st || company;
+    applySpaceUi();
+    if (settingsMenu.classList.contains('show')) buildSettingsMenu();
+    if (isCompany() && panelOpen && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
+  });
+  if (api.onCompanyLocks) api.onCompanyLocks(l => {
+    companyLocks = l || {};
+    if (isCompany() && panelOpen && !editing) searching ? renderSearch() : renderPanel();
+  });
+  api.onSettings(s => {
+    settings = s;
+    KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
+    applyTheme();
+    applyGameBtn();
+    if (settingsMenu.classList.contains('show')) buildSettingsMenu();
+  });
+  api.onLayout(l => { layout = l; refreshLayout(); });
+  if (api.onToast) api.onToast(msg => toast(msg, null, null, 6000));
+  addEventListener('resize', position);
+  tabsEl.addEventListener('wheel', e => {
+    if (layout.mode !== 'top' || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+    e.preventDefault(); tabsEl.scrollLeft += e.deltaY;
+  }, { passive: false });
+
+  // "az önce / 5 dk önce" yazılarını dakikada bir tazele (sadece panel açıkken)
+  setInterval(() => {
+    if (!panelOpen) return;
+    document.querySelectorAll('.stamp[data-t]').forEach(s => { s.textContent = fmt(Number(s.dataset.t)); });
+  }, 60000);
+
+  // ---------- başlangıç ----------
+  (async () => {
+    const [d, s, l] = await Promise.all([api.getData(), api.getSettings(), api.getLayout()]);
+    if (d && Array.isArray(d.tabs)) state = d;
+    else state = { tabs: [{ id: uid(), name: 'Notlar', color: COLORS[1], notes: [] }], active: null };
+    spaces.personal = state;
+    if (api.companyGet) { try { const st = await api.companyGet(); if (st && !st.error) company = st; } catch {} }
+    let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
+    if (last === 'company') setSpace('company', true);
+    applySpaceUi();
+    settings = s || {}; layout = l || layout;
+    applyTheme();
+    applyGameBtn();
+    KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
+    pinned = settings.panelPinned !== false;
+    expanded = !layout.autoHide;
+    renderTabs(); refreshLayout();
+    setIgnore(true);
+  })();
+})();

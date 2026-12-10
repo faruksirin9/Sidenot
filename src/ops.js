@@ -1,0 +1,215 @@
+// Not işlemleri — hem uygulama (main.js) hem MCP sunucusu (mcp/server.js) kullanır.
+// Hepsi veri nesnesi üzerinde çalışan saf fonksiyonlar: { tabs: [{ id, name, color, notes: [...] }], active }
+// Değiştiren işlemler aynı argümanlarla ikinci kez uygulanırsa aynı sonucu üretir
+// (id ve zaman argümanlardan gelir) — uygulamanın çakışma onarımı buna dayanıyor.
+'use strict';
+
+const COLORS = ['#f2b8d6', '#f2d64b', '#9fd8a8', '#9ec9f2', '#c5b3f2', '#f5a97f', '#e8e2dc', '#7fe0d6',
+                '#ff9e8a', '#ffcf70', '#cde67c', '#8fd3c8', '#a7b4f5', '#e7a6e0', '#c9b49a', '#9aa7b1'];
+const COLOR_NAMES = {
+  pembe: '#f2b8d6', sari: '#f2d64b', 'sarı': '#f2d64b', yesil: '#9fd8a8', 'yeşil': '#9fd8a8', mavi: '#9ec9f2',
+  mor: '#c5b3f2', turuncu: '#f5a97f', gri: '#e8e2dc', turkuaz: '#7fe0d6',
+  mercan: '#ff9e8a', bal: '#ffcf70', fistik: '#cde67c', 'fıstık': '#cde67c', deniz: '#8fd3c8', lavanta: '#a7b4f5',
+  orkide: '#e7a6e0', kraft: '#c9b49a', arduvaz: '#9aa7b1',
+  pink: '#f2b8d6', yellow: '#f2d64b', green: '#9fd8a8', blue: '#9ec9f2', purple: '#c5b3f2', orange: '#f5a97f', gray: '#e8e2dc', teal: '#7fe0d6'
+};
+const TASK_RE = /^\s*\[([ xX])\]\s?(.*)$/;
+const FENCE_RE = /^\s*```/;
+
+const uid = () => Math.random().toString(36).slice(2, 10);
+const low = s => String(s || '').toLocaleLowerCase('tr').trim();
+
+function fail(msg) { const e = new Error(msg); e.userError = true; throw e; }
+
+function resolveColor(c, used = []) {
+  if (!c) return COLORS.find(x => !used.includes(x)) || COLORS[used.length % COLORS.length];
+  const k = low(c);
+  if (COLOR_NAMES[k]) return COLOR_NAMES[k];
+  if (/^#[0-9a-f]{6}$/i.test(c)) return c;
+  fail(`Renk anlaşılmadı: "${c}". Şunlardan biri olabilir: ${Object.keys(COLOR_NAMES).filter(n => /^[a-zçğıöşü]+$/.test(n)).join(', ')} ya da #rrggbb.`);
+}
+
+function findTab(data, ref) {
+  if (!ref) return null;
+  return data.tabs.find(t => t.id === ref) || data.tabs.find(t => low(t.name) === low(ref)) || null;
+}
+function needTab(data, ref) {
+  const t = findTab(data, ref);
+  if (!t) fail(`"${ref}" adında bir sekme yok. Mevcut sekmeler: ${data.tabs.map(x => x.name).join(', ') || '(yok)'}`);
+  return t;
+}
+function findNote(data, id) {
+  for (const tab of data.tabs) {
+    const note = (tab.notes || []).find(n => n.id === id);
+    if (note) return { tab, note };
+  }
+  return null;
+}
+function needNote(data, id) {
+  const f = findNote(data, id);
+  if (!f) fail(`"${id}" kimlikli bir not bulunamadı. Önce list_notes ya da search_notes ile kimliği kontrol et.`);
+  return f;
+}
+
+function taskStats(text) {
+  let total = 0, done = 0, inCode = false;
+  String(text || '').split('\n').forEach(l => {
+    if (FENCE_RE.test(l)) { inCode = !inCode; return; }
+    if (inCode) return;
+    const m = l.match(TASK_RE); if (m) { total++; if (m[1] !== ' ') done++; }
+  });
+  return { total, done };
+}
+
+function summary(note, tab) {
+  const st = taskStats(note.text);
+  return {
+    id: note.id, tab: tab.name, tab_id: tab.id,
+    text: note.text, pinned: !!note.pinned,
+    images: (note.images || []).length,
+    tasks: st.total ? `${st.done}/${st.total}` : undefined,
+    updated: note.t ? new Date(note.t).toISOString() : undefined
+  };
+}
+const sorted = notes => [...notes].sort((a, b) => (!!b.pinned - !!a.pinned) || ((b.t || 0) - (a.t || 0)));
+
+const ops = {
+  list_tabs(data) {
+    return data.tabs.map(t => {
+      const st = (t.notes || []).reduce((a, n) => { const s = taskStats(n.text); a.total += s.total; a.done += s.done; return a; }, { total: 0, done: 0 });
+      return { id: t.id, name: t.name, color: t.color, notes: (t.notes || []).length, tasks: st.total ? `${st.done}/${st.total}` : undefined };
+    });
+  },
+
+  list_notes(data, { tab, limit } = {}) {
+    const tabs = tab ? [needTab(data, tab)] : data.tabs;
+    const out = [];
+    tabs.forEach(t => sorted(t.notes || []).forEach(n => out.push(summary(n, t))));
+    return limit ? out.slice(0, Math.max(1, limit | 0)) : out;
+  },
+
+  get_note(data, { id }) {
+    const { tab, note } = needNote(data, id);
+    return summary(note, tab);
+  },
+
+  search_notes(data, { query, tab } = {}) {
+    const q = low(query);
+    if (!q) fail('Arama metni boş olamaz.');
+    const tabs = tab ? [needTab(data, tab)] : data.tabs;
+    const out = [];
+    tabs.forEach(t => {
+      if (low(t.name).includes(q)) (t.notes || []).forEach(n => out.push(summary(n, t)));
+      else (t.notes || []).forEach(n => { if (low(n.text).includes(q)) out.push(summary(n, t)); });
+    });
+    return out;
+  },
+
+  add_note(data, { tab, text, pinned, create_tab, id, now }) {
+    if (typeof text !== 'string' || !text.trim()) fail('Not metni boş olamaz.');
+    let t = tab ? findTab(data, tab) : (findTab(data, data.active) || data.tabs[0]);
+    if (!t) {
+      if (tab && create_tab) {
+        t = { id: 'tab-' + (id || uid()), name: String(tab).slice(0, 24), color: resolveColor(null, data.tabs.map(x => x.color)), notes: [] };
+        data.tabs.push(t);
+      } else if (tab) needTab(data, tab);
+      else fail('Hiç sekme yok. create_tab: true ile bir sekme adı ver.');
+    }
+    const noteId = id || uid();
+    let note = t.notes.find(n => n.id === noteId);
+    if (!note) {
+      note = { id: noteId, text, pinned: !!pinned, t: now || Date.now() };
+      t.notes.push(note);
+    }
+    return summary(note, t);
+  },
+
+  update_note(data, { id, text, append, pinned, now }) {
+    const { tab, note } = needNote(data, id);
+    if (text === undefined && append === undefined && pinned === undefined) fail('Değiştirilecek bir şey verilmedi (text, append ya da pinned).');
+    // önce yeni metni hesapla, doğrula; sonra uygula (hata olursa not değişmeden kalsın)
+    let next = typeof text === 'string' ? text : note.text;
+    if (typeof append === 'string' && append) {
+      // aynı ekleme ikinci kez uygulanırsa tekrarlama
+      const add = append.replace(/^\n+/, '');
+      if (!next.endsWith(add)) next = next.replace(/\s+$/, '') + (next.trim() ? '\n' : '') + add;
+    }
+    if (!next.trim() && !(note.images || []).length) fail('Not metni boş bırakılamaz; silmek için delete_note kullan.');
+    note.text = next;
+    if (typeof pinned === 'boolean') note.pinned = pinned;
+    note.t = now || Date.now();
+    return summary(note, tab);
+  },
+
+  set_task(data, { id, item, done, now }) {
+    const { tab, note } = needNote(data, id);
+    const q = low(item);
+    if (!q) fail('Hangi madde olduğunu belirt (item).');
+    const lines = note.text.split('\n');
+    let inCode = false, hit = -1;
+    for (let i = 0; i < lines.length; i++) {
+      if (FENCE_RE.test(lines[i])) { inCode = !inCode; continue; }
+      if (inCode) continue;
+      const m = lines[i].match(TASK_RE);
+      if (m && low(m[2]).includes(q)) { hit = i; break; }
+    }
+    if (hit < 0) fail(`Bu notta "${item}" içeren bir yapılacak maddesi yok.`);
+    lines[hit] = lines[hit].replace(/\[([ xX])\]/, done === false ? '[ ]' : '[x]');
+    note.text = lines.join('\n');
+    note.t = now || Date.now();
+    return summary(note, tab);
+  },
+
+  move_note(data, { id, tab }) {
+    const found = needNote(data, id);
+    const target = needTab(data, tab);
+    if (found.tab !== target) {
+      found.tab.notes = found.tab.notes.filter(n => n !== found.note);
+      target.notes.push(found.note);
+    }
+    return summary(found.note, target);
+  },
+
+  delete_note(data, { id }) {
+    const f = findNote(data, id);
+    if (!f) return { deleted: false, id, reason: 'zaten yok' };
+    f.tab.notes = f.tab.notes.filter(n => n !== f.note);
+    return { deleted: true, id, tab: f.tab.name, text: f.note.text };
+  },
+
+  add_tab(data, { name, color, id }) {
+    const n = String(name || '').trim();
+    if (!n) fail('Sekme adı boş olamaz.');
+    const existing = findTab(data, n);
+    if (existing) return { id: existing.id, name: existing.name, color: existing.color, existed: true };
+    const t = { id: id || uid(), name: n.slice(0, 24), color: resolveColor(color, data.tabs.map(x => x.color)), notes: [] };
+    data.tabs.push(t);
+    return { id: t.id, name: t.name, color: t.color, existed: false };
+  },
+
+  update_tab(data, { tab, name, color }) {
+    const t = needTab(data, tab);
+    if (name !== undefined) { const n = String(name).trim(); if (!n) fail('Sekme adı boş olamaz.'); t.name = n.slice(0, 24); }
+    if (color !== undefined) t.color = resolveColor(color);
+    return { id: t.id, name: t.name, color: t.color };
+  }
+};
+
+const MUTATING = new Set(['add_note', 'update_note', 'set_task', 'move_note', 'delete_note', 'add_tab', 'update_tab']);
+
+// Değiştiren işlemlerin argümanlarını belirleyici hale getir (id + zaman bir kez üretilir)
+function prepare(name, args) {
+  const a = { ...(args || {}) };
+  if (name === 'add_note' || name === 'add_tab') a.id = a.id || uid();
+  if (MUTATING.has(name)) a.now = a.now || Date.now();
+  return a;
+}
+
+function run(data, name, args) {
+  const fn = ops[name];
+  if (!fn) fail(`Bilinmeyen işlem: ${name}`);
+  if (!data || !Array.isArray(data.tabs)) fail('Not verisi okunamadı.');
+  return fn(data, args || {});
+}
+
+module.exports = { ops, run, prepare, MUTATING, findNote, taskStats, COLORS };

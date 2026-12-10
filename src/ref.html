@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: kref:">
+<title>Resim</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#141010;font-family:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;color:#eee;user-select:none}
+  #stage{position:absolute;inset:0;overflow:hidden;cursor:grab}
+  #stage.panning{cursor:grabbing}
+  #img{position:absolute;left:0;top:0;transform-origin:0 0;will-change:transform;pointer-events:none}
+  .bar{
+    position:absolute;left:0;right:0;top:0;height:38px;display:flex;align-items:center;gap:6px;padding:0 8px;
+    background:linear-gradient(180deg,rgba(14,9,9,.92),rgba(14,9,9,.65));
+    -webkit-app-region:drag;opacity:0;transition:opacity .18s;z-index:5;
+  }
+  body:hover .bar{opacity:1}
+  .bar button{-webkit-app-region:no-drag;background:rgba(255,255,255,.08);border:none;color:#ddd;height:26px;width:28px;padding:0;border-radius:7px;cursor:pointer;display:grid;place-items:center}
+  .bar button svg{width:15px;height:15px;display:block}
+  .bar button:hover{background:rgba(255,255,255,.18);color:#fff}
+  #pct{-webkit-app-region:no-drag;min-width:52px;text-align:center;font-size:12px;color:rgba(255,255,255,.75);cursor:pointer}
+  .grow{flex:1;height:100%}
+  #close:hover{background:#e5534b}
+  .err{position:absolute;inset:0;display:none;place-items:center;text-align:center;font-size:13px;color:rgba(255,255,255,.55);padding:20px}
+  body.error .err{display:grid}
+</style>
+</head>
+<body>
+  <div id="stage"><img id="img" alt=""></div>
+  <div class="bar">
+    <button id="out" title="Küçült (−)" data-icon="minus"></button>
+    <span id="pct" title="Gerçek boyut (1)">100%</span>
+    <button id="in" title="Büyüt (+)" data-icon="plus"></button>
+    <button id="fit" title="Pencereye sığdır (0 / çift tık)" data-icon="fit"></button>
+    <div class="grow"></div>
+    <button id="close" title="Kapat (Esc)" data-icon="x"></button>
+  </div>
+  <div class="err">Resim bulunamadı.</div>
+<script src="icons.js"></script>
+<script src="ref.js"></script>
+</body>
+</html>

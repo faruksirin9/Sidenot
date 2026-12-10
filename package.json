@@ -1,0 +1,55 @@
+{
+  "name": "sidenote",
+  "productName": "Sidenote",
+  "version": "1.3.0",
+  "description": "Ekran kenarına yapışan, her zaman üstte duran not çubuğu",
+  "main": "src/main.js",
+  "author": "Sidenote",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.kenarnotlari.app",
+    "productName": "Sidenote",
+    "executableName": "Sidenote",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "mcp/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "Sidenote",
+      "artifactName": "Sidenote-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Sidenote-Portable-${version}.${ext}"
+    },
+    "asarUnpack": [
+      "mcp/**",
+      "src/ops.js"
+    ]
+  }
+}

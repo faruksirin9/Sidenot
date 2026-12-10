@@ -1,0 +1,607 @@
+// Sidenote — Şirket notları senkronu (Firebase Auth + Realtime Database, REST ve canlı akış)
+//
+// Veri düzeni (Realtime Database):
+//   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
+//   /team/members/{emailKey}    { email, name, addedAt }     sahibin eklediği üyeler (emailKey: küçük harf, '.' → ',')
+//   /team/board/tabs/{id}       { name, color, order }
+//   /team/board/notes/{id}      { tab, text, pinned, size, t, by, byUid }
+//   /team/locks/{noteId}        { uid, name, at }            kart kilidi (biri düzenlerken)
+//
+// İki kullanım şekli:
+//   - Kodla (önerilen, hesap gerekmez): veriler /teams/{gizliEkipKodu}/ altında durur. Kodu bilen girer.
+//     Ekip kodu SN2: ile başlar ve veritabanı adresi + gizli anahtarı taşır.
+//   - Hesapla (eski): Firebase e-posta/şifre girişi, /team/ altında, sahip + üye listesi. Kodu SN1: ile başlar.
+//
+// Önemli kurallar:
+//   - Sadece kullanıcının GERÇEKTEN değiştirdiği not/sekme yazılır (3 yollu karşılaştırma: taban → arayüz).
+//     Böylece başkasının o arada yaptığı değişiklik eski bir kayıtla ezilmez.
+//   - Bir not, ancak arayüz onu görmüşse ve artık listede yoksa silinir (yeni gelen notlar yanlışlıkla silinmez).
+//   - İnternet yoksa yazılacaklar kuyrukta bekler ve bağlantı gelince gönderilir; veriler diskte önbelleklenir.
+'use strict';
+const { EventEmitter } = require('events');
+const crypto = require('crypto');
+
+const LOCK_TTL = 75e3;          // bu süre yenilenmeyen kilit sahipsiz sayılır
+const LOCK_REFRESH = 25e3;
+const RETRY_MS = [1e3, 2e3, 5e3, 10e3, 20e3, 30e3];
+
+// ekip anahtarı: 24 karakter, tahmin edilemez (144 bit), Firebase anahtarlarında geçerli karakterler
+const newTeamKey = () => crypto.randomBytes(18).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+const newDeviceId = () => 'd' + crypto.randomBytes(8).toString('hex');
+const emailKey = e => String(e || '').trim().toLowerCase().replace(/\./g, ',');
+const clone = o => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// Firebase Auth hata kodlarını Türkçe anlat
+const AUTH_ERRORS = {
+  EMAIL_EXISTS: 'Bu e-postayla zaten bir hesap var. "Giriş yap"ı dene.',
+  EMAIL_NOT_FOUND: 'Bu e-postayla bir hesap yok. Önce "Hesap oluştur".',
+  TOO_MANY_ATTEMPTS: 'Çok fazla deneme yapıldı, biraz sonra tekrar dene.',
+  INVALID_PASSWORD: 'Şifre yanlış.',
+  INVALID_LOGIN_CREDENTIALS: 'E-posta ya da şifre yanlış.',
+  INVALID_EMAIL: 'E-posta adresi geçersiz.',
+  MISSING_PASSWORD: 'Şifre boş olamaz.',
+  USER_DISABLED: 'Bu hesap kapatılmış.',
+  OPERATION_NOT_ALLOWED: 'Firebase\'de E-posta/Şifre girişi açık değil (Authentication → Sign-in method).',
+  CONFIGURATION_NOT_FOUND: 'Firebase\'de Authentication henüz başlatılmamış. Security → Authentication → Get started de, Sign-in method sekmesinde Email/Password\'ı aç.',
+  TOO_MANY_ATTEMPTS_TRY_LATER: 'Çok fazla deneme yapıldı, biraz sonra tekrar dene.',
+  API_KEY_INVALID: 'Firebase API anahtarı geçersiz. Bağlantı ayarını kontrol et.'
+};
+function authError(code) {
+  const c = String(code || '');
+  if (c.startsWith('WEAK_PASSWORD')) return 'Şifre en az 6 karakter olmalı.';
+  for (const k of Object.keys(AUTH_ERRORS)) if (c.startsWith(k)) return AUTH_ERRORS[k];
+  return 'Giriş yapılamadı: ' + c;
+}
+const userErr = msg => Object.assign(new Error(msg), { userError: true });
+// Firebase kimlik jetonunun (JWT) içindeki bilgiler: e-posta doğrulandı mı vb.
+function jwtClaims(tok) {
+  try { return JSON.parse(Buffer.from(String(tok).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')) || {}; }
+  catch { return {}; }
+}
+
+// Firebase konsolundan kopyalanan firebaseConfig ya da ekip bağlantı kodundan apiKey + databaseURL çıkar
+function parseConnection(text) {
+  const t = String(text || '').trim();
+  if (!t) return null;
+  const sn = /^SN([12]):\s*(\S+)/.exec(t);
+  if (sn) {
+    try {
+      const o = JSON.parse(Buffer.from(sn[2], 'base64').toString('utf8'));
+      if (sn[1] === '2' && o.u && o.t && /^[A-Za-z0-9_-]{20,}$/.test(o.t)) return { databaseURL: String(o.u).replace(/\/+$/, ''), team: o.t };
+      if (sn[1] === '1' && o.k && o.u) return { apiKey: o.k, databaseURL: o.u };
+    } catch {}
+    return null;
+  }
+  const key = /apiKey\s*["']?\s*:\s*["']([^"']+)["']/.exec(t);
+  // databaseURL satırı yoksa (uygulama veritabanından önce eklendiyse olur) yapıştırılan metindeki veritabanı adresini kullan
+  const url = /databaseURL\s*["']?\s*:\s*["']([^"']+)["']/.exec(t)
+    || /(https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:firebasedatabase\.app|firebaseio\.com))/i.exec(t);
+  if (url) return { ...(key ? { apiKey: key[1] } : {}), databaseURL: url[1].replace(/\/+$/, '') };
+  return null;
+}
+function connectionCode({ apiKey, databaseURL, team }) {
+  if (team) return 'SN2:' + Buffer.from(JSON.stringify({ u: databaseURL, t: team }), 'utf8').toString('base64');
+  return 'SN1:' + Buffer.from(JSON.stringify({ k: apiKey, u: databaseURL }), 'utf8').toString('base64');
+}
+
+class CompanySync extends EventEmitter {
+  // store: { loadAuth, saveAuth, clearAuth, loadCache, saveCache }
+  // endpoints: testlerde sahte sunucu adresleri verilir
+  constructor({ store, endpoints = {}, fetchImpl, deniedRetryMs = 15e3 } = {}) {
+    super();
+    this.deniedRetryMs = deniedRetryMs;
+    this.store = store;
+    this.fetch = fetchImpl || ((...a) => fetch(...a));
+    this.ep = {
+      identity: endpoints.identity || 'https://identitytoolkit.googleapis.com/v1',
+      token: endpoints.token || 'https://securetoken.googleapis.com/v1'
+    };
+    this.cfg = null;          // { apiKey, databaseURL }
+    this.auth = null;         // { uid, email, name, idToken, refreshToken, expiresAt }
+    this.status = 'unconfigured';
+    this.statusDetail = '';
+    this.mirror = {};         // /team ağacının yerel kopyası
+    this.lockSeen = {};       // noteId → kilit olayının yerelde görüldüğü zaman
+    this.base = { tabs: {}, notes: {} };   // arayüze en son gönderilen hal
+    this.ver = 0;                          // arayüze her veri gönderişte artar
+    this.bases = new Map();                // sürüm → o sürümde arayüzün bildiği hal (son 30)
+    this.seen = { tabs: new Set(), notes: new Set() };
+    this.pending = {};        // "board/notes/x": değer | null  → gönderilemeyen yazmalar
+    this.myLocks = new Map(); // noteId → yenileme zamanlayıcısı
+    this.stream = null;
+    this.gen = 0;             // her bağlantı denemesinde artar; eski akışlar kendini kapatır
+    this.retry = 0;
+    this.flushT = null;
+    const cache = store && store.loadCache && store.loadCache();
+    if (cache && cache.mirror) { this.mirror = cache.mirror; this.pending = cache.pending || {}; }
+  }
+
+  // ---------- durum ----------
+  setStatus(s, detail = '') {
+    if (this.status === s && this.statusDetail === detail) return;
+    this.status = s; this.statusDetail = detail;
+    this.emit('status', this.publicStatus());
+  }
+  publicStatus() {
+    const owner = this.mirror.meta && this.mirror.meta.owner;
+    return {
+      status: this.status, detail: this.statusDetail, configured: !!this.cfg,
+      user: this.auth ? { uid: this.auth.uid, email: this.auth.email || '', name: this.auth.name } : null,
+      keyMode: this.keyMode(),
+      isOwner: !!(this.auth && owner && owner.uid === this.auth.uid),
+      owner: owner ? { email: owner.email, name: owner.name } : null,
+      pending: Object.keys(this.pending).length,
+      verified: this.verified(),
+      loaded: this.status === 'online' || Object.keys(this.mirror || {}).length > 0
+    };
+  }
+
+  configure(cfg) {
+    const changed = !this.cfg || !cfg || this.cfg.apiKey !== cfg.apiKey || this.cfg.databaseURL !== cfg.databaseURL || this.cfg.team !== cfg.team;
+    this.cfg = cfg ? { apiKey: cfg.apiKey, databaseURL: String(cfg.databaseURL).replace(/\/+$/, ''), ...(cfg.team ? { team: cfg.team } : {}) } : null;
+    if (changed && this.auth) { this.stop(); this.auth = null; }
+    if (changed) { this.mirror = {}; this.pending = {}; this.base = { tabs: {}, notes: {} }; this.saveCache(); }
+    if (!this.cfg) { this.stop(); this.setStatus('unconfigured'); return; }
+    if (!this.auth) this.auth = (this.store && this.store.loadAuth && this.store.loadAuth()) || null;
+    // kayıtlı oturum diğer kullanım şekline aitse kullanma (kodla ↔ hesapla)
+    if (this.auth && !!this.auth.keyMode !== this.keyMode()) this.auth = null;
+    if (this.auth) this.start(); else this.setStatus('signedOut');
+  }
+  keyMode() { return !!(this.cfg && this.cfg.team); }
+  // Kodla kullanım: hesap yok, sadece ad. Cihaza özel kimlik kilitlerde "ben miyim" ayrımı için.
+  async join(name) {
+    if (!this.keyMode()) throw userErr('Önce ekip kodunu yapıştır.');
+    const nm = String(name || '').trim().slice(0, 40);
+    if (!nm) throw userErr('Adını yaz; notlarda görünecek.');
+    const prev = this.store && this.store.loadAuth && this.store.loadAuth();
+    this.auth = { keyMode: true, uid: (prev && prev.keyMode && prev.uid) || newDeviceId(), name: nm, email: '' };
+    this.store && this.store.saveAuth && this.store.saveAuth(this.auth);
+    await this.start();
+    return this.publicStatus();
+  }
+
+  // ---------- kimlik ----------
+  async authPost(url, body, form = false) {
+    let res;
+    try {
+      res = await this.fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': form ? 'application/x-www-form-urlencoded' : 'application/json' },
+        body: form ? new URLSearchParams(body).toString() : JSON.stringify(body)
+      });
+    } catch (e) { throw Object.assign(userErr('İnternete ulaşılamadı. Bağlantını kontrol et.'), { network: true }); }
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw userErr(authError(j.error && j.error.message));
+    return j;
+  }
+  setAuthFrom(j, name) {
+    this.auth = {
+      uid: j.localId || j.user_id, email: (j.email || (this.auth && this.auth.email) || '').toLowerCase(),
+      name: name || j.displayName || (this.auth && this.auth.name) || '',
+      idToken: j.idToken || j.id_token, refreshToken: j.refreshToken || j.refresh_token,
+      expiresAt: Date.now() + (Number(j.expiresIn || j.expires_in || 3600) - 120) * 1000
+    };
+    if (!this.auth.name) this.auth.name = this.auth.email.split('@')[0];
+    this.store && this.store.saveAuth && this.store.saveAuth(this.auth);
+  }
+  async signUp(email, password, name) {
+    if (!this.cfg) throw userErr('Önce şirket bağlantısını ayarla.');
+    const j = await this.authPost(`${this.ep.identity}/accounts:signUp?key=${encodeURIComponent(this.cfg.apiKey)}`,
+      { email, password, returnSecureToken: true });
+    const nm = String(name || '').trim() || email.split('@')[0];
+    try {
+      await this.authPost(`${this.ep.identity}/accounts:update?key=${encodeURIComponent(this.cfg.apiKey)}`,
+        { idToken: j.idToken, displayName: nm, returnSecureToken: false });
+    } catch {}
+    this.setAuthFrom(j, nm);
+    // ekip üyeleri e-postalarını doğrulamalı (başkası senin adresinle hesap açıp ekibe giremesin)
+    await this.sendVerification().catch(() => {});
+    await this.start();
+    return this.publicStatus();
+  }
+  verified() { return !!(this.auth && (this.auth.keyMode || jwtClaims(this.auth.idToken).email_verified)); }
+  async sendVerification() {
+    if (!this.auth) throw userErr('Giriş yapılmamış.');
+    await this.authPost(`${this.ep.identity}/accounts:sendOobCode?key=${encodeURIComponent(this.cfg.apiKey)}`,
+      { requestType: 'VERIFY_EMAIL', idToken: await this.token() });
+    return true;
+  }
+  async resetPassword(email) {
+    if (!this.cfg) throw userErr('Önce şirket bağlantısını ayarla.');
+    const e = String(email || '').trim();
+    if (!e) throw userErr('Önce e-postanı yaz.');
+    await this.authPost(`${this.ep.identity}/accounts:sendOobCode?key=${encodeURIComponent(this.cfg.apiKey)}`,
+      { requestType: 'PASSWORD_RESET', email: e });
+    return true;
+  }
+  // "Doğruladım" denince: jetonu yenile (doğrulama bilgisi yeni jetonda gelir) ve hemen tekrar bağlan
+  retryNow() {
+    if (!this.auth) return this.publicStatus();
+    this.auth.expiresAt = 0; this.deniedOnce = false;
+    this.start();
+    return this.publicStatus();
+  }
+  async signIn(email, password) {
+    if (!this.cfg) throw userErr('Önce şirket bağlantısını ayarla.');
+    const j = await this.authPost(`${this.ep.identity}/accounts:signInWithPassword?key=${encodeURIComponent(this.cfg.apiKey)}`,
+      { email, password, returnSecureToken: true });
+    this.setAuthFrom(j, j.displayName);
+    await this.start();
+    return this.publicStatus();
+  }
+  signOut() {
+    for (const id of [...this.myLocks.keys()]) this.unlock(id);
+    this.stop();
+    this.auth = null; this.mirror = {}; this.pending = {}; this.base = { tabs: {}, notes: {} };
+    this.store && this.store.clearAuth && this.store.clearAuth();
+    this.saveCache();
+    this.emit('data', this.uiState());
+    this.setStatus(this.cfg ? 'signedOut' : 'unconfigured');
+  }
+  setName(name) {
+    if (!this.auth) return;
+    this.auth.name = String(name || '').trim() || this.auth.name;
+    this.store && this.store.saveAuth && this.store.saveAuth(this.auth);
+    this.emit('status', this.publicStatus());
+  }
+  async token() {
+    if (!this.auth) throw userErr('Giriş yapılmamış.');
+    if (this.auth.keyMode) return null;   // kodla kullanımda jeton yok
+    if (Date.now() < this.auth.expiresAt) return this.auth.idToken;
+    const j = await this.authPost(`${this.ep.token}/token?key=${encodeURIComponent(this.cfg.apiKey)}`,
+      { grant_type: 'refresh_token', refresh_token: this.auth.refreshToken }, true);
+    this.setAuthFrom(j);
+    return this.auth.idToken;
+  }
+
+  // ---------- REST ----------
+  url(path, tok, extra = '') {
+    const root = this.keyMode() ? `teams/${this.cfg.team}` : 'team';
+    const q = [tok ? 'auth=' + encodeURIComponent(tok) : '', extra.replace(/^&/, '')].filter(Boolean).join('&');
+    return `${this.cfg.databaseURL}/${root}${path ? '/' + path : ''}.json${q ? '?' + q : ''}`;
+  }
+  async rest(method, path, body, headers = {}) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const tok = await this.token();
+      const res = await this.fetch(this.url(path, tok), {
+        method, headers: { 'Content-Type': 'application/json', ...headers },
+        body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      if (res.status === 401 && attempt === 0) { this.auth.expiresAt = 0; continue; }   // jeton süresi dolmuş: yenile, tekrar dene
+      const text = await res.text();
+      let json = null; try { json = text ? JSON.parse(text) : null; } catch {}
+      return { ok: res.ok, status: res.status, json, etag: res.headers.get('etag') };
+    }
+  }
+
+  // ---------- canlı akış ----------
+  stop() {
+    this.gen++;
+    if (this.stream) { try { this.stream.abort(); } catch {} this.stream = null; }
+    clearTimeout(this.flushT);
+  }
+  async start() {
+    this.stop();
+    if (!this.cfg || !this.auth) return;
+    const gen = this.gen;
+    this.emit('data', this.uiState());      // önbellekteki veriyi hemen göster
+    this.setStatus('connecting');
+    this.loop(gen);
+  }
+  async loop(gen) {
+    while (gen === this.gen) {
+      let result;
+      try { result = await this.listen(gen); }
+      catch (e) { result = { error: e }; }
+      if (gen !== this.gen) return;
+      if (result && result.denied) {
+        // okuma izni yok: ekipte sahip yoksa sahipliği almayı dene, yoksa "ekipte değilsin"
+        if (this.keyMode()) {
+          this.setStatus('denied', 'Ekibe ulaşılamadı. Firebase’de Realtime Database → Rules sekmesine Sidenote’un güncel kurallarını (firebase/database.rules.json) yapıştırıp Publish dediğinden emin ol.');
+          await sleep(this.deniedRetryMs); this.deniedOnce = false; continue;
+        }
+        const claimed = await this.claimOwnership().catch(() => false);
+        if (gen !== this.gen) return;
+        if (!claimed) {
+          const email = this.auth ? this.auth.email : '';
+          this.setStatus('denied', this.verified()
+            ? 'Bu hesap ekipte değil. Ekip sahibinden e-postanı (' + email + ') eklemesini iste.'
+            : email + ' adresine gelen doğrulama bağlantısına tıkla. Ekip sahibi seni eklediyse notlar o zaman açılır.');
+          await sleep(this.deniedRetryMs); this.deniedOnce = false; continue;
+        }
+        this.deniedOnce = false;
+        continue;
+      }
+      if (result && result.reconnect) continue;
+      if (result && result.authError) { this.setStatus('signedOut', result.authError); this.auth = null; this.store && this.store.clearAuth && this.store.clearAuth(); return; }
+      this.setStatus('offline', 'Bağlantı yok, yeniden deneniyor…');
+      await sleep(RETRY_MS[Math.min(this.retry++, RETRY_MS.length - 1)]);
+    }
+  }
+  async listen(gen) {
+    let tok;
+    try { tok = await this.token(); }
+    catch (e) { return e.userError && !e.network ? { authError: 'Oturum sona erdi, tekrar giriş yap. (' + e.message + ')' } : { error: e }; }
+    const ctrl = new AbortController();
+    this.stream = ctrl;
+    const res = await this.fetch(this.url('', tok), { headers: { Accept: 'text/event-stream' }, signal: ctrl.signal, redirect: 'follow' });
+    if (res.status === 401 || res.status === 403) {
+      // önce jetonu yenileyip bir kez daha dene; yine reddedilirse gerçekten izin yok
+      if (!this.deniedOnce) { this.deniedOnce = true; this.auth.expiresAt = 0; return { reconnect: true }; }
+      return { denied: true };
+    }
+    if (!res.ok || !res.body) return { error: new Error('HTTP ' + res.status) };
+    const reader = res.body.getReader ? res.body.getReader() : null;
+    const dec = new TextDecoder();
+    let buf = '', first = true;
+    const handle = async (event, dataStr) => {
+      let data = null; try { data = JSON.parse(dataStr); } catch {}
+      if (event === 'put' || event === 'patch') {
+        this.applyEvent(event, data);
+        if (first) { first = false; this.retry = 0; this.deniedOnce = false; this.setStatus('online'); this.flushSoon(0); }
+        this.emitData();
+      } else if (event === 'cancel') {
+        return { denied: true };
+      } else if (event === 'auth_revoked') {
+        if (this.auth) this.auth.expiresAt = 0;
+        return { reconnect: true };
+      }
+      return null;
+    };
+    const consume = async chunk => {
+      buf += chunk.replace(/\r\n/g, '\n');
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {
+        const block = buf.slice(0, i); buf = buf.slice(i + 2);
+        let event = 'message', data = '';
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data += line.slice(5).trim();
+        }
+        const r = await handle(event, data);
+        if (r) return r;
+      }
+      return null;
+    };
+    try {
+      if (reader) {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done || gen !== this.gen) break;
+          const r = await consume(dec.decode(value, { stream: true }));
+          if (r) { ctrl.abort(); return r; }
+        }
+      } else {
+        for await (const chunk of res.body) {
+          if (gen !== this.gen) break;
+          const r = await consume(typeof chunk === 'string' ? chunk : dec.decode(chunk, { stream: true }));
+          if (r) { ctrl.abort(); return r; }
+        }
+      }
+    } catch (e) { if (gen === this.gen) return { error: e }; }
+    return { closed: true };
+  }
+
+  // ---------- yerel ağaç ----------
+  static setAt(root, path, value) {
+    const parts = String(path || '/').split('/').filter(Boolean);
+    if (!parts.length) return value === null ? {} : (typeof value === 'object' ? value : {});
+    let o = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (!o[parts[i]] || typeof o[parts[i]] !== 'object') o[parts[i]] = {};
+      o = o[parts[i]];
+    }
+    const k = parts[parts.length - 1];
+    if (value === null) delete o[k]; else o[k] = value;
+    return root;
+  }
+  applyEvent(type, ev) {
+    if (!ev) return;
+    const path = ev.path || '/';
+    if (type === 'put') this.mirror = CompanySync.setAt(this.mirror, path, clone(ev.data));
+    else if (type === 'patch' && ev.data && typeof ev.data === 'object') {
+      for (const [k, v] of Object.entries(ev.data)) this.mirror = CompanySync.setAt(this.mirror, (path === '/' ? '' : path) + '/' + k, clone(v));
+    }
+    // henüz gönderilmemiş yerel değişiklikleri sunucudan gelen verinin üstüne tekrar uygula
+    for (const [p, v] of Object.entries(this.pending)) this.mirror = CompanySync.setAt(this.mirror, p, clone(v));
+    // kilitlerin görülme zamanı (yerel saatle; bilgisayar saatleri farklı olabilir)
+    const locks = (this.mirror.locks) || {};
+    const now = Date.now();
+    for (const id of Object.keys(locks)) {
+      const l = locks[id];
+      const key = id + ':' + (l && l.at);
+      if (!this.lockSeen[key]) this.lockSeen[key] = now;
+    }
+    this.saveCacheSoon();
+  }
+
+  // ---------- arayüz için veri ----------
+  uiState() {
+    const board = this.mirror.board || {};
+    const tabsRaw = board.tabs || {}, notesRaw = board.notes || {};
+    const tabs = Object.entries(tabsRaw)
+      .map(([id, t]) => ({ id, name: t.name || 'Sekme', color: t.color || '#9ec9f2', order: Number(t.order) || 0 }))
+      .sort((a, b) => a.order - b.order || a.name.localeCompare(b.name, 'tr'));
+    const byTab = {};
+    for (const [id, n] of Object.entries(notesRaw)) {
+      if (!n || !tabsRaw[n.tab]) continue;
+      (byTab[n.tab] = byTab[n.tab] || []).push({
+        id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0,
+        by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {})
+      });
+    }
+    // yazılmayı bekleyen yerel değişiklikleri de göster (çevrimdışıyken kaybolmuş gibi görünmesin)
+    return { tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: byTab[t.id] || [] })), ver: this.ver };
+  }
+  emitData() {
+    this.ver++;
+    const ui = this.uiState();
+    // taban: arayüzün bu sürümde bildiği hal (değişiklik tespiti buna göre yapılır)
+    this.base = { tabs: {}, notes: {} };
+    ui.tabs.forEach((t, i) => {
+      this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
+      this.seen.tabs.add(t.id);
+      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, size: n.size }; this.seen.notes.add(n.id); });
+    });
+    this.bases.set(this.ver, this.base);
+    for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
+    this.emit('data', ui);
+    this.emit('locks', this.activeLocks());
+  }
+
+  // ---------- arayüzden gelen kayıt: sadece değişenleri yaz ----------
+  saveUi(ui) {
+    if (!this.auth || !ui || !Array.isArray(ui.tabs)) return;
+    const upd = {};
+    const now = Date.now();
+    const curTabs = new Set(), curNotes = new Set();
+    // arayüzün gerçekten gördüğü sürümle karşılaştır: o arada gelen uzak değişiklikler "kullanıcı değiştirdi" sanılmasın
+    const base = (ui.ver !== undefined && this.bases.get(ui.ver)) || this.base;
+    const remember = (kind, id, val) => { for (const b of [this.base, ...this.bases.values()]) { if (val === undefined) delete b[kind][id]; else b[kind][id] = val; } };
+    ui.tabs.forEach((t, i) => {
+      curTabs.add(t.id);
+      const want = { name: String(t.name || 'Sekme').slice(0, 24), color: t.color || '#9ec9f2', order: i };
+      const b = base.tabs[t.id];
+      if (!b || b.name !== want.name || b.color !== want.color || b.order !== want.order) {
+        upd[`board/tabs/${t.id}/name`] = want.name; upd[`board/tabs/${t.id}/color`] = want.color; upd[`board/tabs/${t.id}/order`] = want.order;
+        remember('tabs', t.id, want); this.seen.tabs.add(t.id);
+      }
+      (t.notes || []).forEach(n => {
+        curNotes.add(n.id);
+        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, size: n.size };
+        const b2 = base.notes[n.id];
+        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || b2.size !== want2.size;
+        if (!changed) return;
+        const textChanged = !b2 || b2.text !== want2.text;
+        const p = `board/notes/${n.id}`;
+        upd[p + '/tab'] = want2.tab; upd[p + '/text'] = want2.text; upd[p + '/pinned'] = want2.pinned;
+        if (want2.size !== undefined) upd[p + '/size'] = want2.size;
+        if (textChanged) { upd[p + '/t'] = now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
+        else if (!b2) { upd[p + '/t'] = n.t || now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
+        remember('notes', n.id, want2); this.seen.notes.add(n.id);
+      });
+    });
+    // silinenler: sadece arayüzün bu sürümde gördüğü ve artık listede olmayanlar
+    for (const id of Object.keys(base.notes)) {
+      if (!curNotes.has(id) && this.seen.notes.has(id)) { upd[`board/notes/${id}`] = null; remember('notes', id, undefined); }
+    }
+    for (const id of Object.keys(base.tabs)) {
+      if (!curTabs.has(id) && this.seen.tabs.has(id)) {
+        upd[`board/tabs/${id}`] = null; remember('tabs', id, undefined);
+        // sekmeyle birlikte içindeki (bildiğimiz) notları da sil
+        const notes = (this.mirror.board && this.mirror.board.notes) || {};
+        for (const [nid, n] of Object.entries(notes)) if (n && n.tab === id) upd[`board/notes/${nid}`] = null;
+      }
+    }
+    if (!Object.keys(upd).length) return;
+    // önce yerel ağaca uygula (anında görünsün), sonra gönder
+    for (const [p, v] of Object.entries(upd)) { this.mirror = CompanySync.setAt(this.mirror, p, clone(v)); this.pending[p] = v; }
+    // bir yolu üst yolunu silen yazmayla çakıştırma (Firebase "ancestor" hatası verir)
+    this.compactPending();
+    this.saveCacheSoon();
+    this.flushSoon(150);
+  }
+  compactPending() {
+    const keys = Object.keys(this.pending).sort();
+    for (const k of keys) {
+      for (const other of keys) {
+        if (other !== k && k.startsWith(other + '/') && this.pending[other] === null) delete this.pending[k];
+      }
+    }
+  }
+  flushSoon(ms) { clearTimeout(this.flushT); this.flushT = setTimeout(() => this.flush(), ms); }
+  async flush() {
+    if (!this.auth || this.status === 'denied') return;
+    const batch = { ...this.pending };
+    if (!Object.keys(batch).length) return;
+    try {
+      const r = await this.rest('PATCH', '', batch);
+      if (r && r.ok) {
+        for (const k of Object.keys(batch)) if (JSON.stringify(this.pending[k]) === JSON.stringify(batch[k])) delete this.pending[k];
+        this.saveCacheSoon();
+        this.emit('status', this.publicStatus());
+        if (Object.keys(this.pending).length) this.flushSoon(100);
+      } else if (r && (r.status === 401 || r.status === 403)) {
+        this.emit('error', 'Bu değişiklik için izin yok (ekipte olduğundan emin ol).');
+      } else this.flushSoon(5e3);
+    } catch { this.flushSoon(5e3); }
+  }
+
+  // ---------- kart kilidi ----------
+  activeLocks() {
+    const locks = this.mirror.locks || {};
+    const now = Date.now(), out = {};
+    for (const [id, l] of Object.entries(locks)) {
+      if (!l || !this.auth || l.uid === this.auth.uid) continue;
+      const seen = this.lockSeen[id + ':' + l.at] || now;
+      if (now - seen < LOCK_TTL) out[id] = { name: l.name || 'Biri', uid: l.uid };
+    }
+    return out;
+  }
+  async lock(noteId) {
+    if (!this.auth) return { ok: false, reason: 'Giriş yapılmamış.' };
+    const other = this.activeLocks()[noteId];
+    if (other) return { ok: false, by: other.name };
+    const mine = { uid: this.auth.uid, name: this.auth.name, at: { '.sv': 'timestamp' } };
+    if (this.status === 'online') {
+      try {
+        // koşullu yazma: kilit o arada başkası tarafından alındıysa reddedilir
+        const g = await this.rest('GET', `locks/${noteId}`, undefined, { 'X-Firebase-ETag': 'true' });
+        const cur = g && g.json;
+        if (cur && cur.uid !== this.auth.uid) {
+          const seenKey = noteId + ':' + cur.at;
+          if (!this.lockSeen[seenKey]) this.lockSeen[seenKey] = Date.now();
+          if (Date.now() - this.lockSeen[seenKey] < LOCK_TTL) return { ok: false, by: cur.name || 'Biri' };
+        }
+        const p = await this.rest('PUT', `locks/${noteId}`, mine, g && g.etag ? { 'if-match': g.etag } : {});
+        if (p && p.status === 412) {
+          const again = await this.rest('GET', `locks/${noteId}`);
+          return { ok: false, by: (again && again.json && again.json.name) || 'Biri' };
+        }
+      } catch {}
+    }
+    clearInterval(this.myLocks.get(noteId));
+    this.myLocks.set(noteId, setInterval(() => { this.rest('PUT', `locks/${noteId}`, mine).catch(() => {}); }, LOCK_REFRESH));
+    return { ok: true };
+  }
+  unlock(noteId) {
+    const t = this.myLocks.get(noteId);
+    if (t === undefined) return;
+    clearInterval(t); this.myLocks.delete(noteId);
+    const l = this.mirror.locks && this.mirror.locks[noteId];
+    if (!l || (this.auth && l.uid === this.auth.uid)) this.rest('DELETE', `locks/${noteId}`).catch(() => {});
+  }
+
+  // ---------- ekip ----------
+  async claimOwnership() {
+    const r = await this.rest('PUT', 'meta/owner', { uid: this.auth.uid, email: this.auth.email, name: this.auth.name });
+    return !!(r && r.ok);
+  }
+  members() {
+    const m = this.mirror.members || {};
+    return Object.entries(m).map(([key, v]) => ({ key, email: (v && v.email) || key.replace(/,/g, '.'), name: (v && v.name) || '' }))
+      .sort((a, b) => a.email.localeCompare(b.email));
+  }
+  async addMember(email) {
+    const e = String(email || '').trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) throw userErr('Geçerli bir e-posta yaz.');
+    const r = await this.rest('PUT', `members/${emailKey(e)}`, { email: e, addedAt: { '.sv': 'timestamp' } });
+    if (!r || !r.ok) throw userErr(r && r.status === 401 ? 'Üye eklemek için ekip sahibi olmalısın.' : 'Üye eklenemedi.');
+    // sunucudan yayın gelmeden listede görünsün
+    this.mirror.members = { ...(this.mirror.members || {}), [emailKey(e)]: { email: e } };
+    return this.members();
+  }
+  async removeMember(key) {
+    const r = await this.rest('DELETE', `members/${key}`);
+    if (!r || !r.ok) throw userErr('Üye çıkarılamadı.');
+    if (this.mirror.members) { const m = { ...this.mirror.members }; delete m[key]; this.mirror.members = m; }
+    return this.members();
+  }
+
+  // ---------- önbellek ----------
+  saveCache() { try { this.store && this.store.saveCache && this.store.saveCache({ mirror: this.mirror, pending: this.pending }); } catch {} }
+  saveCacheSoon() { clearTimeout(this.cacheT); this.cacheT = setTimeout(() => this.saveCache(), 500); }
+}
+
+module.exports = { CompanySync, parseConnection, connectionCode, emailKey, newTeamKey };

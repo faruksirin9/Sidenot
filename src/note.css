@@ -1,0 +1,36 @@
+/* Not içeriği — dock ve yapışkan not ortak */
+.note-body{font-family:var(--note-font,inherit);font-size:var(--note-size,14px);line-height:1.5;cursor:text;min-height:20px;word-wrap:break-word;user-select:text;color:#2a1a10}
+.note-body .line{white-space:pre-wrap}
+.note-body .line.muted{color:rgba(42,26,16,.45);font-style:italic}
+.note-body .task{display:flex;gap:7px;align-items:flex-start;cursor:pointer}
+.note-body .task input{margin-top:.3em;accent-color:#2a1a10;cursor:pointer;flex-shrink:0}
+.note-body .task.done > span{text-decoration:line-through;opacity:.55}
+.note-body a.link{color:#123d7a;text-decoration:underline;text-underline-offset:2px;cursor:pointer;word-break:break-all}
+.note-body a.link:hover{color:#0a2a5a}
+.inline-code{font-family:"Cascadia Mono",Consolas,monospace;font-size:12px;background:rgba(0,0,0,.1);padding:0 4px;border-radius:4px;cursor:copy}
+.inline-code:hover{background:rgba(0,0,0,.18)}
+.code-block{margin:4px 0;border-radius:8px;overflow:hidden;background:#1d1616;color:#f1e9e2;cursor:auto}
+.code-head{display:flex;align-items:center;justify-content:space-between;padding:3px 6px 3px 10px;font-size:10.5px;color:rgba(255,255,255,.5);background:rgba(255,255,255,.05);text-transform:lowercase}
+.code-head button{background:rgba(255,255,255,.1);border:none;border-radius:5px;color:#eee;font-size:11px;padding:2px 8px;cursor:pointer}
+.code-head button:hover{background:#f2d64b;color:#2a1a10}
+.code-block pre{margin:0;padding:8px 10px;overflow-x:auto;font-family:"Cascadia Mono",Consolas,monospace;font-size:12px;line-height:1.45;white-space:pre;user-select:text}
+.code-block pre::-webkit-scrollbar{height:6px}
+.code-block pre::-webkit-scrollbar-thumb{background:rgba(255,255,255,.2);border-radius:3px}
+
+/* listenin sonundaki "+ Madde ekle" */
+.note-body .add-task{display:flex;align-items:center;gap:7px;margin:2px 0 1px;padding:1px 6px 1px 1px;border:none;background:none;
+  font:inherit;font-size:.9em;color:rgba(42,26,16,.5);cursor:pointer;border-radius:5px}
+.note-body .add-task .plus{display:inline-grid;place-items:center;width:13px;height:13px;margin-left:1px;border:1.5px solid currentColor;border-radius:3px;font-size:11px;line-height:1;font-weight:700}
+.note-body .add-task:hover{color:#2a1a10;background:rgba(0,0,0,.06)}
+.note-body .task > span{cursor:text}
+
+/* koyu (özel) renklerde açık yazı — panel notu (.note.on-dark) ve yapışkan not (body.on-dark) */
+.on-dark .note-body,.on-dark.note,.on-dark textarea{color:#fff8ee}
+.on-dark .note-body .line.muted{color:rgba(255,248,238,.55)}
+.on-dark .note-body .task input{accent-color:#fff8ee}
+.on-dark .note-body a.link{color:#bcd7ff}
+.on-dark .note-body a.link:hover{color:#fff}
+.on-dark .inline-code{background:rgba(255,255,255,.16)}
+.on-dark .note-body .add-task{color:rgba(255,248,238,.6)}
+.on-dark .note-body .add-task:hover{color:#fff;background:rgba(255,255,255,.12)}
+.on-dark textarea::placeholder{color:rgba(255,248,238,.5)}

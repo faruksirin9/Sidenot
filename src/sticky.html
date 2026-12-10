@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: kref:">
+<title>Not</title>
+<link rel="stylesheet" href="note.css">
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;color:#2a1a10;background:#f2d64b}
+  body{display:flex;flex-direction:column;position:relative;
+    font-family:"Segoe Print","Ink Free","Segoe UI",system-ui,sans-serif}
+  /* kağıt dokusu: üstte hafif ışık, altta hafif gölge, ince lif deseni */
+  .paper{position:absolute;inset:0;pointer-events:none;z-index:0;
+    background:
+      linear-gradient(180deg,rgba(255,255,255,.28) 0%,rgba(255,255,255,0) 22%,rgba(0,0,0,0) 70%,rgba(0,0,0,.07) 100%),
+      repeating-linear-gradient(115deg,rgba(0,0,0,.012) 0 2px,rgba(255,255,255,.015) 2px 5px)}
+  /* katlanmış köşe */
+  .paper::after{content:"";position:absolute;right:0;bottom:0;width:26px;height:26px;
+    background:linear-gradient(315deg,rgba(0,0,0,0) 50%,rgba(0,0,0,.10) 50%,rgba(255,255,255,.35) 100%);
+    box-shadow:-2px -2px 4px rgba(0,0,0,.06)}
+  /* bant: tutup sürükleme alanı */
+  .tape{position:absolute;top:3px;left:50%;width:78px;height:20px;transform:translateX(-50%) rotate(-2.5deg);
+    background:rgba(255,255,255,.45);box-shadow:0 1px 2px rgba(0,0,0,.08);z-index:3;-webkit-app-region:drag;
+    border-left:1px dashed rgba(255,255,255,.6);border-right:1px dashed rgba(255,255,255,.6)}
+  .drag{position:absolute;left:0;right:0;top:0;height:26px;-webkit-app-region:drag;z-index:2}
+  .tools{position:absolute;top:5px;right:6px;display:flex;gap:3px;z-index:4;opacity:0;transition:opacity .15s}
+  body:hover .tools{opacity:1}
+  .tools button{-webkit-app-region:no-drag;width:24px;height:22px;border:none;border-radius:6px;background:rgba(0,0,0,.08);color:#2a1a10;cursor:pointer;display:grid;place-items:center}
+  .tools button:hover{background:rgba(0,0,0,.18)}
+  .tools button svg{width:13px;height:13px;display:block}
+  #close:hover{background:#c62828;color:#fff}
+  body.on-dark{color:#fff8ee}
+  body.on-dark .tools button{background:rgba(255,255,255,.14);color:#fff8ee}
+  body.on-dark .tape{background:rgba(255,255,255,.28)}
+  .tools button.txt{font:600 12px "Segoe UI",sans-serif;width:28px}
+  .tools button.txt sup{font-size:9px;margin-left:1px}
+  .content{position:relative;z-index:1;flex:1;overflow-y:auto;padding:28px 16px 22px 16px}
+  .content::-webkit-scrollbar{width:5px}
+  .content::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:3px}
+  /* el yazısı fontu sadece not metninde; kod blokları eşit aralıklı kalır */
+  .content .note-body{line-height:1.6}
+  textarea{width:100%;min-height:60px;background:none;border:none;outline:none;resize:none;color:inherit;font-family:var(--note-font,inherit);font-size:var(--note-size,15px);line-height:1.6;overflow:hidden}
+  textarea::placeholder{color:rgba(42,26,16,.45)}
+  .grid{display:grid;gap:5px;margin-top:10px}
+  .thumb{position:relative;aspect-ratio:1;border-radius:4px;overflow:hidden;background:rgba(0,0,0,.12);cursor:zoom-in;box-shadow:0 1px 3px rgba(0,0,0,.2)}
+  .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .grid.single .thumb{aspect-ratio:auto}
+  .grid.single .thumb img{height:auto;object-fit:contain}
+  .gone{position:relative;z-index:1;display:none;place-items:center;height:100%;font-size:13px;color:rgba(42,26,16,.6);text-align:center;padding:20px}
+  body.missing .gone{display:grid}
+  body.missing .content{display:none}
+  .toast{position:fixed;z-index:9;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(20,12,12,.9);color:#fff;font:12px "Segoe UI",sans-serif;padding:5px 10px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+  <div class="paper"></div>
+  <div class="drag"></div>
+  <div class="tape" title="Tutup sürükle"></div>
+  <div class="tools">
+    <button id="smaller" title="Yazıyı küçült (tüm yapışkan notlar)" class="txt">A<sup>−</sup></button>
+    <button id="bigger" title="Yazıyı büyüt (tüm yapışkan notlar)" class="txt">A<sup>+</sup></button>
+    <button id="edit" title="Düzenle" data-icon="edit"></button>
+    <button id="close" title="Kapat (not silinmez)" data-icon="x"></button>
+  </div>
+  <div class="content" id="content"></div>
+  <div class="gone">Bu not silinmiş.</div>
+  <div class="toast" id="toast"></div>
+<script src="icons.js"></script>
+<script src="render.js"></script>
+<script src="sticky.js"></script>
+</body>
+</html>

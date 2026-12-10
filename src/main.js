@@ -1,0 +1,1092 @@
+// Sidenote (eski adı Kenar Notları) — ana süreç
+const {
+  app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu,
+  nativeImage, shell, dialog, protocol, net, clipboard, safeStorage
+} = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { pathToFileURL } = require('url');
+const http = require('http');
+const crypto = require('crypto');
+const notesOps = require('./ops');
+const { CompanySync, parseConnection, connectionCode, newTeamKey } = require('./company');
+
+// kref:// — notlardaki resimleri güvenli şekilde sunmak için kendi protokolümüz
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'kref', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }
+]);
+
+// Veriler %APPDATA%\KenarNotlari altında kalır (eski adla; ad değişse de notlar taşınmasın diye)
+app.setPath('userData', path.join(app.getPath('appData'), 'KenarNotlari'));
+app.setAppUserModelId('com.kenarnotlari.app');
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  start();
+}
+
+function start() {
+  // ---------- sabitler ----------
+  const BAR_W = 64, PANEL_W = 360, GAP = 10, PAD = 10;
+  const WIN_W = PAD + BAR_W + GAP + PANEL_W + PAD;
+  const SNAP_PX = 70;           // kenara bu kadar yakın bırakılırsa yapışır
+  const BACKUP_KEEP = 7;
+
+  const ASSETS = path.join(__dirname, '..', 'assets');
+  const userDir = app.getPath('userData');
+  const settingsFile = path.join(userDir, 'settings.json');
+
+  const DEFAULT_SETTINGS = {
+    pos: { displayId: null, sig: null, mode: 'left', xRatio: 0.5, yRatio: 0.5 },
+    autoHide: true,
+    dataDir: null,
+    hotkeyToggle: 'Control+Alt+Space',
+    hotkeyQuick: 'Control+Alt+N',
+    refs: [],
+    stickies: [],
+    panelPinned: true,
+    theme: 'paper',
+    gameMode: false,
+    fonts: { panelFamily: 'ui', panelSize: 14, stickyFamily: 'print', stickySize: 15 }
+  };
+  const FONT_KEYS = ['ui', 'print', 'ink', 'georgia', 'bahn', 'mono'];
+  const clampSize = v => Math.max(10, Math.min(28, Math.round(Number(v) * 2) / 2));
+  const IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
+  const IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+
+  let settings, data, dock, quick, tray;
+  let saveTimer = null, drag = null, hidden = false, quitting = false;
+  const refWins = new Set();
+
+  // ---------- revizyon: ana süreçte yapılan değişikliklerin panel kaydıyla ezilmemesi ----------
+  // Hızlı not ve yapışkan not değişiklikleri ana süreçte olur. Panel o değişikliği görmeden eski
+  // veriyi kaydederse, panelin görmediği değişiklikler gelen verinin üstüne yeniden uygulanır.
+  let rev = 0;
+  let pending = [];                 // { rev, apply(d) }
+  function mainChange(apply) {
+    apply(data);              // hata fırlatırsa hiçbir şey kaydedilmez
+    rev++;
+    data.rev = rev;
+    pending.push({ rev, apply });
+    if (pending.length > 200) pending = pending.slice(-200);
+  }
+  const stickyWins = new Map();   // not id → yapışkan not penceresi
+
+  // ---------- dosya yardımcıları ----------
+  function readJSON(file, fallback) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+  }
+  function writeJSONAtomic(file, obj) {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(obj, null, 2), 'utf8');
+    fs.renameSync(tmp, file);
+  }
+  const dataDir = () => settings.dataDir || userDir;
+  const notesFile = () => path.join(dataDir(), 'notes.json');
+  const backupDir = () => path.join(dataDir(), 'backups');
+  const imagesDir = () => path.join(dataDir(), 'images');
+
+  // ---------- notlardaki resimler ----------
+  const allNotes = () => (data && data.tabs || []).flatMap(t => t.notes || []);
+  const norm = p => path.resolve(p).toLowerCase();
+
+  function newImageName(ext) {
+    const e = IMG_EXT.includes(String(ext).toLowerCase()) ? String(ext).toLowerCase() : 'png';
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.${e}`;
+  }
+  function storeImageBuffer(buf, ext) {
+    fs.mkdirSync(imagesDir(), { recursive: true });
+    const name = newImageName(ext);
+    fs.writeFileSync(path.join(imagesDir(), name), buf);
+    makeThumb(name);
+    return name;
+  }
+
+  // ---------- küçük resim kopyaları ----------
+  // Notta tam boyutlu resim yerine ~400 px'lik JPEG kopya gösterilir; bellek ve açılış hızı için.
+  const THUMB_W = 400;
+  const thumbsDir = () => path.join(imagesDir(), 'thumbs');
+  const thumbPath = name => path.join(thumbsDir(), path.basename(name) + '.jpg');
+
+  // Küçük kopyayı üretir; üretilemezse (desteklenmeyen biçim vb.) null döner ve orijinal kullanılır
+  function makeThumb(name) {
+    try {
+      const out = thumbPath(name);
+      if (fs.existsSync(out)) return out;
+      const img = nativeImage.createFromPath(path.join(imagesDir(), path.basename(name)));
+      if (img.isEmpty()) return null;
+      const { width, height } = img.getSize();
+      if (!width || !height) return null;
+      const small = width > THUMB_W ? img.resize({ width: THUMB_W, quality: 'good' }) : img;
+      fs.mkdirSync(thumbsDir(), { recursive: true });
+      fs.writeFileSync(out, small.toJPEG(82));
+      return out;
+    } catch (e) { console.error('Küçük resim üretilemedi:', e); return null; }
+  }
+
+  // Hiçbir notun kullanmadığı, bir günden eski resim dosyalarını temizle
+  function cleanupImages() {
+    try {
+      if (!fs.existsSync(imagesDir())) return;
+      const used = new Set(allNotes().flatMap(n => n.images || []));
+      (settings.refs || []).forEach(r => { const m = /^kref:\/\/img\/(.+)$/.exec(r.src || ''); if (m) used.add(decodeURIComponent(m[1])); });
+      // yedekler 7 gün tutuluyor; resimleri ondan uzun sakla ki yedekten dönünce resimler de gelsin
+      const dayAgo = Date.now() - (BACKUP_KEEP + 2) * 86400e3;
+      for (const d of fs.readdirSync(imagesDir(), { withFileTypes: true })) {
+        if (!d.isFile()) continue;
+        const full = path.join(imagesDir(), d.name);
+        if (!used.has(d.name) && fs.statSync(full).mtimeMs < dayAgo) fs.unlinkSync(full);
+      }
+      // orijinali silinmiş küçük kopyaları da kaldır
+      if (fs.existsSync(thumbsDir())) {
+        for (const f of fs.readdirSync(thumbsDir())) {
+          const orig = f.replace(/\.jpg$/, '');
+          if (!fs.existsSync(path.join(imagesDir(), orig))) { try { fs.unlinkSync(path.join(thumbsDir(), f)); } catch {} }
+        }
+      }
+    } catch (e) { console.error('Resim temizliği:', e); }
+  }
+
+  function seedData() {
+    const now = Date.now(), id = () => Math.random().toString(36).slice(2, 10);
+    return {
+      tabs: [
+        { id: id(), name: 'Unreal', color: '#f2b8d6', notes: [
+          { id: id(), text: 'Yapılacaklar\n[ ] Müşteri kuyruğunu test et\n[ ] Worker NPC animasyonu', pinned: true, t: now }
+        ] },
+        { id: id(), name: 'Notlar', color: '#f2d64b', notes: [
+          { id: id(), text: 'Hoş geldin! Çubuğu üstteki ⠿ tutamacından sürükleyip istediğin ekrana bırakabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: aç/kapat', pinned: false, t: now }
+        ] }
+      ],
+      active: null
+    };
+  }
+
+  function loadData() {
+    const d = readJSON(notesFile(), null);
+    return d && Array.isArray(d.tabs) ? d : seedData();
+  }
+
+  function dailyBackup() {
+    try {
+      if (!fs.existsSync(notesFile())) return;
+      fs.mkdirSync(backupDir(), { recursive: true });
+      const day = new Date().toISOString().slice(0, 10);
+      const target = path.join(backupDir(), `notes-${day}.json`);
+      if (!fs.existsSync(target)) fs.copyFileSync(notesFile(), target);
+      const files = fs.readdirSync(backupDir()).filter(f => /^notes-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
+      files.slice(0, Math.max(0, files.length - BACKUP_KEEP))
+        .forEach(f => fs.unlinkSync(path.join(backupDir(), f)));
+    } catch (e) { console.error('Yedek alınamadı:', e); }
+  }
+
+  function saveDataNow() {
+    clearTimeout(saveTimer); saveTimer = null;
+    try { dailyBackup(); writeJSONAtomic(notesFile(), data); }
+    catch (e) { console.error('Kayıt hatası:', e); notify('Notlar kaydedilemedi: ' + e.message); }
+  }
+  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveDataNow, 400); }
+  function saveSettings() { try { writeJSONAtomic(settingsFile, settings); } catch (e) { console.error(e); } }
+
+  // ---------- ekranlar ----------
+  const sigOf = d => `${d.bounds.x},${d.bounds.y},${d.bounds.width}x${d.bounds.height}`;
+  function sortedDisplays() {
+    return screen.getAllDisplays().slice().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+  }
+  function findDisplay(pos) {
+    const all = screen.getAllDisplays();
+    return all.find(d => d.id === pos.displayId)
+      || all.find(d => sigOf(d) === pos.sig)
+      || screen.getPrimaryDisplay();
+  }
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  function computeLayout() {
+    const pos = settings.pos;
+    const d = findDisplay(pos), wa = d.workArea;
+    // Üst kenar: yatay çubuk ekranın tepesinde, panel altına açılır
+    if (pos.mode === 'top') {
+      const winW = Math.min(wa.width, 1000);
+      const winH = Math.min(wa.height, PAD + BAR_W + GAP + 640 + PAD);
+      const cx = wa.x + clamp(pos.xRatio, 0.04, 0.96) * wa.width;
+      const winX = Math.round(clamp(cx - winW / 2, wa.x, wa.x + wa.width - winW));
+      return {
+        bounds: { x: winX, y: wa.y, width: winW, height: winH },
+        side: 'bottom', mode: 'top',
+        barCenterX: Math.round(cx - winX), barCenterY: PAD + BAR_W / 2,
+        autoHide: settings.autoHide
+      };
+    }
+    let barX;
+    if (pos.mode === 'left') barX = wa.x + PAD;
+    else if (pos.mode === 'right') barX = wa.x + wa.width - PAD - BAR_W;
+    else barX = wa.x + clamp(Math.round(pos.xRatio * wa.width), PAD, wa.width - BAR_W - PAD);
+
+    let side;
+    if (pos.mode === 'left') side = 'right';
+    else if (pos.mode === 'right') side = 'left';
+    else side = (barX - wa.x + BAR_W / 2) < wa.width / 2 ? 'right' : 'left';
+
+    const winX = side === 'right' ? barX - PAD : barX - PAD - PANEL_W - GAP;
+    return {
+      bounds: { x: Math.round(winX), y: wa.y, width: WIN_W, height: wa.height },
+      side, mode: pos.mode,
+      barCenterY: Math.round(clamp(pos.yRatio, 0, 1) * wa.height),
+      autoHide: settings.autoHide
+    };
+  }
+
+  function applyLayout() {
+    if (!dock || drag) return;
+    const l = computeLayout();
+    dock.setBounds(l.bounds);
+    dock.webContents.send('layout', l);
+  }
+
+  // ---------- her zaman üstte ----------
+  // Windows'ta pencerenin odaklanabilirliği değişince "her zaman üstte" bayrağı düşebiliyor;
+  // ayrıca bazı uygulamalar kendini sonradan en üste alıyor. Bu yüzden bayrak her fırsatta
+  // yeniden veriliyor ve kısa aralıklarla kontrol ediliyor.
+  const DOCK_LEVEL = 'screen-saver';
+  function setDockFocusable(v) {
+    if (!dock || dock.isDestroyed()) return;
+    dock.setFocusable(v);
+    dock.setAlwaysOnTop(true, DOCK_LEVEL);
+  }
+  function keepOnTop() {
+    if (dock && !dock.isDestroyed() && dock.isVisible() && !dock.isAlwaysOnTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
+    for (const w of [...stickyWins.values(), ...refWins]) {
+      if (w && !w.isDestroyed() && !w.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'floating');
+    }
+  }
+
+  // ---------- pencereler ----------
+  const webPrefs = {
+    preload: path.join(__dirname, 'preload.js'),
+    contextIsolation: true, nodeIntegration: false, sandbox: true
+  };
+
+  function createDock() {
+    const l = computeLayout();
+    dock = new BrowserWindow({
+      ...l.bounds,
+      frame: false, transparent: true, backgroundColor: '#00000000',
+      resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, focusable: false, hasShadow: false, show: false,
+      webPreferences: webPrefs
+    });
+    dock.setAlwaysOnTop(true, DOCK_LEVEL);
+    // bayrak düşerse hemen geri ver
+    dock.on('always-on-top-changed', (e, isTop) => {
+      if (!isTop) setTimeout(() => { if (dock && !dock.isDestroyed()) dock.setAlwaysOnTop(true, DOCK_LEVEL); }, 0);
+    });
+    dock.setIgnoreMouseEvents(true, { forward: true });
+    dock.loadFile(path.join(__dirname, 'dock.html'));
+    dock.once('ready-to-show', () => { dock.showInactive(); applyLayout(); });
+    dock.on('blur', () => {
+      if (!dock.isDestroyed()) { dock.webContents.send('dock:blur'); setDockFocusable(false); }
+    });
+  }
+
+  function showQuick() {
+    const pt = screen.getCursorScreenPoint();
+    const wa = screen.getDisplayNearestPoint(pt).workArea;
+    const w = 540, h = 240;
+    const bounds = { x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + wa.height * 0.25), width: w, height: h };
+    const open = () => { quick.setBounds(bounds); quick.show(); quick.focus(); quick.webContents.send('quick:open', data); };
+    if (quick && !quick.isDestroyed()) return open();
+    quick = new BrowserWindow({
+      ...bounds, frame: false, transparent: true, backgroundColor: '#00000000',
+      resizable: false, minimizable: false, maximizable: false, fullscreenable: false,
+      skipTaskbar: true, alwaysOnTop: true, show: false, webPreferences: webPrefs
+    });
+    quick.setAlwaysOnTop(true, 'pop-up-menu');
+    quick.loadFile(path.join(__dirname, 'quick.html'));
+    quick.webContents.once('did-finish-load', open);
+    quick.on('blur', () => quick.hide());
+  }
+
+  function identifyDisplays() {
+    sortedDisplays().forEach((d, i) => {
+      const w = new BrowserWindow({
+        x: d.bounds.x + Math.round(d.bounds.width / 2) - 110, y: d.bounds.y + Math.round(d.bounds.height / 2) - 110,
+        width: 220, height: 220, frame: false, transparent: true, backgroundColor: '#00000000',
+        alwaysOnTop: true, focusable: false, skipTaskbar: true, resizable: false, show: false
+      });
+      w.setIgnoreMouseEvents(true);
+      const html = `<body style="margin:0;display:grid;place-items:center;height:100vh;background:transparent">
+        <div style="width:200px;height:200px;border-radius:40px;background:rgba(20,12,12,.88);color:#f2d64b;
+        font:700 120px Segoe UI,sans-serif;display:grid;place-items:center">${i + 1}</div></body>`;
+      w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+      w.once('ready-to-show', () => w.showInactive());
+      setTimeout(() => { if (!w.isDestroyed()) w.close(); }, 2200);
+    });
+  }
+
+  // ---------- sürükleyerek taşıma ----------
+  function dragStart(barRect) {
+    if (!dock) return;
+    const cur = screen.getCursorScreenPoint();
+    const b = dock.getBounds();
+    drag = { startCur: cur, startBounds: b, barRect, timer: null };
+    dock.setIgnoreMouseEvents(false);
+    drag.timer = setInterval(() => {
+      const c = screen.getCursorScreenPoint();
+      dock.setBounds({
+        x: b.x + (c.x - cur.x), y: b.y + (c.y - cur.y),
+        width: b.width, height: b.height
+      });
+    }, 16);
+  }
+
+  function dragEnd() {
+    if (!drag) return;
+    clearInterval(drag.timer);
+    const b = dock.getBounds(), r = drag.barRect;
+    drag = null;
+    const barX = b.x + r.x, barCY = b.y + r.y + r.height / 2;
+    const d = screen.getDisplayNearestPoint({ x: Math.round(barX + r.width / 2), y: Math.round(barCY) });
+    const wa = d.workArea;
+    // en yakın kenara yapış (sol, sağ, üst); hiçbiri yakın değilse serbest kal
+    const barTop = b.y + r.y;
+    const dists = [
+      ['left', barX - wa.x],
+      ['right', wa.x + wa.width - (barX + r.width)],
+      ['top', barTop - wa.y]
+    ].filter(([, v]) => v < SNAP_PX).sort((a, b2) => a[1] - b2[1]);
+    const mode = dists.length ? dists[0][0] : 'float';
+    settings.pos = {
+      displayId: d.id, sig: sigOf(d), mode,
+      xRatio: mode === 'top' ? clamp((barX + r.width / 2 - wa.x) / wa.width, 0, 1) : clamp((barX - wa.x) / wa.width, 0, 1),
+      yRatio: clamp((barCY - wa.y) / wa.height, 0.04, 0.96)
+    };
+    saveSettings();
+    applyLayout();
+    rebuildTray();
+  }
+
+  function moveToDisplay(d, mode) {
+    settings.pos = { displayId: d.id, sig: sigOf(d), mode, xRatio: 0.5, yRatio: 0.5 };
+    saveSettings(); applyLayout(); rebuildTray();
+  }
+
+  // ---------- kref:// protokolü ----------
+  function registerProtocol() {
+    protocol.handle('kref', req => {
+      try {
+        const u = new URL(req.url);
+        const rest = decodeURIComponent(u.pathname.slice(1));
+        let file;
+        const name = path.basename(rest);
+        if (!IMG_RE.test(name)) return new Response('yok', { status: 404 });
+        const orig = path.join(imagesDir(), name);
+        if (!fs.existsSync(orig)) return new Response('yok', { status: 404 });
+        if (u.host === 'img') file = orig;
+        else if (u.host === 'thumb') file = makeThumb(name) || orig;   // eski resimler için ilk istekte üretilir
+        else return new Response('yok', { status: 404 });
+        return net.fetch(pathToFileURL(file).toString());
+      } catch { return new Response('hata', { status: 500 }); }
+    });
+  }
+
+  // ---------- resim görüntüleme pencereleri ----------
+  let refSaveT = null;
+  const refSnapshot = () => [...refWins].filter(w => !w.isDestroyed()).map(w => ({ src: w.refSrc, bounds: w.getBounds() }));
+  function persistRefs() {
+    if (quitting) return;
+    clearTimeout(refSaveT);
+    refSaveT = setTimeout(() => { settings.refs = refSnapshot(); saveSettings(); }, 400);
+  }
+
+  function openRef({ src, bounds }) {
+    if (!/^kref:\/\/img\//.test(src || '')) return;
+    let b = bounds, fresh = false;
+    if (!b || !screen.getAllDisplays().some(d => {
+      const a = d.workArea; return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
+    })) {
+      const pt = screen.getCursorScreenPoint(), wa = screen.getDisplayNearestPoint(pt).workArea;
+      b = { width: 480, height: 360, x: Math.round(wa.x + wa.width / 2 - 240), y: Math.round(wa.y + wa.height / 2 - 180) };
+      fresh = true;
+    }
+    const w = new BrowserWindow({
+      ...b, frame: false, backgroundColor: '#141010', alwaysOnTop: true, skipTaskbar: true,
+      resizable: true, minWidth: 160, minHeight: 120, minimizable: false, maximizable: false, fullscreenable: false,
+      show: false, webPreferences: webPrefs
+    });
+    w.setAlwaysOnTop(true, 'floating');
+    w.refSrc = src; w.refFresh = fresh;
+    w.loadFile(path.join(__dirname, 'ref.html'));
+    w.webContents.once('did-finish-load', () => w.webContents.send('ref:state', { src }));
+    w.once('ready-to-show', () => w.show());
+    w.on('moved', persistRefs);
+    w.on('resized', persistRefs);
+    w.on('closed', () => { refWins.delete(w); persistRefs(); rebuildTray(); });
+    refWins.add(w);
+    persistRefs(); rebuildTray();
+  }
+
+  const refOf = e => { const w = BrowserWindow.fromWebContents(e.sender); return w && refWins.has(w) ? w : null; };
+  ipcMain.on('ref:natural', (e, nw, nh) => {
+    const w = refOf(e); if (!w || !w.refFresh || !nw || !nh) return;
+    w.refFresh = false;
+    const b = w.getBounds(), wa = screen.getDisplayMatching(b).workArea;
+    const s = Math.min(1, (wa.width * 0.5) / nw, (wa.height * 0.6) / nh);
+    const width = Math.max(200, Math.round(nw * s)), height = Math.max(150, Math.round(nh * s));
+    w.setBounds({ x: Math.round(b.x + b.width / 2 - width / 2), y: Math.round(b.y + b.height / 2 - height / 2), width, height });
+  });
+  ipcMain.on('ref:close', e => { const w = refOf(e); if (w) w.close(); });
+
+  // ---------- veri yayını ----------
+  function findNote(id) {
+    for (const t of data.tabs) { const n = (t.notes || []).find(x => x.id === id); if (n) return { note: n, tab: t }; }
+    return null;
+  }
+  // Veriyi dock'a ve açık yapışkan notlara gönder (değişikliği yapan pencere hariç)
+  function broadcast(exceptWc) {
+    const targets = [dock, ...stickyWins.values()];
+    for (const w of targets) {
+      if (w && !w.isDestroyed() && w.webContents !== exceptWc) w.webContents.send('data:updated', data);
+    }
+  }
+
+  // ---------- yapışkan notlar ----------
+  let stickySaveT = null;
+  const stickySnapshot = () => [...stickyWins.entries()].filter(([, w]) => !w.isDestroyed())
+    .map(([noteId, w]) => ({ noteId, bounds: w.getBounds() }));
+  function persistStickies() {
+    if (quitting) return;
+    clearTimeout(stickySaveT);
+    stickySaveT = setTimeout(() => { settings.stickies = stickySnapshot(); saveSettings(); }, 400);
+  }
+
+  function openSticky(noteId, bounds) {
+    const found = findNote(noteId);
+    if (!found) return;
+    const existing = stickyWins.get(noteId);
+    if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
+    let b = bounds;
+    const visible = b && screen.getAllDisplays().some(d => {
+      const a = d.workArea; return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
+    });
+    if (!visible) {
+      const pt = screen.getCursorScreenPoint(), wa = screen.getDisplayNearestPoint(pt).workArea;
+      b = { width: 300, height: 300, x: Math.round(wa.x + wa.width / 2 - 150), y: Math.round(wa.y + wa.height / 2 - 150) };
+    }
+    const w = new BrowserWindow({
+      ...b, frame: false, backgroundColor: found.tab.color || '#f2d64b', alwaysOnTop: true, skipTaskbar: true,
+      resizable: true, minWidth: 180, minHeight: 110, minimizable: false, maximizable: false, fullscreenable: false,
+      show: false, webPreferences: webPrefs
+    });
+    w.setAlwaysOnTop(true, 'floating');
+    w.loadFile(path.join(__dirname, 'sticky.html'));
+    w.webContents.once('did-finish-load', () => w.webContents.send('sticky:init', { noteId, data }));
+    w.once('ready-to-show', () => w.showInactive());
+    w.on('moved', persistStickies);
+    w.on('resized', persistStickies);
+    w.on('closed', () => { if (stickyWins.get(noteId) === w) stickyWins.delete(noteId); persistStickies(); });
+    stickyWins.set(noteId, w);
+    persistStickies();
+  }
+
+  // notu silinen yapışkan pencereleri kapat
+  function closeOrphanStickies() {
+    for (const [id, w] of stickyWins) if (!findNote(id) && !w.isDestroyed()) w.close();
+  }
+
+  ipcMain.on('sticky:open', (e, noteId) => openSticky(noteId));
+  ipcMain.on('sticky:update', (e, noteId, patch) => {
+    const found = findNote(noteId);
+    if (!found || !patch) return;
+    const t = Date.now();
+    mainChange(d => {
+      for (const tab of d.tabs) {
+        const n = (tab.notes || []).find(x => x.id === noteId);
+        if (n) { if (typeof patch.text === 'string') n.text = patch.text; n.t = t; return; }
+      }
+    });
+    scheduleSave();
+    broadcast(e.sender);
+  });
+  ipcMain.on('sticky:close', e => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close(); });
+
+  // ---------- pano ve linkler ----------
+  ipcMain.handle('clip:write', async (e, text) => {
+    try { await clipboard.writeText(String(text ?? '')); return true; }
+    catch (err) { console.error('Panoya yazılamadı:', err); return false; }
+  });
+  ipcMain.on('link:open', (e, url) => {
+    if (/^https?:\/\//i.test(String(url))) shell.openExternal(url);
+  });
+
+  // ---------- Claude bağlantısı (yerel kontrol sunucusu) ----------
+  // MCP sunucusu (mcp/server.js) uygulama açıkken notları bu bağlantı üzerinden okur/değiştirir.
+  // Sadece 127.0.0.1'i dinler ve her istekte rastgele bir anahtar ister. Adres ve anahtar
+  // %APPDATA%\KenarNotlari\control.json dosyasında durur; uygulama kapanınca silinir.
+  const controlFile = path.join(userDir, 'control.json');
+  let controlServer = null;
+
+  function handleControl(op, args) {
+    if (op === 'open_sticky') {
+      if (!findNote(args && args.id)) throw Object.assign(new Error('Bu kimlikli not yok.'), { userError: true });
+      openSticky(args.id);
+      return { opened: true, id: args.id };
+    }
+    if (op === 'ping') return { app: 'Sidenote', version: app.getVersion() };
+    if (!notesOps.MUTATING.has(op)) return notesOps.run(data, op, args);
+    const a = notesOps.prepare(op, args);
+    let result;
+    // mainChange: panel bu değişikliği görmeden eski veriyi kaydederse değişiklik yeniden uygulanır
+    mainChange(d => { const r = notesOps.run(d, op, a); if (d === data) result = r; });
+    scheduleSave();
+    broadcast(null);
+    closeOrphanStickies();
+    return result;
+  }
+
+  function startControlServer() {
+    if (controlServer) return;
+    const token = crypto.randomBytes(24).toString('hex');
+    controlServer = http.createServer((req, res) => {
+      const reply = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify(obj)); };
+      if (req.method !== 'POST' || req.url !== '/api' || req.headers['x-kenar-token'] !== token) return reply(403, { ok: false, error: 'izin yok' });
+      let body = '';
+      req.on('data', c => { body += c; if (body.length > 2e6) req.destroy(); });
+      req.on('end', () => {
+        try {
+          const { op, args } = JSON.parse(body || '{}');
+          reply(200, { ok: true, result: handleControl(op, args || {}) });
+        } catch (e) {
+          reply(200, { ok: false, error: e.userError ? e.message : 'Uygulama hatası: ' + e.message });
+        }
+      });
+    });
+    controlServer.on('error', e => console.error('Kontrol sunucusu:', e));
+    controlServer.listen(0, '127.0.0.1', () => {
+      const { port } = controlServer.address();
+      try { writeJSONAtomic(controlFile, { port, token, pid: process.pid }); } catch (e) { console.error(e); }
+    });
+  }
+  function stopControlServer() {
+    try { if (controlServer) controlServer.close(); } catch {}
+    controlServer = null;
+    try {
+      const c = readJSON(controlFile, null);
+      if (c && c.pid === process.pid) fs.unlinkSync(controlFile);
+    } catch {}
+  }
+
+  // ---------- Claude ayar dosyası (claude_desktop_config.json) ----------
+  // ⚙ → "Claude bağlantısı" açılınca uygulama kendi MCP girdisini Claude ayarına yazar.
+  // MCP sunucusu uygulamanın kendi exe'si ile Node modunda çalışır (ELECTRON_RUN_AS_NODE):
+  // ayrıca Node.js kurulu olması ya da proje klasörünün durması gerekmez.
+  // Normal kurulum %APPDATA%\Claude'u okur. Microsoft Store kurulumu ise (Packages\Claude_*) aynı dosyayı
+  // kendi paket klasöründen okur: ...\LocalCache\Roaming\Claude. Store paketi varsa dosya orada henüz
+  // olmasa bile oraya da yazılır; ikisine birden yazmak zararsız, hangisi okunursa okunsun girdi orada olur.
+  function claudeConfigFiles() {
+    const appData = process.env.APPDATA || app.getPath('appData');
+    const localAppData = process.env.LOCALAPPDATA || path.join(path.dirname(appData), 'Local');
+    const list = [path.join(appData, 'Claude', 'claude_desktop_config.json')];
+    try {
+      const pk = path.join(localAppData, 'Packages');
+      for (const d of fs.readdirSync(pk)) {
+        if (/^Claude_/i.test(d)) list.push(path.join(pk, d, 'LocalCache', 'Roaming', 'Claude', 'claude_desktop_config.json'));
+      }
+    } catch {}
+    // Store sürümünün güncel hali ayarı burada tutuyor: %LOCALAPPDATA%\Claude-Data\claude_<paket>\
+    // (bu makinede doğrulandı: Unreal ve Blender girdileri bu dosyada)
+    try {
+      const cd = path.join(localAppData, 'Claude-Data');
+      for (const d of fs.readdirSync(cd)) {
+        const f = path.join(cd, d, 'claude_desktop_config.json');
+        if (/^claude_/i.test(d) && fs.existsSync(f)) list.push(f);
+      }
+    } catch {}
+    return list;
+  }
+  function mcpEntry() {
+    const base = app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked') : path.resolve(__dirname, '..');
+    return { command: process.execPath, args: [path.join(base, 'mcp', 'server.js')], env: { ELECTRON_RUN_AS_NODE: '1' } };
+  }
+  const sameEntry = (a, b) => !!a && JSON.stringify({ c: a.command, a: a.args, e: a.env || {} }) === JSON.stringify({ c: b.command, a: b.args, e: b.env || {} });
+  // 'ok' | 'outdated' | 'missing'
+  function claudeEntryStatus() {
+    const want = mcpEntry();
+    let any = false, all = true;
+    for (const f of claudeConfigFiles()) {
+      const cfg = readJSON(f, null);
+      const cur = cfg && cfg.mcpServers && cfg.mcpServers['kenar-notlari'];
+      if (cur) any = true;
+      if (!sameEntry(cur, want)) all = false;
+    }
+    return all ? 'ok' : any ? 'outdated' : 'missing';
+  }
+  // Girdiyi yaz; diğer sunuculara dokunma, değiştirmeden önce yedek al
+  function installClaudeEntry() {
+    const want = mcpEntry();
+    let changed = false;
+    for (const f of claudeConfigFiles()) {
+      let cfg = {};
+      if (fs.existsSync(f)) {
+        const raw = fs.readFileSync(f, 'utf8');
+        try { cfg = raw.trim() ? JSON.parse(raw) : {}; }
+        catch { throw Object.assign(new Error('Claude ayar dosyası bozuk görünüyor, dokunmadım: ' + f), { userError: true }); }
+      }
+      cfg.mcpServers = cfg.mcpServers || {};
+      if (sameEntry(cfg.mcpServers['kenar-notlari'], want)) continue;
+      if (fs.existsSync(f)) fs.copyFileSync(f, f.replace(/\.json$/, '.kenar-yedek.json'));
+      cfg.mcpServers['kenar-notlari'] = want;
+      writeJSONAtomic(f, cfg);
+      changed = true;
+    }
+    return changed;
+  }
+  // Ayar hiç seçilmediyse: Claude ayarında girdi varsa (ör. .bat ile kurulduysa) açık say
+  function isClaudeOn() {
+    if (settings.claudeAccess === true) return true;
+    if (settings.claudeAccess === false) return false;
+    return claudeEntryStatus() !== 'missing';
+  }
+  function dockToast(msg) { if (dock && !dock.isDestroyed()) dock.webContents.send('toast', msg); }
+
+  function setClaudeAccess(on) {
+    if (on) {
+      let changed = false;
+      try { changed = installClaudeEntry(); }
+      catch (e) { dockToast(e.userError ? e.message : 'Claude ayarı yazılamadı: ' + e.message); pushSettings(); return; }
+      settings.claudeAccess = true; saveSettings();
+      startControlServer();
+      dockToast(changed
+        ? 'Claude bağlantısı açıldı. Etkinleşmesi için Claude uygulamasını tamamen kapatıp (tepsiden de) yeniden aç.'
+        : 'Claude bağlantısı açık.');
+    } else {
+      settings.claudeAccess = false; saveSettings();
+      stopControlServer();
+      dockToast('Claude bağlantısı kapatıldı. Claude notlarını artık okuyamaz ve değiştiremez.');
+    }
+    pushSettings();
+  }
+
+  // ---------- şirket notları (Firebase) ----------
+  // Giriş bilgileri Windows'un kendi şifrelemesiyle (DPAPI / safeStorage) saklanır.
+  const companyAuthFile = path.join(userDir, 'company-auth.json');
+  const companyCacheFile = path.join(userDir, 'company-cache.json');
+  const companyStore = {
+    loadAuth() {
+      try {
+        const w = readJSON(companyAuthFile, null); if (!w) return null;
+        const txt = w.enc ? safeStorage.decryptString(Buffer.from(w.data, 'base64')) : Buffer.from(w.data, 'base64').toString('utf8');
+        return JSON.parse(txt);
+      } catch { return null; }
+    },
+    saveAuth(a) {
+      try {
+        const txt = JSON.stringify(a);
+        const enc = safeStorage.isEncryptionAvailable();
+        const data = (enc ? safeStorage.encryptString(txt) : Buffer.from(txt, 'utf8')).toString('base64');
+        writeJSONAtomic(companyAuthFile, { enc, data });
+      } catch (e) { console.error('Şirket girişi saklanamadı:', e); }
+    },
+    clearAuth() { try { fs.unlinkSync(companyAuthFile); } catch {} },
+    loadCache() { return readJSON(companyCacheFile, null); },
+    saveCache(c) { try { writeJSONAtomic(companyCacheFile, c); } catch {} }
+  };
+  const company = new CompanySync({ store: companyStore });
+  const toDock = (ch, ...a) => { if (dock && !dock.isDestroyed()) dock.webContents.send(ch, ...a); };
+  company.on('data', d => toDock('company:data', d));
+  company.on('status', st => toDock('company:status', companyPublic(st)));
+  company.on('locks', l => toDock('company:locks', l));
+  company.on('error', msg => dockToast(msg));
+  function companyPublic(st = company.publicStatus()) {
+    return { ...st, code: company.cfg ? connectionCode(company.cfg) : null };
+  }
+  // invoke yanıtları: hata fırlatmak yerine { error } döndür (arayüz Türkçe mesajı gösterir)
+  const safe = fn => async (e, ...a) => {
+    try { return await fn(...a); }
+    catch (err) { return { error: err && err.userError ? err.message : 'Beklenmeyen hata: ' + (err && err.message) }; }
+  };
+  ipcMain.handle('company:get', safe(async () => { setTimeout(() => company.emitData(), 0); return companyPublic(); }));
+  const uErr = msg => Object.assign(new Error(msg), { userError: true });
+  // Yapıştırılan metne göre:
+  //   SN2:… ekip kodu      → o ekibe katıl (ad gerekir)
+  //   firebaseConfig / adres → yeni ekip kur, gizli ekip kodunu üret (ad gerekir)
+  //   SN1:… (eski, hesaplı) → e-posta/şifre girişine geç
+  ipcMain.handle('company:configure', safe(async (text, name) => {
+    const raw = String(text || '').trim();
+    const c = parseConnection(raw);
+    if (!c && /apiKey/.test(raw))
+      throw uErr('Kodda veritabanı adresi (databaseURL) yok. Firebase’de Realtime Database sayfasının üstündeki https://…firebasedatabase.app ya da https://…firebaseio.com adresini kopyalayıp kodun altına ekle, öyle yapıştır.');
+    if (!c && /^SN\d:/.test(raw)) throw uErr('Bu ekip kodu bozuk ya da eksik kopyalanmış. Kodu baştan sona tekrar kopyala.');
+    if (!c) throw uErr('Bu metinde ekip kodu ya da Firebase bilgisi bulunamadı. Arkadaşından aldığın SN2: ile başlayan kodu ya da Firebase’deki firebaseConfig kodunu yapıştır.');
+    const legacy = /^SN1:/.test(raw);
+    if (!legacy && !String(name || '').trim()) throw uErr('Adını yaz; notlarda kimin yazdığı böyle görünecek.');
+    const created = !legacy && !c.team;
+    const cfg = legacy ? c : { databaseURL: c.databaseURL, team: c.team || newTeamKey() };
+    settings.company = cfg; saveSettings();
+    company.configure(cfg);
+    if (!legacy) await company.join(name);
+    return { ...companyPublic(), created };
+  }));
+  // kodla kullanımda tekrar katılmak (ekipten çıktıktan sonra) ya da hesaplıdan koda geçmek
+  ipcMain.handle('company:join', safe(async name => { await company.join(name); return companyPublic(); }));
+  ipcMain.handle('company:toKeyMode', safe(async name => {
+    if (!settings.company || !settings.company.databaseURL) throw uErr('Önce Firebase bilgisini yapıştır.');
+    if (!String(name || '').trim()) throw uErr('Adını yaz; notlarda kimin yazdığı böyle görünecek.');
+    company.signOut();
+    const cfg = { databaseURL: settings.company.databaseURL, team: newTeamKey() };
+    settings.company = cfg; saveSettings();
+    company.configure(cfg);
+    await company.join(name);
+    return { ...companyPublic(), created: true };
+  }));
+  ipcMain.handle('company:disconnect', safe(async () => {
+    company.signOut(); settings.company = null; saveSettings(); company.configure(null); return companyPublic();
+  }));
+  ipcMain.handle('company:signIn', safe(async ({ email, password }) => { await company.signIn(email, password); return companyPublic(); }));
+  ipcMain.handle('company:signUp', safe(async ({ email, password, name }) => { await company.signUp(email, password, name); return companyPublic(); }));
+  ipcMain.handle('company:signOut', safe(async () => { company.signOut(); return companyPublic(); }));
+  ipcMain.handle('company:sendVerification', safe(async () => company.sendVerification()));
+  ipcMain.handle('company:resetPassword', safe(async email => company.resetPassword(email)));
+  ipcMain.handle('company:retry', safe(async () => { company.retryNow(); return companyPublic(); }));
+  ipcMain.handle('company:setName', safe(async name => { company.setName(name); return companyPublic(); }));
+  ipcMain.on('company:save', (e, ui) => company.saveUi(ui));
+  ipcMain.handle('company:lock', safe(async id => company.lock(id)));
+  ipcMain.on('company:unlock', (e, id) => company.unlock(id));
+  ipcMain.handle('company:members', safe(async () => company.members()));
+  ipcMain.handle('company:addMember', safe(async email => company.addMember(email)));
+  ipcMain.handle('company:removeMember', safe(async key => company.removeMember(key)));
+
+  // ---------- tepsi ----------
+  function notify(msg) {
+    if (tray) tray.displayBalloon({ title: 'Sidenote', content: msg, iconType: 'info' });
+  }
+
+  function setVisible(v) {
+    hidden = !v;
+    if (!dock) return;
+    if (v) { dock.showInactive(); applyLayout(); } else dock.hide();
+    rebuildTray();
+  }
+
+  function rebuildTray() {
+    if (!tray) return;
+    const cur = findDisplay(settings.pos);
+    const displays = sortedDisplays();
+    const primaryId = screen.getPrimaryDisplay().id;
+    const openAtLogin = isOpenAtLogin();
+    const menu = Menu.buildFromTemplate([
+      { label: 'Hızlı not', accelerator: settings.hotkeyQuick, click: showQuick },
+      { type: 'separator' },
+      { label: 'Ekran', submenu: [
+        ...displays.map((d, i) => ({
+          label: `Ekran ${i + 1} — ${d.size.width}×${d.size.height}${d.id === primaryId ? ' (birincil)' : ''}`,
+          type: 'radio', checked: d.id === cur.id,
+          click: () => moveToDisplay(d, settings.pos.mode === 'float' ? 'left' : settings.pos.mode)
+        })),
+        { type: 'separator' },
+        { label: 'Ekran numaralarını göster', click: identifyDisplays }
+      ] },
+      { label: 'Konum', submenu: [
+        { label: 'Sol kenar', type: 'radio', checked: settings.pos.mode === 'left', click: () => moveToDisplay(cur, 'left') },
+        { label: 'Sağ kenar', type: 'radio', checked: settings.pos.mode === 'right', click: () => moveToDisplay(cur, 'right') },
+        { label: 'Üst kenar', type: 'radio', checked: settings.pos.mode === 'top', click: () => moveToDisplay(cur, 'top') },
+        { label: 'Serbest (sürükleyerek)', type: 'radio', checked: settings.pos.mode === 'float', enabled: settings.pos.mode === 'float' }
+      ] },
+      { label: 'Oyun modu (çubuk geç açılır)', type: 'checkbox', checked: !!settings.gameMode, click: m => setSetting('gameMode', m.checked) },
+      { label: 'Kenarda otomatik gizle', type: 'checkbox', checked: settings.autoHide, click: m => setSetting('autoHide', m.checked) },
+      { label: 'Windows açılışında başlat', type: 'checkbox', checked: openAtLogin, click: m => setSetting('openAtLogin', m.checked) },
+      { label: `Açık resimleri kapat (${refWins.size})`, enabled: refWins.size > 0, click: () => [...refWins].forEach(w => w.close()) },
+      { type: 'separator' },
+      { label: 'Veri klasörünü aç', click: () => doAction('openDataDir') },
+      { label: 'Veri klasörünü değiştir…', click: () => doAction('chooseDataDir') },
+      { label: 'Yedekleri aç', click: () => doAction('openBackups') },
+      { type: 'separator' },
+      { label: 'Çıkış', click: () => app.quit() }
+    ]);
+    tray.setContextMenu(menu);
+  }
+
+  // ---------- Windows açılışında başlat ----------
+  // Yazarken ve okurken AYNI yol/argüman verilmeli; yoksa Windows kaydı bulunamaz ve ayar "kapalı" görünür.
+  // Kayıt adı sabit: kurulu sürüm, geliştirme sürümünün eski kaydının üstüne yazar (iki kayıt oluşmaz).
+  function loginOpts() {
+    return app.isPackaged
+      ? { name: 'KenarNotlari', path: process.execPath, args: [] }
+      : { name: 'KenarNotlari', path: process.execPath, args: [path.resolve(__dirname, '..')] };
+  }
+  function isOpenAtLogin() {
+    try { return !!app.getLoginItemSettings(loginOpts()).openAtLogin; } catch { return false; }
+  }
+
+  // ---------- ayarlar ve eylemler ----------
+  function publicSettings() {
+    return {
+      panelPinned: settings.panelPinned !== false,
+      theme: settings.theme === 'dark' ? 'dark' : 'paper',
+      gameMode: !!settings.gameMode,
+      fonts: { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) },
+      autoHide: settings.autoHide,
+      openAtLogin: isOpenAtLogin(),
+      claudeAccess: isClaudeOn(),
+      hotkeyToggle: settings.hotkeyToggle,
+      hotkeyQuick: settings.hotkeyQuick,
+      dataDir: dataDir(),
+      mode: settings.pos.mode,
+      displays: sortedDisplays().map((d, i) => ({
+        index: i + 1, id: d.id, w: d.size.width, h: d.size.height,
+        primary: d.id === screen.getPrimaryDisplay().id,
+        current: d.id === findDisplay(settings.pos).id
+      }))
+    };
+  }
+  function pushSettings() {
+    const ps = publicSettings();
+    for (const w of [dock, ...stickyWins.values()]) if (w && !w.isDestroyed()) w.webContents.send('settings', ps);
+  }
+
+  function setSetting(key, value) {
+    if (key === 'openAtLogin') {
+      app.setLoginItemSettings({ openAtLogin: !!value, ...loginOpts() });
+    } else if (key === 'gameMode') {
+      settings.gameMode = !!value; saveSettings(); rebuildTray(); pushSettings(); return;
+    } else if (key === 'theme') {
+      settings.theme = value === 'dark' ? 'dark' : 'paper'; saveSettings(); pushSettings(); return;
+    } else if (key === 'claudeAccess') {
+      setClaudeAccess(!!value); return;
+    } else if (key === 'fonts') {
+      // sadece bilinen alanlar ve makul değerler kabul edilir
+      const f = { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) };
+      const v = value || {};
+      if (FONT_KEYS.includes(v.panelFamily)) f.panelFamily = v.panelFamily;
+      if (FONT_KEYS.includes(v.stickyFamily)) f.stickyFamily = v.stickyFamily;
+      if (v.panelSize !== undefined && isFinite(v.panelSize)) f.panelSize = clampSize(v.panelSize);
+      if (v.stickySize !== undefined && isFinite(v.stickySize)) f.stickySize = clampSize(v.stickySize);
+      settings.fonts = f; saveSettings(); pushSettings(); return;
+    } else if (key === 'panelPinned') {
+      settings.panelPinned = !!value; saveSettings(); return;
+    } else if (key === 'autoHide') {
+      settings.autoHide = !!value; saveSettings(); applyLayout();
+    } else if (key === 'edge') {
+      moveToDisplay(findDisplay(settings.pos), ['left', 'right', 'top'].includes(value) ? value : 'left'); return;
+    } else if (key === 'display') {
+      const d = screen.getAllDisplays().find(x => x.id === value);
+      if (d) moveToDisplay(d, settings.pos.mode === 'float' ? 'left' : settings.pos.mode);
+      return;
+    }
+    rebuildTray(); pushSettings();
+  }
+
+  function copyImages(from) {
+    try { if (fs.existsSync(from) && norm(from) !== norm(imagesDir())) fs.cpSync(from, imagesDir(), { recursive: true, force: false }); }
+    catch (e) { console.error('Resimler kopyalanamadı:', e); }
+  }
+
+  async function chooseDataDir() {
+    const r = await dialog.showOpenDialog({ title: 'Notların saklanacağı klasörü seç', properties: ['openDirectory', 'createDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return;
+    const dir = r.filePaths[0];
+    const target = path.join(dir, 'notes.json');
+    saveDataNow();
+    if (fs.existsSync(target)) {
+      const { response } = await dialog.showMessageBox({
+        type: 'question', title: 'Sidenote',
+        message: 'Bu klasörde zaten notlar var.',
+        buttons: ['O klasördeki notları kullan', 'Mevcut notlarımı oraya yaz', 'Vazgeç'], cancelId: 2
+      });
+      if (response === 2) return;
+      settings.dataDir = dir; saveSettings();
+      const oldImages = imagesDir();
+      settings.dataDir = dir; saveSettings();
+      if (response === 0) data = loadData(); else { copyImages(oldImages); saveDataNow(); }
+    } else {
+      const oldImages = imagesDir();
+      settings.dataDir = dir; saveSettings(); copyImages(oldImages); saveDataNow();
+    }
+    rev = Math.max(rev, data.rev || 0) + 1; data.rev = rev; pending = [];
+    broadcast(null);
+    closeOrphanStickies();
+    pushSettings();
+    notify('Notlar artık şurada saklanıyor: ' + dir);
+  }
+
+  function doAction(name) {
+    if (name === 'openDataDir') { fs.mkdirSync(dataDir(), { recursive: true }); shell.openPath(dataDir()); }
+    else if (name === 'openBackups') { fs.mkdirSync(backupDir(), { recursive: true }); shell.openPath(backupDir()); }
+    else if (name === 'chooseDataDir') chooseDataDir();
+    else if (name === 'identify') identifyDisplays();
+    else if (name === 'quick') showQuick();
+    else if (name === 'quit') app.quit();
+  }
+
+  function registerHotkeys() {
+    globalShortcut.unregisterAll();
+    const failed = [];
+    if (!globalShortcut.register(settings.hotkeyToggle, () => {
+      if (hidden) setVisible(true);
+      dock.webContents.send('dock:toggle');
+    })) failed.push(settings.hotkeyToggle);
+    if (!globalShortcut.register(settings.hotkeyQuick, showQuick)) failed.push(settings.hotkeyQuick);
+    if (failed.length) notify('Şu kısayollar başka bir uygulamada kullanılıyor: ' + failed.join(', '));
+  }
+
+  // ---------- IPC ----------
+  ipcMain.handle('data:get', () => data);
+  ipcMain.on('data:set', (e, d) => {
+    if (!d || !Array.isArray(d.tabs)) return;
+    const seen = d.rev || 0;
+    pending = pending.filter(p => p.rev > seen);   // panelin gördükleri artık güvende
+    pending.forEach(p => { try { p.apply(d); } catch {} });
+    const repaired = pending.length > 0;
+    d.rev = rev;
+    data = d;
+    scheduleSave();
+    broadcast(repaired ? null : e.sender);           // düzeltme yapıldıysa panel de güncel veriyi alsın
+    closeOrphanStickies();
+  });
+
+  // ---------- resim IPC ----------
+  ipcMain.handle('img:save', (e, bytes, ext) => {
+    try { return storeImageBuffer(Buffer.from(bytes), ext); } catch (err) { console.error(err); return null; }
+  });
+  // Electron 44+: clipboard W3C Clipboard API'sine geçti (read() → ClipboardItem[], hepsi async).
+  // Eski sürümlerde çalışırsa diye readImage() yolu da duruyor.
+  ipcMain.handle('img:clipboard', async () => {
+    try {
+      if (typeof clipboard.readImage === 'function') {
+        const img = clipboard.readImage();
+        return img.isEmpty() ? null : storeImageBuffer(img.toPNG(), 'png');
+      }
+      const items = await clipboard.read();
+      for (const item of items || []) {
+        const type = (item.types || []).find(t => /^image\//i.test(t));
+        if (!type) continue;
+        const payload = await item.getType(type);
+        const buf = Buffer.isBuffer(payload) ? payload
+          : payload instanceof ArrayBuffer ? Buffer.from(payload)
+          : Buffer.from(await payload.arrayBuffer());
+        if (!buf.length) continue;
+        // her türü (bmp, dib vb.) PNG'ye çevirerek sakla; çevrilemezse olduğu gibi yaz
+        const img = nativeImage.createFromBuffer(buf);
+        if (!img.isEmpty()) return storeImageBuffer(img.toPNG(), 'png');
+        return storeImageBuffer(buf, type.split('/')[1]);
+      }
+      return null;
+    } catch (err) {
+      console.error('Panodan resim okunamadı:', err);
+      return null;
+    }
+  });
+  ipcMain.on('ref:open', (e, src) => openRef({ src }));
+  ipcMain.handle('settings:get', () => publicSettings());
+  ipcMain.on('settings:set', (e, k, v) => setSetting(k, v));
+  ipcMain.handle('layout:get', () => computeLayout());
+  ipcMain.on('action', (e, name) => doAction(name));
+
+  ipcMain.on('dock:ignore', (e, ignore) => {
+    if (!dock || drag) return;
+    dock.setIgnoreMouseEvents(!!ignore, { forward: true });
+  });
+  ipcMain.handle('dock:focus', () => {
+    if (!dock) return;
+    setDockFocusable(true);
+    dock.focus();
+  });
+  ipcMain.on('dock:release', () => {
+    if (!dock || !dock.isFocused()) { setDockFocusable(false); return; }
+    dock.blur();
+    setDockFocusable(false);
+  });
+  ipcMain.on('dock:dragStart', (e, rect) => dragStart(rect));
+  ipcMain.on('dock:dragEnd', () => dragEnd());
+
+  ipcMain.on('quick:add', (e, { tabId, text }) => {
+    const t = (text || '').trim();
+    if (t) {
+      const tab = data.tabs.find(x => x.id === tabId) || data.tabs[0];
+      if (tab) {
+        const note = { id: Math.random().toString(36).slice(2, 10), text: t, pinned: false, t: Date.now() };
+        const tid = tab.id;
+        mainChange(d => {
+          const target = d.tabs.find(x => x.id === tid) || d.tabs[0];
+          if (target && !target.notes.some(n => n.id === note.id)) target.notes.push({ ...note });
+        });
+        data.active = tid;
+        scheduleSave();
+        broadcast(null);
+      }
+    }
+    if (quick) quick.hide();
+  });
+  ipcMain.on('quick:close', () => quick && quick.hide());
+
+  // ---------- başlat ----------
+  app.on('second-instance', () => { setVisible(true); dock && dock.webContents.send('dock:toggle'); });
+
+  app.whenReady().then(() => {
+    settings = { ...DEFAULT_SETTINGS, ...readJSON(settingsFile, {}) };
+    settings.pos = { ...DEFAULT_SETTINGS.pos, ...(settings.pos || {}) };
+    data = loadData();
+    rev = data.rev || 0;
+    dailyBackup();
+    registerProtocol();
+    cleanupImages();
+
+    createDock();
+    if (settings.company && settings.company.apiKey) company.configure(settings.company);
+    if (isClaudeOn()) {
+      startControlServer();
+      // açıkça açılmışsa ve exe yeri değiştiyse (ör. geliştirme sürümünden kurulu sürüme geçiş) girdiyi güncelle
+      if (settings.claudeAccess === true && claudeEntryStatus() !== 'ok') {
+        try { if (installClaudeEntry()) setTimeout(() => dockToast('Claude bağlantısı bu sürüme göre güncellendi. Claude uygulamasını bir kez yeniden başlat.'), 1500); }
+        catch (e) { console.error(e); }
+      }
+    }
+    (settings.refs || []).forEach(r => openRef(r));
+    (settings.stickies || []).forEach(st => openSticky(st.noteId, st.bounds));
+
+    tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png')));
+    tray.setToolTip('Sidenote');
+    tray.on('click', () => { if (hidden) setVisible(true); else dock.webContents.send('dock:toggle'); });
+    rebuildTray();
+    registerHotkeys();
+
+    // İmleç konumunu dock'a bildir: fare durduğunda ya da pencereden çıktığında da
+    // hover durumu doğru kalsın (yönlendirilen fare olaylarına güvenmiyoruz)
+    // Sadece imleç pencerenin içindeyken (ve çıktığı anda bir kez) mesaj gönder:
+    // fare başka ekranlarda gezerken panele boşuna iş düşmesin.
+    let lx = null, ly = null, wasIn = false;
+    setInterval(() => {
+      if (!dock || dock.isDestroyed() || !dock.isVisible()) return;
+      const c = screen.getCursorScreenPoint(), b = dock.getBounds();
+      const x = c.x - b.x, y = c.y - b.y;
+      const isIn = x >= 0 && y >= 0 && x < b.width && y < b.height;
+      if (!isIn && !wasIn) return;
+      if (isIn && x === lx && y === ly) return;
+      if (isIn && !wasIn && !drag && !settings.gameMode) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); }
+      wasIn = isIn; lx = x; ly = y;
+      dock.webContents.send('cursor', { x, y, w: b.width, h: b.height });
+    }, 90);
+
+    setInterval(keepOnTop, 1500);
+
+    const relayout = () => { applyLayout(); rebuildTray(); pushSettings(); };
+    screen.on('display-added', relayout);
+    screen.on('display-removed', relayout);
+    screen.on('display-metrics-changed', relayout);
+  });
+
+  app.on('before-quit', () => {
+    try { for (const id of [...company.myLocks.keys()]) company.unlock(id); company.stop(); company.saveCache(); } catch {}
+    clearTimeout(refSaveT); clearTimeout(stickySaveT);
+    if (!quitting) {
+      settings.refs = refSnapshot();
+      settings.stickies = stickySnapshot();
+      saveSettings();
+    }
+    quitting = true;
+    if (saveTimer) saveDataNow();
+  });
+  app.on('will-quit', () => { globalShortcut.unregisterAll(); stopControlServer(); });
+  app.on('window-all-closed', () => { /* tepside çalışmaya devam et */ });
+}

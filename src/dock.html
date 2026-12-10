@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: kref:">
+<title>Sidenote</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="note.css">
+</head>
+<body class="side-right mode-left theme-paper">
+
+<div class="handle hit" id="handle"></div>
+
+<nav class="bar hit" id="bar">
+  <div class="grip" id="grip" title="Sürükleyerek istediğin ekrana taşı" data-icon="grip"></div>
+  <button class="dot barpin" id="barPin" title="Çubuğu sabitle" data-icon="pin"></button>
+  <button class="dot gamemode" id="gameBtn" title="Oyun modu" data-icon="game"></button>
+  <button class="dot space" id="spaceBtn" title="Şirket notlarına geç"></button>
+  <button class="dot search" id="searchBtn" title="Tüm notlarda ara (Ctrl+K)" data-icon="search"></button>
+  <button class="dot settings" id="settingsBtn" title="Ayarlar" data-icon="settings"></button>
+  <div class="tabs" id="tabs"></div>
+  <button class="dot add" id="addTab" title="Yeni sekme" data-icon="plus"></button>
+  <button class="dot quit" id="quitBtn" title="Sidenote'u kapat" data-icon="power"></button>
+</nav>
+
+<section class="panel" id="panel">
+  <div class="panel-head">
+    <span class="swatch" id="pSwatch"></span>
+    <span class="space-badge" id="spaceBadge">Şirket</span>
+    <input class="panel-title" id="pTitle" maxlength="24" spellcheck="false">
+    <button class="icon-btn" id="pPin" title="Paneli açık tut" data-icon="pin"></button>
+    <button class="icon-btn" id="pMenu" title="Sekme seçenekleri" data-icon="more"></button>
+    <button class="icon-btn" id="pClose" title="Kapat (Esc)" data-icon="x"></button>
+  </div>
+  <div class="search-box" id="searchBox"><input id="searchInput" placeholder="Tüm notlarda ara…" spellcheck="false"></div>
+  <div class="panel-tools" id="pTools">
+    <button class="new-note" id="newNote" data-icon="plus" data-label="Yeni not"></button>
+    <button class="new-note ghost" id="newTask" title="Yapılacak listesi" data-icon="check" data-label="Liste"></button>
+  </div>
+  <div class="notes" id="notes"></div>
+</section>
+
+<div class="menu hit" id="tabMenu">
+  <button class="item" data-act="rename">✎ Yeniden adlandır</button>
+  <div class="label">Renk</div>
+  <div class="colors" id="colorRow"></div>
+  <div class="sep"></div>
+  <button class="item danger" data-act="delete">🗑 Sekmeyi sil</button>
+</div>
+
+<div class="menu hit" id="settingsMenu"></div>
+
+<div class="modal-bg hit" id="modalBg"><div class="modal" id="modal"></div></div>
+<div class="toast" id="toast"></div>
+
+<script src="icons.js"></script>
+<script src="render.js"></script>
+<script src="dock.js"></script>
+</body>
+</html>

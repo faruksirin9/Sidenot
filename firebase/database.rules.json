@@ -1,0 +1,81 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "teams": {
+      "$team": {
+        ".read": "$team.length >= 20",
+        ".write": "$team.length >= 20",
+        "board": {
+          "tabs": {
+            "$tabId": {
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 60"
+              },
+              "color": {
+                ".validate": "newData.isString() && newData.val().length <= 30"
+              }
+            }
+          },
+          "notes": {
+            "$noteId": {
+              "text": {
+                ".validate": "newData.isString() && newData.val().length <= 50000"
+              },
+              "by": {
+                ".validate": "newData.isString() && newData.val().length <= 60"
+              }
+            }
+          }
+        }
+      }
+    },
+    "team": {
+      ".read": "auth != null && (root.child('team/meta/owner/uid').val() === auth.uid || (auth.token.email_verified === true && root.child('team/members/' + auth.token.email.toLowerCase().replace('.', ',')).exists()))",
+      "meta": {
+        "owner": {
+          ".write": "auth != null && !data.exists() && newData.child('uid').val() === auth.uid",
+          ".validate": "newData.hasChildren(['uid', 'email'])"
+        }
+      },
+      "members": {
+        "$key": {
+          ".write": "auth != null && root.child('team/meta/owner/uid').val() === auth.uid",
+          ".validate": "newData.child('email').isString() && newData.child('email').val().toLowerCase().replace('.', ',') === $key"
+        }
+      },
+      "board": {
+        ".write": "auth != null && (root.child('team/meta/owner/uid').val() === auth.uid || (auth.token.email_verified === true && root.child('team/members/' + auth.token.email.toLowerCase().replace('.', ',')).exists()))",
+        "tabs": {
+          "$tabId": {
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "color": {
+              ".validate": "newData.isString() && newData.val().length <= 30"
+            }
+          }
+        },
+        "notes": {
+          "$noteId": {
+            "text": {
+              ".validate": "newData.isString() && newData.val().length <= 50000"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val().length <= 60"
+            },
+            "byUid": {
+              ".validate": "newData.val() === auth.uid"
+            }
+          }
+        }
+      },
+      "locks": {
+        "$noteId": {
+          ".write": "auth != null && (root.child('team/meta/owner/uid').val() === auth.uid || (auth.token.email_verified === true && root.child('team/members/' + auth.token.email.toLowerCase().replace('.', ',')).exists())) && (!data.exists() || data.child('uid').val() === auth.uid || data.child('at').val() < now - 75000)",
+          ".validate": "!newData.exists() || newData.child('uid').val() === auth.uid"
+        }
+      }
+    }
+  }
+}
