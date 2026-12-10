@@ -1435,9 +1435,18 @@
     const pend = company.pending ? ` · ${company.pending} değişiklik gönderilmeyi bekliyor` : '';
     $('spaceSeg').querySelector('[data-space="company"]').title = company.configured ? `Ekip notları (${statusText()}${pend})` : 'Ekip notları: ekibinle ortak notlar';
     body.classList.toggle('space-company', co);
+    // raydaki düğme: şu an hangi notlar gösteriliyor (tek kişi = kişisel, iki kişi = ekip)
+    const rs = $('railSpace');
+    rs.innerHTML = Icons.svg(co ? 'users' : 'user');
+    rs.title = co ? 'Ekip notları gösteriliyor · tıkla: kişisel notlara geç' : 'Kişisel notlar gösteriliyor · tıkla: ekip notlarına geç';
+    rs.setAttribute('aria-label', rs.title);
     renderOnline();
   }
   $('spaceSeg').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (b) setSpace(b.dataset.space); });
+  $('railSpace').addEventListener('click', () => {
+    setSpace(isCompany() ? 'personal' : 'company', true);
+    if (!panelOpen) openPanel();
+  });
 
   // kim çevrimiçi (ekip koduyla kullanımda)
   const AV = [['#E2B062', '#2A1E0B'], ['#76C6B5', '#0F2A25'], ['#86AED6', '#0F2238'], ['#D69AA0', '#3A1518'], ['#AE9FD6', '#221A3A'], ['#93C29B', '#132A17']];

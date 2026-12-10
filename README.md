@@ -62,7 +62,7 @@ Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kıs
 
 ## Ekip notları (ekiple ortak)
 
-Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları arasında geçiş yapar. Ekip sayfasında ray ve yazma kutusu yeşil-mavi olur, başlıkta **EKİP** yazar. **Ekip** düğmesinin yanındaki nokta bağlantıyı gösterir: yeşil bağlı, sarı bekliyor.
+Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları arasında geçiş yapar. Raydaki kişi simgesi de aynı işi görür: tek kişi kişisel, iki kişi ekip notlarının gösterildiğini söyler; tıklayınca diğerine geçer. Ekip sayfasında ray ve yazma kutusu yeşil-mavi olur, başlıkta **EKİP** yazar. **Ekip** düğmesinin yanındaki nokta bağlantıyı gösterir: yeşil bağlı, sarı bekliyor.
 
 - Ekip notları ekibin ortak Firebase projesinde durur. Biri yazdığında not birkaç saniye içinde herkeste görünür.
 - Sol altta **ÇEVRİMİÇİ** listesinde o an Sidenote'u açık olan ekip arkadaşların görünür (ekip koduyla kullanımda).

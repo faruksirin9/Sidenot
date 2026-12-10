@@ -52,12 +52,11 @@ input, textarea, select { font: inherit; color: var(--text); }
 .mode-top .rail-grip { grid-auto-flow: column; width: 14px; height: 18px; }
 .mode-top .rail-grip i { width: 2px; height: 8px; }
 body.dragging .rail-grip { cursor: grabbing; }
-.rail-space { display: flex; flex-direction: column; gap: 6px; align-items: center; }
-.mode-top .rail-space { flex-direction: row; }
-.rail-space i { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--accent); }
-.rail-space i.sp-team { box-shadow: inset 0 0 0 1.5px var(--team); }
-body:not(.space-company) .rail-space i.sp-me { background: var(--accent); }
-body.space-company .rail-space i.sp-team { background: var(--team); }
+/* kişisel / ekip düğmesi: hangi notların gösterildiğini simgeyle söyler, tıklayınca geçer */
+.rail-space { width: 18px; height: 18px; flex-shrink: 0; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--accent-text); display: grid; place-items: center; cursor: pointer; }
+.rail-space .ic { width: 14px; height: 14px; }
+.rail-space:hover { background: var(--hover); }
+body.space-company .rail-space { color: var(--team-text); }
 .rail-sep { width: 10px; height: 1px; background: var(--rail-line); flex-shrink: 0; }
 .mode-top .rail-sep { width: 1px; height: 10px; }
 .rail-tabs { display: flex; flex-direction: column; align-items: center; gap: 2px; }
