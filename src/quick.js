@@ -17,16 +17,25 @@
 
   // tema: panelle aynı (gece / açık / sistem)
   const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
-  let theme = 'night';
+  let theme = 'night', custom = null;
+  const QUICK_VARS = ['--panel', '--side', '--card', '--line', '--text', '--muted', '--accent', '--accent-text', '--kbd', '--shadow'];
   function applyTheme() {
+    QUICK_VARS.forEach(k => document.body.style.removeProperty(k));
+    if (theme === 'custom' && window.KenarRender) {
+      const { vars, dark } = KenarRender.themeVars({ ...KenarRender.THEME_PRESETS['Grafit'], ...(custom || {}) });
+      document.body.classList.toggle('theme-light', !dark);
+      document.body.classList.toggle('theme-night', dark);
+      QUICK_VARS.forEach(k => { if (vars[k]) document.body.style.setProperty(k, vars[k]); });
+      return;
+    }
     const t = theme === 'system' ? (mq && !mq.matches ? 'light' : 'night') : (theme === 'light' ? 'light' : 'night');
     document.body.classList.toggle('theme-light', t === 'light');
     document.body.classList.toggle('theme-night', t === 'night');
   }
   if (mq && mq.addEventListener) mq.addEventListener('change', applyTheme);
 
-  window.api.onQuickOpen((data, th) => {
-    if (th) { theme = th; applyTheme(); }
+  window.api.onQuickOpen((data, th, ct) => {
+    if (th) { theme = th; custom = ct || null; applyTheme(); }
     tabs = (data && data.tabs) || [];
     if (!tabs.find(t => t.id === sel)) sel = (data && tabs.find(t => t.id === data.active) ? data.active : (tabs[0] && tabs[0].id));
     ta.value = ''; render();

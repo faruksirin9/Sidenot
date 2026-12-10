@@ -52,6 +52,9 @@
   body.missing .content{display:none}
   .toast{position:fixed;z-index:9;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(20,12,12,.9);color:#fff;font:12px "Segoe UI",sans-serif;padding:5px 10px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}
   .toast.show{opacity:1}
+  /* notun kendi yazı rengi */
+  body.inked, body.inked .note-body, body.inked textarea{color:var(--ink) !important}
+  body.inked .note-body .line.muted, body.inked .note-body .add-task{color:var(--ink) !important;opacity:.7}
 </style>
 </head>
 <body>

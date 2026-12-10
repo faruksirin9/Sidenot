@@ -4,7 +4,7 @@
 //   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
 //   /team/members/{emailKey}    { email, name, addedAt }     sahibin eklediği üyeler (emailKey: küçük harf, '.' → ',')
 //   /team/board/tabs/{id}       { name, color, order }
-//   /team/board/notes/{id}      { tab, text, pinned, size, t, by, byUid }
+//   /team/board/notes/{id}      { tab, text, pinned, size, font, bg, ink, t, by, byUid }
 //   /team/locks/{noteId}        { uid, name, at }            kart kilidi (biri düzenlerken)
 //
 // İki kullanım şekli:
@@ -86,6 +86,16 @@ function connectionCode({ apiKey, databaseURL, team }) {
   if (team) return 'SN2:' + Buffer.from(JSON.stringify({ u: databaseURL, t: team }), 'utf8').toString('base64');
   return 'SN1:' + Buffer.from(JSON.stringify({ k: apiKey, u: databaseURL }), 'utf8').toString('base64');
 }
+
+// nota özel görünüm (yazı tipi, not rengi, yazı rengi): yalnızca geçerli değerler gider/gelir
+const STYLE = ['font', 'bg', 'ink'];
+const cleanStyle = (k, v) => {
+  if (typeof v !== 'string') return null;
+  if (k === 'font') { const f = v.replace(/[\u0000-\u001f"'\\;{}<>]/g, '').trim().slice(0, 80); return f || null; }
+  return /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : null;
+};
+const styleKeys = n => { const o = {}; STYLE.forEach(k => { o[k] = cleanStyle(k, n && n[k]); }); return o; };
+const styleOf = n => { const o = {}; STYLE.forEach(k => { const v = cleanStyle(k, n && n[k]); if (v) o[k] = v; }); return o; };
 
 class CompanySync extends EventEmitter {
   // store: { loadAuth, saveAuth, clearAuth, loadCache, saveCache }
@@ -491,7 +501,7 @@ class CompanySync extends EventEmitter {
       if (!n || !tabsRaw[n.tab]) continue;
       (byTab[n.tab] = byTab[n.tab] || []).push({
         id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0,
-        by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {})
+        by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {}), ...styleOf(n)
       });
     }
     // yazılmayı bekleyen yerel değişiklikleri de göster (çevrimdışıyken kaybolmuş gibi görünmesin)
@@ -505,7 +515,7 @@ class CompanySync extends EventEmitter {
     ui.tabs.forEach((t, i) => {
       this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
       this.seen.tabs.add(t.id);
-      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, size: n.size }; this.seen.notes.add(n.id); });
+      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, size: n.size, ...styleKeys(n) }; this.seen.notes.add(n.id); });
     });
     this.bases.set(this.ver, this.base);
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
@@ -533,14 +543,16 @@ class CompanySync extends EventEmitter {
       }
       (t.notes || []).forEach(n => {
         curNotes.add(n.id);
-        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, size: n.size };
+        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, size: n.size, ...styleKeys(n) };
         const b2 = base.notes[n.id];
-        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || b2.size !== want2.size;
+        const styleChanged = !b2 || STYLE.some(k => (b2[k] || null) !== want2[k]);
+        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || b2.size !== want2.size || styleChanged;
         if (!changed) return;
         const textChanged = !b2 || b2.text !== want2.text;
         const p = `board/notes/${n.id}`;
         upd[p + '/tab'] = want2.tab; upd[p + '/text'] = want2.text; upd[p + '/pinned'] = want2.pinned;
         if (want2.size !== undefined) upd[p + '/size'] = want2.size;
+        if (styleChanged) STYLE.forEach(k => { upd[p + '/' + k] = want2[k]; });   // null = sil
         if (textChanged) { upd[p + '/t'] = now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         else if (!b2) { upd[p + '/t'] = n.t || now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         remember('notes', n.id, want2); this.seen.notes.add(n.id);

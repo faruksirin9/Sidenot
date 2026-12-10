@@ -18,6 +18,7 @@
     const noop = () => {};
     return {
       getData: async () => d, saveData: x => { try { localStorage.setItem(K, JSON.stringify(x)); } catch {} },
+      listFonts: async () => (window.__fonts || ['Arial', 'Comic Sans MS', 'Consolas', 'Courier New', 'Georgia', 'Impact', 'Segoe Script', 'Times New Roman', 'Trebuchet MS', 'Verdana']),
       onData: noop, getSettings: async () => ({ version: '1.3.0', update: (window.__upState || { state: 'none' }), autoHide: false, openAtLogin: false, hotkeyToggle: 'Control+Alt+Space', hotkeyQuick: 'Control+Alt+N', mode: 'left',
         displays: [{ index: 1, id: 1, w: 2560, h: 1440, primary: true, current: true }, { index: 2, id: 2, w: 1920, h: 1080 }, { index: 3, id: 3, w: 1920, h: 1080 }] }),
       setSetting: noop, onSettings: noop,
@@ -97,8 +98,9 @@
 
   const body = document.body, rail = $('rail'), panel = $('panel'), railTabs = $('railTabs'),
         tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), moreMenu = $('moreMenu'), noteMenu = $('noteMenu'),
-        modalBg = $('modalBg'), modal = $('modal'), composer = $('composer'), searchInput = $('searchInput');
-  const MENUS = [tabMenu, moreMenu, noteMenu];
+        modalBg = $('modalBg'), modal = $('modal'), composer = $('composer'), searchInput = $('searchInput'),
+        fontMenu = $('fontMenu'), colorMenu = $('colorMenu');
+  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu];
 
   const tabById = id => state.tabs.find(t => t.id === id);
   let saveT;
@@ -435,11 +437,13 @@
           ta.oninput();
         }
       }
-      if (e.key === 'Escape') { e.stopPropagation(); ta.blur(); }
+      if (e.key === 'Escape') { e.stopPropagation(); if (overlayOpen()) hideMenus(); else ta.blur(); }   // önce açık seçici kapanır
     };
     ta.onblur = () => {
+      if (stylePop && stylePop.owner === note) return;   // yazı tipi / renk seçiliyor: düzenleme sürsün
       if (editing && editing.note === note) editing = null;
       el.classList.remove('editing');
+      bar.remove();
       if (lockId) setTimeout(() => api.companyUnlock(lockId), 300);   // kayıt gittikten sonra kilidi bırak
       const cleaned = KenarRender.dropEmptyTasks(note.text);
       if (cleaned !== note.text) { note.text = cleaned; save(); }
@@ -448,7 +452,9 @@
       const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
     };
     old.replaceWith(ta); el.classList.add('editing');
-    editing = { note, tab, el };
+    const bar = makeStyleBar(noteStyleTarget(note, el));
+    ta.after(bar);
+    editing = { note, tab, el, ta, bar };
     ta.focus();
     requestAnimationFrame(() => { grow(); focusEl(ta).then(() => { const pos = caretPos == null ? ta.value.length : caretPos; ta.selectionStart = ta.selectionEnd = pos; }); });
   }
@@ -467,7 +473,7 @@
   function noteEl(note, tab, showCat) {
     const el = document.createElement('div');
     el.className = 'note' + (note.pinned ? ' pinned' : '');
-    el._note = note; el._tab = tab;
+    el._note = note; el._tab = tab; el.dataset.id = note.id;
     if (showCat) {
       const h = document.createElement('div'); h.className = 'hit-cat';
       const d = document.createElement('i'); d.style.background = tone(tab.color);
@@ -482,6 +488,7 @@
       el.appendChild(lk);
     }
     el.appendChild(renderBody(note, tab, el));
+    if (hasStyle(note)) KenarRender.applyNoteVars(el, note, themeCard());
     if (hasRefs(note)) el.appendChild(refsEl(note, tab, el));
     const foot = document.createElement('div'); foot.className = 'note-foot';
     const meta = document.createElement('div'); meta.className = 'note-meta';
@@ -512,6 +519,10 @@
       b.onclick = () => { hideMenus(); fn(); };
       noteMenu.appendChild(b);
     };
+    if (!lockedBy(note)) {
+      item('type', 'Yazı tipi…', () => openStyleFont(anchor, noteStyleTarget(note, el)));
+      item('palette', 'Not rengi ve yazı rengi…', () => openStyleColor(anchor, noteStyleTarget(note, el)));
+    }
     item('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
     if (!isCompany()) item('image', 'Panodaki resmi ekle', () => pasteFromClipboard(note, tab, el));
     const others = state.tabs.filter(t => t !== tab);
@@ -563,8 +574,9 @@
   }
 
 
-  function addNote(tab, text = '', edit = false) {
+  function addNote(tab, text = '', edit = false, style = null) {
     const n = { id: uid(), text, pinned: false, t: Date.now() };
+    if (style) patchStyle(n, style);
     tab.notes.push(n); save();
     if (panelOpen && !searching && view === 'notes' && state.active === tab.id) {
       renderPanel();
@@ -577,28 +589,301 @@
     return n;
   }
 
+  // ---------- nota özel görünüm: yazı tipi, not rengi, yazı rengi ----------
+  const themeCard = () => getComputedStyle(body).getPropertyValue('--card').trim();
+  const STYLE_KEYS = ['font', 'bg', 'ink'];
+  const styleOf = n => ({ font: (n && n.font) || '', bg: (n && n.bg) || '', ink: (n && n.ink) || '' });
+  const hasStyle = n => !!(n && (n.font || n.bg || n.ink));
+  function patchStyle(obj, patch) {
+    for (const k of STYLE_KEYS) {
+      if (!(k in patch)) continue;
+      const v = patch[k] == null || patch[k] === '' ? null : (k === 'font' ? KenarRender.cleanFont(patch[k]) : KenarRender.hex6(patch[k]));
+      if (v) obj[k] = v; else delete obj[k];
+    }
+  }
+  function setNoteStyle(note, el, patch) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return false; }
+    patchStyle(note, patch);
+    save();
+    if (el && el.isConnected) KenarRender.applyNoteVars(el, note, themeCard());
+    else refreshNotes();
+    return true;
+  }
+
+  // Açık olan yazı tipi / renk seçicisinin sahibi (düzenlenen not ya da yazma kutusu).
+  // Seçici açıkken yazı kutusu odağı kaybetse de düzenleme bitmez; kapanınca odak geri verilir.
+  let stylePop = null;
+  function closeStylePop() {
+    if (!stylePop) return;
+    const sp = stylePop; stylePop = null;
+    setTimeout(() => {
+      if (stylePop) return;                                   // hemen başka bir seçici açıldı
+      const a = document.activeElement;
+      if (sp.input && a === sp.input) return;                 // odak zaten yazı kutusunda
+      if (!panelOpen) { if (sp.finish) sp.finish(); return; }
+      const free = !a || a === body || fontMenu.contains(a) || colorMenu.contains(a);
+      if (free && sp.refocus) sp.refocus(); else if (sp.finish) sp.finish();
+    }, 0);
+  }
+
+  // ---------- bilgisayardaki yazı tipleri ----------
+  // Ana süreçteki Windows listesi + Chromium'un kendi listesi (izin varsa) birleştirilir.
+  let chromeFontsP = null;
+  function loadFonts(gesture, fresh) {
+    if (!chromeFontsP && gesture && typeof window.queryLocalFonts === 'function') {
+      try { chromeFontsP = window.queryLocalFonts().then(l => l.map(f => f.family)).catch(() => []); } catch { chromeFontsP = null; }
+    }
+    const fromMain = api.listFonts ? Promise.resolve().then(() => api.listFonts(!!fresh)).catch(() => []) : Promise.resolve([]);
+    return Promise.all([fromMain, chromeFontsP || Promise.resolve([])]).then(([a, b]) => {
+      const seen = new Map();
+      for (const n of [...(a || []), ...(b || [])]) {
+        const c = KenarRender.cleanFont(n);
+        if (!c || c.startsWith('@')) continue;
+        const k = c.toLocaleLowerCase('tr');
+        if (!seen.has(k)) seen.set(k, c);
+      }
+      const list = seen.size ? [...seen.values()] : KenarRender.WINDOWS_FONTS.slice();
+      return list.sort((x, y) => x.localeCompare(y, 'tr', { sensitivity: 'base' }));
+    });
+  }
+
+  // ---------- yazı tipi seçici ----------
+  let fontPick = null;
+  function openFontPicker(anchor, opts) {
+    const reopen = fontMenu.classList.contains('show') && fontPick && fontPick.anchor === anchor;
+    hideMenus();
+    if (reopen) return;                                        // aynı düğmeye tekrar basınca kapanır
+    const fp = fontPick = { ...opts, anchor };
+    if (opts.owner) stylePop = { owner: opts.owner, refocus: opts.refocus, finish: opts.finish, input: opts.input };
+    fontMenu.innerHTML = `<div class="fp-search">${Icons.svg('search')}<input type="text" placeholder="Yazı tipi ara…" spellcheck="false" aria-label="Yazı tipi ara"></div><div class="fp-list" role="listbox" aria-label="Yazı tipleri"></div>`;
+    const input = fontMenu.querySelector('input'), list = fontMenu.querySelector('.fp-list');
+    let items = [], sel = -1, system = null;
+    const io = 'IntersectionObserver' in window ? new IntersectionObserver(es => es.forEach(en => {
+      if (!en.isIntersecting) return;
+      en.target.querySelector('.nm').style.fontFamily = KenarRender.fontCss(en.target.dataset.spec);
+      io.unobserve(en.target);
+    }), { root: list, rootMargin: '160px 0px' }) : null;
+    const label = txt => { const d = document.createElement('div'); d.className = 'label'; d.textContent = txt; list.appendChild(d); };
+    const note = txt => { const d = document.createElement('div'); d.className = 'fp-empty'; d.textContent = txt; list.appendChild(d); };
+    const item = (spec, name, hint) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'item fp-item'; b.dataset.spec = spec;
+      b.setAttribute('role', 'option');
+      const cur = (opts.current || '') === spec;
+      b.innerHTML = '<span class="nm"></span>' + (hint ? '<small></small>' : '') + (cur ? Icons.svg('tick', 'ok') : '');
+      b.querySelector('.nm').textContent = name;
+      if (hint) b.querySelector('small').textContent = hint;
+      if (cur) { b.classList.add('cur'); b.setAttribute('aria-selected', 'true'); }
+      if (spec) { if (io) io.observe(b); else b.querySelector('.nm').style.fontFamily = KenarRender.fontCss(spec); }
+      b.onmousemove = () => { if (items[sel] !== b) setSel(items.indexOf(b), false); };
+      b.onclick = () => pick(spec);
+      list.appendChild(b); items.push(b);
+    };
+    const setSel = (i, scroll = true) => {
+      if (items[sel]) items[sel].classList.remove('sel');
+      if (!items.length) { sel = -1; return; }
+      sel = Math.max(0, Math.min(items.length - 1, i));
+      const b = items[sel];
+      b.classList.add('sel');
+      if (scroll) b.scrollIntoView({ block: 'nearest' });
+      if (opts.onPreview) opts.onPreview(b.dataset.spec);
+    };
+    const build = () => {
+      const q = input.value.trim().toLocaleLowerCase('tr');
+      const match = n => !q || String(n).toLocaleLowerCase('tr').includes(q);
+      if (io) io.disconnect();
+      list.innerHTML = ''; items = []; sel = -1;
+      if (opts.withDefault && (match('varsayılan') || match(opts.defaultHint || ''))) item('', 'Varsayılan', opts.defaultHint || 'ayarlardaki yazı tipi');
+      const presets = opts.presets ? Object.keys(KenarRender.FONTS).filter(k => match(KenarRender.FONTS[k].name)) : [];
+      if (presets.length) { label('Hazır'); presets.forEach(k => item(k, KenarRender.FONTS[k].name)); }
+      if (system === null) { label('Bu bilgisayardakiler'); note('Yazı tipleri yükleniyor…'); }
+      else {
+        const sys = system.filter(match);
+        label(`Bu bilgisayardakiler (${system.length})`);
+        sys.forEach(n => item(n, n));
+        if (!sys.length) note(q ? `“${input.value.trim()}” bulunamadı` : 'Liste alınamadı');
+      }
+      const ci = items.findIndex(b => b.classList.contains('cur'));
+      if (!q && ci >= 0) { sel = ci; items[ci].classList.add('sel'); requestAnimationFrame(() => { if (items[ci]) items[ci].scrollIntoView({ block: 'center' }); }); }
+      else if (q && items.length) { sel = 0; items[0].classList.add('sel'); }
+    };
+    const pick = spec => { fontPick = null; hideMenus(); opts.onPick(spec); };
+    input.addEventListener('input', build);
+    input.addEventListener('keydown', e => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSel(sel + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(sel - 1); }
+      else if (e.key === 'Enter') { e.preventDefault(); const b = items[sel] || items[0]; if (b) pick(b.dataset.spec); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hideMenus(); }
+    });
+    list.addEventListener('mouseleave', () => { if (opts.onPreview) opts.onPreview(null); });
+    build();
+    const r = anchor.getBoundingClientRect();
+    place(fontMenu, r.left, r.bottom + 6);
+    if (fontMenu.getBoundingClientRect().bottom > innerHeight - 8) place(fontMenu, r.left, r.top - fontMenu.offsetHeight - 6);
+    focusEl(input);
+    loadFonts(true).then(l => {
+      if (fontPick !== fp) return;
+      system = l; build();
+      // bu açılışta ilk kez: Windows'tan taze liste (yeni kurulan yazı tipleri) gelince güncelle
+      loadFonts(false, true).then(l2 => { if (fontPick === fp && l2.join('\n') !== system.join('\n')) { system = l2; build(); } });
+    });
+  }
+
+  // ---------- renk seçici: not rengi + yazı rengi ----------
+  const INKS = ['#1C1B18', '#F6F4F0', '#5B4636', '#1F3A5F', '#7A2E2E', '#1E4D3A', '#4B2E6B'];
+  let colorPick = null;
+  function openColorPicker(anchor, opts) {
+    const reopen = colorMenu.classList.contains('show') && colorPick && colorPick.anchor === anchor;
+    hideMenus();
+    if (reopen) return;
+    colorPick = { ...opts, anchor };
+    if (opts.owner) stylePop = { owner: opts.owner, refocus: opts.refocus, finish: opts.finish, input: opts.input };
+    const sw = (k, c, title) => `<button type="button" class="sw${c ? '' : ' none'}" data-k="${k}" data-c="${c}" title="${title}" aria-label="${title}"${c ? ` style="background:${c}"` : ''}></button>`;
+    const custom = (k, title) => `<label class="sw custom" title="${title}"><input type="color" data-k="${k}" aria-label="${title}"></label>`;
+    colorMenu.innerHTML =
+      `<div class="label">Not rengi</div><div class="sw-row">${sw('bg', '', 'Varsayılan (temanın rengi)')}${COLORS.map(c => sw('bg', c, c)).join('')}${custom('bg', 'İstediğin not rengi')}</div>` +
+      `<div class="label">Yazı rengi</div><div class="sw-row">${sw('ink', '', 'Otomatik (her zaman okunaklı)')}${INKS.map(c => sw('ink', c, c)).join('')}${custom('ink', 'İstediğin yazı rengi')}</div>`;
+    const mark = () => {
+      const st = opts.get();
+      colorMenu.querySelectorAll('button.sw').forEach(b => b.classList.toggle('sel', (b.dataset.c || '').toUpperCase() === String(st[b.dataset.k] || '').toUpperCase()));
+      colorMenu.querySelectorAll('input[type=color]').forEach(inp => {
+        const v = String(st[inp.dataset.k] || '').toUpperCase(), lab = inp.parentElement;
+        const isCustom = !!v && !colorMenu.querySelector(`button.sw[data-k="${inp.dataset.k}"][data-c="${v}"]`);
+        lab.classList.toggle('sel', isCustom);
+        lab.style.setProperty('--cur', isCustom ? v : 'transparent');
+        inp.value = (/^#[0-9A-F]{6}$/.test(v) ? v : (inp.dataset.k === 'bg' ? '#D9BA7A' : '#1C1B18')).toLowerCase();
+      });
+    };
+    colorMenu.onmousedown = e => { if (e.target.closest('button')) e.preventDefault(); };   // yazı kutusundan odak kaçmasın
+    colorMenu.onclick = e => {
+      const b = e.target.closest('button.sw'); if (!b) return;
+      opts.onChange({ [b.dataset.k]: b.dataset.c || null }); mark();
+    };
+    colorMenu.querySelectorAll('input[type=color]').forEach(inp => {
+      let t;
+      inp.addEventListener('mousedown', () => { busy = true; });
+      inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { opts.onChange({ [inp.dataset.k]: inp.value }); mark(); }, 60); });
+      inp.addEventListener('change', () => { clearTimeout(t); opts.onChange({ [inp.dataset.k]: inp.value }); mark(); busy = false; lastInside = Date.now(); });
+      inp.addEventListener('blur', () => { busy = false; });
+    });
+    mark();
+    const r = anchor.getBoundingClientRect();
+    place(colorMenu, r.left, r.bottom + 6);
+    if (colorMenu.getBoundingClientRect().bottom > innerHeight - 8) place(colorMenu, r.left, r.top - colorMenu.offsetHeight - 6);
+  }
+
+  // Bir notun (ya da yazma kutusunun) görünüm hedefi
+  function noteStyleTarget(note, el) {
+    const ed = () => (editing && editing.note === note ? editing : null);
+    return {
+      owner: note,
+      input: () => { const e = ed(); return e ? e.ta : null; },
+      refocus: () => { const e = ed(); if (e && e.ta.isConnected) e.ta.focus(); },
+      finish: () => { const e = ed(); if (e && e.ta.isConnected) e.ta.onblur(); },
+      get: () => styleOf(note),
+      set: patch => { setNoteStyle(note, el, patch); const e = ed(); if (e && e.bar) e.bar.refresh(); },
+      preview: p => { if (el.isConnected) KenarRender.applyNoteVars(el, p ? { ...note, ...p } : note, themeCard()); }
+    };
+  }
+  function openStyleFont(anchor, target) {
+    openFontPicker(anchor, {
+      withDefault: true, presets: true, current: target.get().font || '',
+      owner: target.owner, refocus: target.refocus, finish: target.finish, input: target.input(),
+      onPreview: spec => target.preview(spec === null ? null : { font: spec || undefined }),
+      onPick: spec => { target.preview(null); target.set({ font: spec || null }); },
+      onCancel: () => target.preview(null)
+    });
+  }
+  function openStyleColor(anchor, target) {
+    openColorPicker(anchor, {
+      owner: target.owner, refocus: target.refocus, finish: target.finish, input: target.input(),
+      get: target.get, onChange: patch => target.set(patch)
+    });
+  }
+  // Yazarken görünen küçük çubuk: [Aa yazı tipi ▾] [● Renk ▾]
+  function makeStyleBar(target) {
+    const bar = document.createElement('div'); bar.className = 'style-bar';
+    bar.innerHTML = `<button type="button" class="sb-btn sb-font" title="Bu notun yazı tipi">${Icons.svg('type')}<span class="nm"></span>${Icons.svg('chev', 'chev')}</button>` +
+      `<button type="button" class="sb-btn sb-color" title="Not rengi ve yazı rengi"><i class="dot"></i><span>Renk</span>${Icons.svg('chev', 'chev')}</button>`;
+    bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });   // yazı kutusundan odak kaçmasın
+    bar.refresh = () => {
+      const st = target.get(), nm = bar.querySelector('.nm'), dot = bar.querySelector('.dot');
+      nm.textContent = st.font ? KenarRender.fontLabel(st.font) : 'Varsayılan yazı';
+      nm.style.fontFamily = st.font ? KenarRender.fontCss(st.font) : '';
+      dot.classList.toggle('none', !st.bg);
+      dot.style.background = st.bg || '';
+      dot.style.boxShadow = st.ink ? `inset 0 0 0 3px ${st.bg || 'transparent'}, inset 0 0 0 9px ${st.ink}` : '';
+    };
+    bar.querySelector('.sb-font').onclick = e => openStyleFont(e.currentTarget, target);
+    bar.querySelector('.sb-color').onclick = e => openStyleColor(e.currentTarget, target);
+    bar.refresh();
+    return bar;
+  }
+
+  // yazma kutusunun görünümü: yeni not bu yazı tipi ve renkle oluşur
+  const composerBox = $('pTools'), composerOwner = { composer: true };
+  let composerStyle = {};
+  const composerTarget = {
+    owner: composerOwner,
+    input: () => composer,
+    refocus: () => composer.focus(),
+    finish: null,
+    get: () => styleOf(composerStyle),
+    set: patch => { patchStyle(composerStyle, patch); applyComposerStyle(); },
+    preview: p => KenarRender.applyNoteVars(composerBox, p ? { ...composerStyle, ...p } : composerStyle, themeCard())
+  };
+  const composerBar = makeStyleBar(composerTarget);
+  composerBar.querySelector('.sb-font').title = 'Yeni notun yazı tipi';
+  composerBox.appendChild(composerBar);
+  function applyComposerStyle() {
+    KenarRender.applyNoteVars(composerBox, composerStyle, themeCard());
+    composerBar.refresh(); syncComposerBar();
+  }
+  function syncComposerBar() {
+    composerBox.classList.toggle('active', document.activeElement === composer || !!composer.value || hasStyle(composerStyle)
+      || !!(stylePop && stylePop.owner === composerOwner));
+  }
+  composer.addEventListener('focus', syncComposerBar);
+  composer.addEventListener('blur', () => setTimeout(syncComposerBar, 0));
+  composer.addEventListener('input', syncComposerBar);
+  function takeComposerStyle() { const st = { ...composerStyle }; composerStyle = {}; applyComposerStyle(); return st; }
+
+  // ayarlardaki yazı tipi düğmeleri (not yazısı / yapışkan not)
+  function openSettingsFont(anchor, which) {
+    const key = which + 'Family';
+    openFontPicker(anchor, {
+      withDefault: false, presets: true, current: fonts()[key],
+      onPreview: spec => { if (which === 'panel') KenarRender.applyFont(document, spec === null ? fonts().panelFamily : spec, fonts().panelSize); },
+      onPick: spec => changeFont({ [key]: spec }),
+      onCancel: () => KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize)
+    });
+  }
+
   // ---------- yazma kutusu: yaz, Enter → not ----------
   function growComposer() { composer.style.height = 'auto'; composer.style.height = Math.min(160, composer.scrollHeight) + 'px'; }
   composer.addEventListener('input', growComposer);
   composer.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submitComposer(); }
-    else if (e.key === 'Escape') { if (composer.value) { e.stopPropagation(); composer.value = ''; growComposer(); } else composer.blur(); }   // boşken Esc paneli kapatır
+    else if (e.key === 'Escape') {
+      if (overlayOpen()) { e.stopPropagation(); hideMenus(); }                        // önce açık seçici kapanır
+      else if (composer.value) { e.stopPropagation(); composer.value = ''; growComposer(); syncComposerBar(); }
+      else composer.blur();                                                              // boşken Esc paneli kapatır
+    }
   });
   function submitComposer() {
     const text = composer.value.replace(/\s+$/, '').replace(/^\s*\n/, '');
     if (!text.trim()) return;
     const tab = tabById(state.active); if (!tab) return;
-    addNote(tab, text);
-    composer.value = ''; growComposer();
+    addNote(tab, text, false, takeComposerStyle());
+    composer.value = ''; growComposer(); syncComposerBar();
     notesEl.scrollTop = 0;
   }
   $('newTask').onclick = () => {
     const t = tabById(state.active); if (!t) return;
     const v = composer.value.trim();
     if (v) {
-      addNote(t, v.split('\n').map(l => l.trim()).filter(Boolean).map(l => (TASK_RE.test(l) ? l : '[ ] ' + l)).join('\n'));
-      composer.value = ''; growComposer();
-    } else addNote(t, '[ ] ', true);
+      addNote(t, v.split('\n').map(l => l.trim()).filter(Boolean).map(l => (TASK_RE.test(l) ? l : '[ ] ' + l)).join('\n'), false, takeComposerStyle());
+      composer.value = ''; growComposer(); syncComposerBar();
+    } else addNote(t, '[ ] ', true, takeComposerStyle());
   };
   $('newImage').onclick = () => { const t = tabById(state.active); if (t) pasteFromClipboard(null, t, null); };
 
@@ -751,7 +1036,7 @@
   }
   searchInput.addEventListener('input', () => setSearch(searchInput.value));
   searchInput.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { if (searchInput.value) { e.stopPropagation(); searchInput.value = ''; setSearch(''); } else searchInput.blur(); }
+    if (e.key === 'Escape') { if (overlayOpen()) { e.stopPropagation(); hideMenus(); } else if (searchInput.value) { e.stopPropagation(); searchInput.value = ''; setSearch(''); } else searchInput.blur(); }
   });
   $('searchClear').onclick = e => { e.preventDefault(); searchInput.value = ''; setSearch(''); searchInput.focus(); };
   function openSearch() {
@@ -784,6 +1069,9 @@
   function hideMenus() {
     MENUS.forEach(m => m.classList.remove('show'));
     document.querySelectorAll('.note-actions.keep').forEach(a => a.classList.remove('keep'));
+    if (fontPick) { const fp = fontPick; fontPick = null; if (fp.onCancel) fp.onCancel(); }
+    colorPick = null;
+    closeStylePop();
   }
 
   function openTabMenu(id, x, y) {
@@ -905,12 +1193,31 @@
   $('settingsBtn').onclick = () => (panelOpen && view === 'settings' ? closeSettings() : openSettings());
   $('backBtn').onclick = closeSettings;
 
-  const theme = () => (['night', 'light', 'system'].includes(settings.theme) ? settings.theme : (settings.theme === 'paper' ? 'light' : 'night'));
+  const theme = () => (['night', 'light', 'system', 'custom'].includes(settings.theme) ? settings.theme : (settings.theme === 'paper' ? 'light' : 'night'));
   const darkMq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
+  const CT_DEFAULT = KenarRender.THEME_PRESETS['Grafit'];
+  const customTheme = () => ({ ...CT_DEFAULT, ...(settings.customTheme || {}) });
+  let themeInline = [], themeSig = '';
   function applyTheme() {
-    const t = theme() === 'system' ? (darkMq && !darkMq.matches ? 'light' : 'night') : theme();
-    body.classList.toggle('theme-light', t === 'light');
-    body.classList.toggle('theme-night', t === 'night');
+    const sig = theme() + JSON.stringify(theme() === 'custom' ? customTheme() : '') + (darkMq && darkMq.matches);
+    if (sig === themeSig) return;
+    themeSig = sig;
+    themeInline.forEach(k => body.style.removeProperty(k)); themeInline = [];
+    if (theme() === 'custom') {
+      // özel tema: seçilen 4 renkten bütün renkler (yazılar okunaklı kalacak şekilde) türetilir
+      const { vars, dark } = KenarRender.themeVars(customTheme());
+      body.classList.toggle('theme-light', !dark); body.classList.toggle('theme-night', dark);
+      body.classList.add('theme-custom');
+      for (const [k, v] of Object.entries(vars)) { body.style.setProperty(k, v); themeInline.push(k); }
+    } else {
+      body.classList.remove('theme-custom');
+      const t = theme() === 'system' ? (darkMq && !darkMq.matches ? 'light' : 'night') : theme();
+      body.classList.toggle('theme-light', t === 'light');
+      body.classList.toggle('theme-night', t === 'night');
+    }
+    // yalnız yazı rengi seçilmiş notlar temanın kart rengine göre ayarlanır
+    if (hasStyle(composerStyle)) KenarRender.applyNoteVars(composerBox, composerStyle, themeCard());
+    if (panelOpen && view === 'notes' && !editing) refreshNotes();
   }
   if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => { if (theme() === 'system') applyTheme(); });
   const fonts = () => ({ ...KenarRender.FONT_DEFAULTS, ...(settings.fonts || {}) });
@@ -928,6 +1235,7 @@
     const sec = SECTIONS.find(s => s[0] === section) || SECTIONS[0];
     $('setTitle').textContent = sec[1];
     $('setBody').innerHTML = ({ look: setLook, behavior: setBehavior, team: setTeam, claude: setClaude, about: setAbout })[sec[0]]();
+    $('setBody').querySelectorAll('[data-fontpick] .nm').forEach(n => { n.style.fontFamily = KenarRender.fontCss(fonts()[n.parentElement.dataset.fontpick + 'Family']); });
   }
 
   const yes = v => (v ? 'true' : 'false');
@@ -941,22 +1249,39 @@
     const f = fonts()[which + 'Family'];
     return Object.entries(KenarRender.FONTS).map(([k, v]) => `<option value="${k}"${k === f ? ' selected' : ''}>${esc(v.name)}</option>`).join('');
   }
+  function customThemeHtml() {
+    const ct = customTheme();
+    const row = (k, label) => `<div class="set-row"><span>${label}</span><label class="ct-sw" style="background:${ct[k]}" title="${label}: değiştirmek için tıkla"><input type="color" data-ct="${k}" value="${ct[k].toLowerCase()}" aria-label="${label}"></label></div>`;
+    const presets = Object.entries(KenarRender.THEME_PRESETS).map(([n, p]) =>
+      `<button class="ct-preset" data-ctpreset="${esc(n)}" aria-pressed="${yes(['bg', 'side', 'card', 'accent'].every(k => p[k] === ct[k]))}"><span class="pv"><i style="background:${p.bg}"></i><i style="background:${p.card}"></i><i style="background:${p.accent}"></i></span>${esc(n)}</button>`).join('');
+    const low = KenarRender.themeVars(ct).minContrast < 4.5;
+    return `<section class="set-sec"><h2>ÖZEL TEMA</h2>
+        ${row('bg', 'Arka plan')}${row('side', 'Kenar sütunu')}${row('card', 'Not kartı')}${row('accent', 'Vurgu rengi')}
+        <p class="hint ct-warn"${low ? '' : ' hidden'}>Bu renklerde yazılar zor okunabilir. Arka planı, kenar sütununu ve not kartını birbirine daha yakın (hepsi koyu ya da hepsi açık) seçmeyi dene.</p>
+        <div class="ct-presets">${presets}</div>
+        <p class="hint">Yazı renkleri seçtiğin renklere göre kendiliğinden ayarlanır.</p></section>`;
+  }
   function setLook() {
     const s = settings;
-    const tiles = [['night', 'Gece', ['#1E222B', '#2C323E']], ['light', 'Açık', ['#EFEAE1', '#FFFFFF']], ['system', 'Sistem', null]].map(([k, n, c]) =>
+    const ct = customTheme();
+    const tiles = [['night', 'Gece', ['#1E222B', '#2C323E', '#2C323E']], ['light', 'Açık', ['#EFEAE1', '#FFFFFF', '#FFFFFF']], ['system', 'Sistem', null],
+      ['custom', 'Özel', [ct.bg, ct.side, ct.card, ct.accent]]].map(([k, n, c]) =>
       `<button class="tile" data-theme="${k}" aria-pressed="${yes(theme() === k)}">` +
-      (c ? `<span class="pv" style="background:${c[0]}"><i style="background:${c[1]}"></i><i style="background:${c[1]}"></i></span>`
+      (c ? `<span class="pv" style="background:${c[0]}"><i style="background:${c[1]}"></i><i style="background:${c[2]}${c[3] ? `;box-shadow:inset 0 -5px 0 ${c[3]}` : ''}"></i></span>`
          : '<span class="pv split"><i style="background:#1E222B"></i><i style="background:#EFEAE1"></i></span>') +
       `<span>${n}</span></button>`).join('');
+    const fontBtn = (which, label) => `<button class="select fontpick" data-fontpick="${which}" aria-label="${label}"><span class="nm">${esc(KenarRender.fontLabel(fonts()[which + 'Family']))}</span>${Icons.svg('chev', 'chev')}</button>`;
     const disp = (s.displays || []).map(d =>
       `<button data-display="${d.id}" aria-pressed="${yes(d.current)}" title="${d.w}×${d.h}${d.primary ? ' (birincil)' : ''}">${d.index}</button>`).join('');
     const edge = (k, label, ic) => `<button data-edge="${k}" aria-pressed="${yes(s.mode === k)}">${Icons.svg(ic)}${label}</button>`;
     return `<section class="set-sec"><h2>TEMA</h2><div class="tiles">${tiles}</div></section>
+      ${theme() === 'custom' ? customThemeHtml() : ''}
       <section class="set-sec"><h2>NOT YAZISI</h2>
-        <div class="set-row"><span>Yazı tipi</span><select class="select" data-font="panel" aria-label="Not yazı tipi">${fontOptions('panel')}</select></div>
-        <div class="set-row"><span>Boyut</span>${stepperHtml('panel')}</div></section>
+        <div class="set-row"><span>Yazı tipi</span>${fontBtn('panel', 'Not yazı tipi')}</div>
+        <div class="set-row"><span>Boyut</span>${stepperHtml('panel')}</div>
+        <p class="hint">Listede bilgisayarındaki bütün yazı tipleri var. Tek bir notun yazı tipini ve rengini, notu yazarken altında çıkan çubuktan değiştirebilirsin.</p></section>
       <section class="set-sec"><h2>YAPIŞKAN NOT</h2>
-        <div class="set-row"><span>Yazı tipi</span><select class="select" data-font="sticky" aria-label="Yapışkan not yazı tipi">${fontOptions('sticky')}</select></div>
+        <div class="set-row"><span>Yazı tipi</span>${fontBtn('sticky', 'Yapışkan not yazı tipi')}</div>
         <div class="set-row"><span>Boyut</span>${stepperHtml('sticky')}</div></section>
       <section class="set-sec"><h2>KONUM</h2>
         <div class="seg3">${edge('left', 'Sol', 'edgeL')}${edge('right', 'Sağ', 'edgeR')}${edge('top', 'Üst', 'edgeT')}</div>
@@ -1040,7 +1365,18 @@
     if (d.up === 'install') { api.installUpdate(); return; }
     if (d.up === 'check') { api.checkUpdates(); toast('Güncellemeler denetleniyor…'); return; }
     if (d.co) { companyAction(d.co); return; }
-    if (d.theme) { settings.theme = d.theme; applyTheme(); api.setSetting('theme', d.theme); renderSettings(); return; }
+    if (d.fontpick) { openSettingsFont(t, d.fontpick); return; }
+    if (d.ctpreset) {
+      const p = KenarRender.THEME_PRESETS[d.ctpreset]; if (!p) return;
+      settings.customTheme = { ...p }; api.setSetting('customTheme', settings.customTheme); applyTheme(); renderSettings(); return;
+    }
+    if (d.theme) {
+      if (d.theme === 'custom' && !settings.customTheme) {   // ilk kez: o anki temaya yakın bir başlangıç
+        settings.customTheme = { ...(body.classList.contains('theme-light') ? KenarRender.THEME_PRESETS['Kum'] : CT_DEFAULT) };
+        api.setSetting('customTheme', settings.customTheme);
+      }
+      settings.theme = d.theme; applyTheme(); api.setSetting('theme', d.theme); renderSettings(); return;
+    }
     if (d.step) {
       const [w, n] = d.step.split(':'), key = w + 'Size';
       changeFont({ [key]: Math.max(10, Math.min(28, fonts()[key] + Number(n))) }); return;
@@ -1057,9 +1393,22 @@
     if (d.act) api.action(d.act);
   });
   $('setBody').addEventListener('change', e => {
+    const ci = e.target.closest('input[data-ct]');
+    if (ci) { busy = false; lastInside = Date.now(); clearTimeout(ctSaveT); api.setSetting('customTheme', settings.customTheme); renderSettings(); return; }
     const s = e.target.closest('select[data-font]'); if (!s) return;
     changeFont({ [s.dataset.font + 'Family']: s.value });
   });
+  // özel tema renkleri: seçerken canlı uygula, kısa bir aradan sonra kaydet
+  let ctSaveT;
+  $('setBody').addEventListener('input', e => {
+    const inp = e.target.closest('input[data-ct]'); if (!inp) return;
+    settings.customTheme = { ...customTheme(), [inp.dataset.ct]: inp.value.toUpperCase() };
+    inp.parentElement.style.background = inp.value;
+    applyTheme();
+    const w = $('setBody').querySelector('.ct-warn'); if (w) w.hidden = KenarRender.themeVars(customTheme()).minContrast >= 4.5;
+    clearTimeout(ctSaveT); ctSaveT = setTimeout(() => api.setSetting('customTheme', settings.customTheme), 300);
+  });
+  $('setBody').addEventListener('mousedown', e => { if (e.target.closest('input[data-ct]')) busy = true; });
 
   // ---------- şirket / kişisel sayfa ----------
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -1351,7 +1700,8 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   });
   document.addEventListener('mousedown', e => {
-    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('.note-actions')) hideMenus();
+    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('.note-actions')
+        && !e.target.closest('.style-bar') && !e.target.closest('[data-fontpick]')) hideMenus();
   });
 
   // ---------- ana süreçten gelenler ----------
@@ -1417,7 +1767,7 @@
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     applyTheme();
     applyGameBtn();
-    if (panelOpen && view === 'settings') renderSettings();
+    if (panelOpen && view === 'settings' && !busy) renderSettings();   // renk penceresi açıkken çizme
     else if (panelOpen) $('pPin').classList.toggle('on', pinned);
   });
   api.onLayout(l => { layout = l; refreshLayout(); });

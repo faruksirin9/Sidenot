@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('api', {
   onData: cb => on('data:updated', cb),
 
   getSettings: () => ipcRenderer.invoke('settings:get'),
+  listFonts: fresh => ipcRenderer.invoke('fonts:list', !!fresh),
   setSetting: (k, v) => ipcRenderer.send('settings:set', k, v),
   onSettings: cb => on('settings', cb),
   onToast: cb => on('toast', cb),

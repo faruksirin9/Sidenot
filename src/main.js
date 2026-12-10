@@ -8,6 +8,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const http = require('http');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const notesOps = require('./ops');
 const { CompanySync, parseConnection, connectionCode, newTeamKey } = require('./company');
 
@@ -54,6 +55,10 @@ function start() {
   };
   const FONT_KEYS = ['ui', 'print', 'ink', 'georgia', 'bahn', 'mono'];
   const clampSize = v => Math.max(10, Math.min(28, Math.round(Number(v) * 2) / 2));
+  // yazı tipi: hazır anahtar ya da bilgisayarda kurulu bir yazı tipinin adı
+  const BAD_FONT_CHARS = /[\u0000-\u001f"'\;{}<>]/g;
+  const validFont = v => FONT_KEYS.includes(v) || (typeof v === 'string' && v.trim().length > 0 && v.length <= 80 && !new RegExp(BAD_FONT_CHARS.source).test(v));
+  const HEX = c => (/^#[0-9a-f]{6}$/i.test(String(c || '')) ? String(c).toUpperCase() : null);
   const IMG_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
   const IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
 
@@ -299,7 +304,7 @@ function start() {
     const wa = screen.getDisplayNearestPoint(pt).workArea;
     const w = 540, h = 240;
     const bounds = { x: Math.round(wa.x + (wa.width - w) / 2), y: Math.round(wa.y + wa.height * 0.25), width: w, height: h };
-    const open = () => { quick.setBounds(bounds); quick.show(); quick.focus(); quick.webContents.send('quick:open', data, normTheme(settings.theme)); };
+    const open = () => { quick.setBounds(bounds); quick.show(); quick.focus(); quick.webContents.send('quick:open', data, normTheme(settings.theme), settings.customTheme || null); };
     if (quick && !quick.isDestroyed()) return open();
     quick = new BrowserWindow({
       ...bounds, frame: false, transparent: true, backgroundColor: '#00000000',
@@ -908,16 +913,66 @@ function start() {
 
   // ---------- ayarlar ve eylemler ----------
   // Tema: gece (koyu), açık, sistem (Windows'un açık/koyu ayarını izler). Eski adlar: dark → gece, paper → açık
+  // ---------- bilgisayardaki yazı tipleri ----------
+  // Windows'un yazı tipi listesi (GDI+): kişiye özel kurulanlar da gelir. Sonuç bir gün önbellekte tutulur.
+  const FONT_CACHE_MS = 24 * 3600e3;
+  let fontList = null, fontJob = null, fontsRefreshed = false;
+  const fontsCacheFile = () => path.join(userDir, 'fonts-cache.json');
+  function cleanFontList(arr) {
+    const seen = new Set(), out = [];
+    for (const raw of arr || []) {
+      const n = String(raw || '').replace(/\uFEFF/g, '').replace(BAD_FONT_CHARS, '').trim().slice(0, 80);
+      if (!n || n.startsWith('@')) continue;
+      const k = n.toLocaleLowerCase('tr');
+      if (seen.has(k)) continue;
+      seen.add(k); out.push(n);
+    }
+    return out.sort((a, b) => a.localeCompare(b, 'tr', { sensitivity: 'base' }));
+  }
+  function readSystemFonts() {
+    if (process.platform !== 'win32') return Promise.resolve([]);
+    const ps = '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false; Add-Type -AssemblyName System.Drawing; ' +
+      '(New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }';
+    return new Promise(resolve => {
+      try {
+        execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps],
+          { windowsHide: true, timeout: 20000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' },
+          (err, out) => resolve(err || !out ? [] : cleanFontList(String(out).replace(/\uFEFF/g, '').split(/\r?\n/))));
+      } catch { resolve([]); }
+    });
+  }
+  // fresh: bu açılışta henüz yenilenmediyse Windows'tan yeniden oku (yeni kurulan yazı tipleri gelsin)
+  function systemFonts(fresh) {
+    if (!fontList) {
+      const c = readJSON(fontsCacheFile(), null);
+      if (c && Array.isArray(c.list) && c.list.length) fontList = { at: Number(c.at) || 0, list: cleanFontList(c.list) };
+    }
+    const refresh = () => fontJob || (fontJob = readSystemFonts().then(list => {
+      fontJob = null;
+      if (list.length) { fontList = { at: Date.now(), list }; try { writeJSONAtomic(fontsCacheFile(), fontList); } catch {} }
+      return (fontList && fontList.list) || [];
+    }));
+    if (fresh && !fontsRefreshed) { fontsRefreshed = true; return refresh(); }
+    if (fontList && fontList.list.length) {
+      if (Date.now() - fontList.at >= FONT_CACHE_MS) refresh();
+      return Promise.resolve(fontList.list);
+    }
+    fontsRefreshed = true;
+    return refresh();
+  }
+
   function normTheme(v) {
     if (v === 'night' || v === 'dark') return 'night';
     if (v === 'light' || v === 'paper') return 'light';
     if (v === 'system') return 'system';
+    if (v === 'custom') return 'custom';
     return 'night';
   }
   function publicSettings() {
     return {
       panelPinned: settings.panelPinned !== false,
       theme: normTheme(settings.theme),
+      customTheme: settings.customTheme || null,
       gameMode: !!settings.gameMode,
       fonts: { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) },
       autoHide: settings.autoHide,
@@ -948,14 +1003,19 @@ function start() {
       settings.gameMode = !!value; saveSettings(); rebuildTray(); pushSettings(); return;
     } else if (key === 'theme') {
       settings.theme = normTheme(value); saveSettings(); pushSettings(); return;
+    } else if (key === 'customTheme') {
+      // özel tema: 4 renk (arka plan, kenar sütunu, not kartı, vurgu); geçersiz değerler yok sayılır
+      const cur = settings.customTheme || {}, v = value || {}, next = {};
+      for (const k of ['bg', 'side', 'card', 'accent']) { const h = HEX(v[k]) || HEX(cur[k]); if (h) next[k] = h; }
+      settings.customTheme = next; saveSettings(); pushSettings(); return;
     } else if (key === 'claudeAccess') {
       setClaudeAccess(!!value); return;
     } else if (key === 'fonts') {
       // sadece bilinen alanlar ve makul değerler kabul edilir
       const f = { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) };
       const v = value || {};
-      if (FONT_KEYS.includes(v.panelFamily)) f.panelFamily = v.panelFamily;
-      if (FONT_KEYS.includes(v.stickyFamily)) f.stickyFamily = v.stickyFamily;
+      if (validFont(v.panelFamily)) f.panelFamily = v.panelFamily.trim();
+      if (validFont(v.stickyFamily)) f.stickyFamily = v.stickyFamily.trim();
       if (v.panelSize !== undefined && isFinite(v.panelSize)) f.panelSize = clampSize(v.panelSize);
       if (v.stickySize !== undefined && isFinite(v.stickySize)) f.stickySize = clampSize(v.stickySize);
       settings.fonts = f; saveSettings(); pushSettings(); return;
@@ -1075,6 +1135,7 @@ function start() {
   });
   ipcMain.on('ref:open', (e, src) => openRef({ src }));
   ipcMain.handle('settings:get', () => publicSettings());
+  ipcMain.handle('fonts:list', (e, fresh) => systemFonts(!!fresh));
   ipcMain.on('settings:set', (e, k, v) => setSetting(k, v));
   ipcMain.handle('layout:get', () => computeLayout());
   ipcMain.on('action', (e, name) => doAction(name));

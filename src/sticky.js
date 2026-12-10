@@ -39,9 +39,14 @@
     document.body.classList.toggle('missing', !f);
     if (!f) return;
     const { note, tab } = f;
-    const col = KenarRender.tone(tab.color);
+    // notun kendi rengi ve yazı tipi varsa onlar, yoksa sekmenin rengi ve yapışkan not yazı tipi
+    const col = KenarRender.hex6(note.bg) || KenarRender.tone(tab.color);
     document.body.style.background = col;
     document.body.classList.toggle('on-dark', KenarRender.isDark(col));
+    const ink = KenarRender.hex6(note.ink);
+    document.body.classList.toggle('inked', !!ink);
+    if (ink) document.body.style.setProperty('--ink', ink); else document.body.style.removeProperty('--ink');
+    applyNoteFont();
     document.title = (note.text.split('\n')[0] || tab.name).slice(0, 60);
     if (editingTa) return;
     content.innerHTML = '';
@@ -113,9 +118,13 @@
 
   // yazı tipi ve boyutu (⚙ menüsünden ya da buradaki A− / A+ ile; tüm yapışkan notlar ortak)
   let fonts = { ...KenarRender.FONT_DEFAULTS };
+  function applyNoteFont() {
+    const f = find();
+    KenarRender.applyFont(document, (f && f.note.font) || fonts.stickyFamily, fonts.stickySize);
+  }
   const applyFonts = s => {
     fonts = { ...KenarRender.FONT_DEFAULTS, ...((s && s.fonts) || {}) };
-    KenarRender.applyFont(document, fonts.stickyFamily, fonts.stickySize);
+    applyNoteFont();
     if (editingTa) { editingTa.style.height = 'auto'; editingTa.style.height = editingTa.scrollHeight + 'px'; }
   };
   applyFonts(null);
