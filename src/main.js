@@ -21,9 +21,27 @@ protocol.registerSchemesAsPrivileged([
 app.setPath('userData', path.join(app.getPath('appData'), 'KenarNotlari'));
 app.setAppUserModelId('com.kenarnotlari.app');
 
+// ---------- açılış günlüğü ----------
+// Windows açılışında başladı mı, kapanırken ne oldu, hata var mı: %APPDATA%\KenarNotlari\startup.log (son 200 satır)
+const START_LOG = path.join(app.getPath('userData'), 'startup.log');
+const LOGIN_ARG = '--sidenote-login';   // Windows açılış kaydına eklenir; böylece açılışta başladığı anlaşılır
+function startLog(msg) {
+  try {
+    let lines = [];
+    try { lines = fs.readFileSync(START_LOG, 'utf8').split(/\r?\n/).filter(Boolean); } catch {}
+    lines.push(new Date().toISOString() + ' ' + String(msg).replace(/\s+/g, ' ').slice(0, 500));
+    fs.mkdirSync(path.dirname(START_LOG), { recursive: true });
+    fs.writeFileSync(START_LOG, lines.slice(-200).join('\n') + '\n');
+  } catch {}
+}
+process.on('uncaughtExceptionMonitor', e => startLog('HATA: ' + ((e && e.stack) || e)));
+const launchedAtLogin = process.argv.includes(LOGIN_ARG);
+
 if (!app.requestSingleInstanceLock()) {
+  startLog(`ikinci kopya açılmak istedi, kapatıldı (${launchedAtLogin ? 'Windows açılışı' : 'elle'})`);
   app.quit();
 } else {
+  startLog(`başladı · v${app.getVersion()} · ${launchedAtLogin ? 'Windows açılışında' : 'elle açıldı'} · ${process.execPath}`);
   start();
 }
 
@@ -817,6 +835,7 @@ function start() {
     });
     updater.on('update-downloaded', info => {
       update.state = 'ready'; update.version = (info && info.version) || update.version; update.percent = 100; updateChanged();
+      startLog(`güncelleme indi: v${update.version} (kapanınca ya da "Şimdi kur" ile kurulur)`);
       toDock('update:ready', update.version);
     });
     updater.on('error', e => {
@@ -841,6 +860,7 @@ function start() {
   function installUpdate() {
     if (!updater || update.state !== 'ready') return;
     // sessiz kur ve yeni sürümü aç; notlar ve pencere konumları before-quit'te kaydedilir
+    startLog(`güncelleme kuruluyor: v${update.version}`);
     setImmediate(() => { try { updater.quitAndInstall(true, true); } catch (e) { console.error(e); } });
   }
   ipcMain.on('update:check', () => checkUpdates(true));
@@ -905,18 +925,48 @@ function start() {
   const LOGIN_NAME = 'KenarNotlari';   // Windows'ta "Run" kaydının adı (eski sürümlerle aynı)
   function loginOpts() {
     return app.isPackaged
-      ? { name: LOGIN_NAME, path: process.execPath, args: [] }
-      : { name: LOGIN_NAME, path: process.execPath, args: [path.resolve(__dirname, '..')] };
+      ? { name: LOGIN_NAME, path: process.execPath, args: [LOGIN_ARG] }
+      : { name: LOGIN_NAME, path: process.execPath, args: [path.resolve(__dirname, '..'), LOGIN_ARG] };
   }
-  function isOpenAtLogin() {
+  // Windows'ta Electron'un "openAtLogin" değeri kayıtları yalnızca varsayılan adla (uygulama kimliği) arar;
+  // biz kendi adımızla yazdığımız için kaydı başlangıç listesinden (launchItems) buluyoruz.
+  function loginItem() {
     try {
       const s = app.getLoginItemSettings(loginOpts());
-      // Windows'ta Electron'un "openAtLogin" değeri kayıtları yalnızca varsayılan adla (uygulama kimliği) arar;
-      // biz kendi adımızla yazdığımız için kaydı başlangıç listesinden (launchItems) buluyoruz.
-      // Görev Yöneticisi'nden kapatılmışsa (enabled: false) açık sayılmaz.
-      if (Array.isArray(s.launchItems)) return s.launchItems.some(it => it && it.name === LOGIN_NAME && it.enabled !== false);
-      return !!s.openAtLogin;
-    } catch { return false; }
+      if (!Array.isArray(s.launchItems)) return s.openAtLogin ? { name: LOGIN_NAME, enabled: true, args: [] } : null;
+      return s.launchItems.find(it => it && it.name === LOGIN_NAME) || null;
+    } catch { return null; }
+  }
+  // Görev Yöneticisi'nden kapatılmışsa (enabled: false) açık sayılmaz
+  function isOpenAtLogin() { const it = loginItem(); return !!(it && it.enabled !== false); }
+  function describeLogin() {
+    const it = loginItem();
+    if (!it) return 'kayıt yok';
+    return `${it.enabled === false ? 'Görev Yöneticisi’nden KAPATILMIŞ' : 'açık'} · ${it.path || ''} ${(it.args || []).join(' ')}`;
+  }
+  function setOpenAtLogin(on) {
+    settings.openAtLogin = !!on; saveSettings();
+    try { app.setLoginItemSettings({ openAtLogin: !!on, ...loginOpts() }); }
+    catch (e) { startLog('açılış kaydı yazılamadı: ' + ((e && e.message) || e)); }
+    startLog(`Windows açılışında başlat ${on ? 'açıldı' : 'kapatıldı'} → ${describeLogin()}`);
+  }
+  // Her açılışta: kullanıcı açık istediyse kayıt yerinde ve doğru mu? Değilse onar (güncelleme, taşınma vb.)
+  function reconcileLogin() {
+    if (process.platform !== 'win32' || !app.isPackaged) return;
+    const it = loginItem();
+    if (settings.openAtLogin === undefined) {   // eski sürümden geçiş: kayıt varsa istek "açık" sayılır
+      settings.openAtLogin = !!(it && it.enabled !== false); saveSettings();
+    }
+    if (settings.openAtLogin) {
+      const want = String(process.execPath).toLowerCase();
+      const okPath = it && String(it.path || '').toLowerCase() === want;
+      const okArgs = it && (it.args || []).includes(LOGIN_ARG);
+      if (!it || !okPath || !okArgs) {
+        try { app.setLoginItemSettings({ openAtLogin: true, enabled: !(it && it.enabled === false), ...loginOpts() }); } catch {}
+        startLog(`açılış kaydı ${it ? 'güncellendi' : 'kayıptı, yeniden yazıldı'}`);
+      }
+    }
+    startLog('açılış kaydı: ' + describeLogin());
   }
 
   // ---------- ayarlar ve eylemler ----------
@@ -1006,7 +1056,7 @@ function start() {
 
   function setSetting(key, value) {
     if (key === 'openAtLogin') {
-      app.setLoginItemSettings({ openAtLogin: !!value, ...loginOpts() });
+      setOpenAtLogin(!!value);
     } else if (key === 'gameMode') {
       settings.gameMode = !!value; saveSettings(); rebuildTray(); pushSettings(); return;
     } else if (key === 'theme') {
@@ -1191,6 +1241,8 @@ function start() {
   app.whenReady().then(() => {
     settings = { ...DEFAULT_SETTINGS, ...readJSON(settingsFile, {}) };
     settings.pos = { ...DEFAULT_SETTINGS.pos, ...(settings.pos || {}) };
+    reconcileLogin();
+    try { require('electron').powerMonitor.on('shutdown', () => startLog('Windows kapanıyor / yeniden başlıyor')); } catch {}
     // ilk kurulum: varsayılan klasörde not dosyası yok (taşınmış/bulut klasörüne hiç dokunma)
     let firstRun = false; try { firstRun = !settings.dataDir && !fs.existsSync(notesFile()); } catch {}
     data = loadData();
@@ -1248,6 +1300,7 @@ function start() {
   });
 
   app.on('before-quit', () => {
+    if (!quitting) startLog('kapanıyor' + (update.state === 'ready' ? ` (indirilmiş güncelleme v${update.version} şimdi kurulacak)` : ''));
     try { for (const id of [...company.myLocks.keys()]) company.unlock(id); company.stop(); company.saveCache(); } catch {}
     clearTimeout(refSaveT); clearTimeout(stickySaveT);
     if (!quitting) {
