@@ -93,7 +93,8 @@
   let panelOpen = false, pinned = false, searching = false, dragging = false;
   let view = 'notes', section = 'look';   // panelde notlar mı, ayarlar mı (ve hangi bölüm)
   let inside = false, onRail = false, lastInside = 0, ignoring = null, menuTabId = null;
-  let editing = null;   // { note, tab, el } — o an metni düzenlenen not
+  let editing = null;   // { note, tab, el, ed, bar, lockId } — o an metni düzenlenen not
+  let missedRedraw = false;   // düzenlerken gelen değişiklikler: bitince çizilir
   let busy = false;     // dosya seçme penceresi açıkken panel kapanmasın
 
   const body = document.body, rail = $('rail'), panel = $('panel'), railTabs = $('railTabs'),
@@ -109,6 +110,8 @@
   const sendSave = (sp, st) => { if (sp === 'company') { if (api.companySave) api.companySave(st); } else api.saveData(st); };
   const save = () => { const sp = space, st = state; clearTimeout(saveTs[sp]); saveTs[sp] = setTimeout(() => sendSave(sp, st), 200); };
   const saveNow = () => { const sp = space; clearTimeout(saveTs[sp]); sendSave(sp, state); };
+  // belirli bir alanı hemen kaydet (yanıtı sonradan gelen işlemler için: o arada alan değişmiş olabilir)
+  const saveSpaceNow = sp => { clearTimeout(saveTs[sp]); sendSave(sp, spaces[sp]); };
   const baseName = p => String(p || '').split(/[\\/]/).pop();
   const imgSrc = name => window.api ? 'kref://img/' + encodeURIComponent(name) : (previewImgs[name] || '');
   // notta küçük kopya gösterilir; büyük pencerede orijinal açılır
@@ -201,8 +204,18 @@
 
   // input'a tıklanınca pencereyi odaklanabilir yap
   document.addEventListener('mousedown', e => {
-    const f = e.target.closest && e.target.closest('input:not([type=checkbox]),textarea');
-    if (f && !document.hasFocus()) api.focus().then(() => f.focus());
+    const f = e.target.closest && e.target.closest('input:not([type=checkbox]),textarea,.note-body.ed[contenteditable="true"]');
+    if (!f || document.hasFocus()) return;
+    if (f.classList.contains('ed') && (e.button !== 0 || KenarEditor.isControlClick(e))) return;   // onay kutusu, bağlantı: düzenlemeye geçmez
+    // pencere odak alınca imleç tıklanan yerde kalsın
+    const pt = f.classList.contains('ed') && document.caretRangeFromPoint ? document.caretRangeFromPoint(e.clientX, e.clientY) : null;
+    api.focus().then(() => {
+      if (f.classList.contains('ed')) {
+        if (document.activeElement !== f) f.focus({ preventScroll: true });
+        const s = getSelection();
+        if (pt && s && (s.isCollapsed || !f.contains(s.anchorNode))) { s.removeAllRanges(); s.addRange(pt); }
+      } else f.focus();
+    });
   }, true);
   async function focusEl(el) { if (!document.hasFocus()) await api.focus(); el && el.focus(); }
 
@@ -295,7 +308,7 @@
   function closePanel() {
     if (!panelOpen) return;
     const a = document.activeElement;
-    if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
+    if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable)) a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
     panelOpen = false; searching = false; searchInput.value = ''; view = 'notes';
     hideMenus(); closeModal();
     if (document.hasFocus()) api.release();
@@ -305,6 +318,7 @@
   // ---------- panel ----------
   const noteCountText = tab => (tab.notes.length ? tab.notes.length + ' not' : '');
   function renderPanel() {
+    if (editing) editing.finish();   // kartlar yeniden çizilecek: düzenleme kaydedilsin, kilit bırakılsın
     applyClasses();
     if (view === 'settings') { body.classList.remove('gated'); renderSettings(); return; }
     $('pPin').classList.toggle('on', pinned);
@@ -363,24 +377,25 @@
     return new Date(t).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
   }
 
+  // Not gövdesi: her zaman göründüğü gibi düzenlenir (tıklanan yere imleç, onay kutuları kutu olarak kalır)
   function renderBody(note, tab, el) {
-    return KenarRender.render(note, {
-      emptyHint: hasRefs(note) ? 'Açıklama ekle…' : null,
-      onEdit: pos => editNote(note, tab, el, pos == null ? null : pos),
-      onAddTask: (txt, pos) => {
-        if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
-        note.text = txt; note.t = Date.now(); save(); editNote(note, tab, el, pos);
-      },
-      onToggle: txt => {
-        if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor, birazdan tekrar dene'); renderPanel(); return; }
-        note.text = txt; save(); renderTabs();
-        const b = el.querySelector('.note-body'); if (b) b.replaceWith(renderBody(note, tab, el));
-        const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
-      },
+    const ed = KenarEditor.create({
+      text: note.text,
+      historyKey: (isCompany() ? 'c:' : 'p:') + note.id,
+      placeholder: hasRefs(note) ? 'Açıklama ekle…' : 'Yazmak için tıkla…',
+      readOnly: !!lockedBy(note),
+      onFocus: () => startEditing(note, tab, el, ed),
+      onBlur: () => finishEditing(note, tab, el, ed),
+      onChange: (txt, kind) => noteChanged(note, tab, el, txt, kind),
+      onBlocked: () => toast((lockedBy(note) || 'Biri') + ' bu notu düzenliyor, birazdan tekrar dene'),
+      onEscape: () => { if (overlayOpen()) { hideMenus(); return true; } return false; },
       openLink: url => api.openLink(url),
       copy: txt => copyText(txt)
     });
+    ed.el._ed = ed;
+    return ed.el;
   }
+  const editorOf = el => { const b = el && el.querySelector('.note-body.ed'); return b ? b._ed : null; };
 
   // ekip arkadaşına gönderilecek hazır mesaj: indirme bağlantısı + 3 adım + ekip kodu
   function inviteText() {
@@ -403,62 +418,89 @@
   // şirket notunda başkası düzenliyorsa onun adı
   const lockedBy = note => (isCompany() && companyLocks[note.id] ? companyLocks[note.id].name || 'Biri' : null);
 
-  // Şirket notu düzenlenmeden önce kilitlenir; başkası düzenliyorsa açılmaz
-  function editNote(note, tab, el, caretPos = null) {
-    if (!isCompany()) return editNoteNow(note, tab, el, caretPos, null);
-    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+  // Notun düzenlenmesi: imleç nota girince başlar, çıkınca biter.
+  // Ekip notu düzenlenirken kilitlenir; kilit gelene kadar yazılanlar bekletilir, başkası almışsa geri alınır.
+  function startEditing(note, tab, el, ed) {
+    if (editing && editing.note === note) return;             // seçiciden geri dönüş
+    if (editing) editing.finish();                            // başka not açık kalmışsa bitir
+    if (lockedBy(note)) { ed.blur(); toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    el.classList.add('editing');
+    const bar = makeStyleBar(noteStyleTarget(note, el));
+    ed.el.after(bar);
     const sp = space;
+    const e = editing = { note, tab, el, ed, bar, sp, lockId: null, pending: null, denied: false };
+    e.finish = () => finishEditing(note, tab, el, ed, true);
+    if (!isCompany()) return;
     api.companyLock(note.id).then(r => {
-      if (!r || r.error || !r.ok) { toast(((r && r.by) || 'Biri') + ' bu notu düzenliyor'); return; }
-      if (space !== sp || !el.isConnected) { api.companyUnlock(note.id); return; }
-      editNoteNow(note, tab, el, caretPos, note.id);
+      const ok = !!(r && !r.error && r.ok);
+      if (editing !== e) {                                    // bu arada düzenleme bitti
+        if (ok) {
+          if (e.pending != null) {
+            note.text = e.pending; note.t = Date.now();
+            if (!hasContent(note)) tab.notes = tab.notes.filter(n => n !== note);   // hepsi silinmişti
+            saveSpaceNow(sp);                                 // hemen: gelen eski veri üstüne yazmasın
+            if (space === sp) { renderTabs(); if (!editing && panelOpen) refreshNotes(); }
+          }
+          setTimeout(() => api.companyUnlock(note.id), 300);
+        } else if (e.pending != null) {                       // başkası almış: yazılanlar kaydedilemedi
+          toast(r && r.by ? r.by + ' bu notu düzenliyor, yazdıkların kaydedilmedi' : 'Not şu an düzenlenemiyor, yazdıkların kaydedilmedi', null, null, 5000);
+          if (space === sp && !editing && panelOpen) refreshNotes();
+        }
+        return;
+      }
+      if (!ok) {
+        e.denied = true; e.pending = null;
+        ed.setText(note.text);                                  // yazılanlar kaydedilmedi, son kayıtlı hâl
+        toast(r && r.by ? r.by + ' bu notu düzenliyor' : (r && (r.reason || r.error)) || 'Not şu an düzenlenemiyor');
+        e.finish();
+        return;
+      }
+      e.lockId = note.id;
+      if (e.pending != null) { note.text = e.pending; note.t = Date.now(); e.pending = null; save(); renderTabs(); }
     });
   }
-  function editNoteNow(note, tab, el, caretPos, lockId) {
-    const old = el.querySelector('.note-body'); if (!old) { if (lockId) api.companyUnlock(lockId); return; }
-    const ta = document.createElement('textarea');
-    ta.value = note.text; ta.placeholder = 'Bir şeyler yaz…  [ ] = yapılacak · ``` = kod bloğu'; ta.spellcheck = false;
-    const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
-    ta.oninput = () => { note.text = ta.value; note.t = Date.now(); grow(); save(); };
-    ta.onkeydown = e => {
-      // yapılacak satırında Enter → yeni [ ] satırı
-      if (e.key === 'Enter' && !e.shiftKey) {
-        const before = ta.value.slice(0, ta.selectionStart);
-        const cur = before.split('\n').pop();
-        if (TASK_RE.test(cur)) {
-          e.preventDefault();
-          if (/^\s*\[[ xX]\]\s*$/.test(cur)) { // boş madde → listeden çık
-            ta.value = before.slice(0, before.length - cur.length) + ta.value.slice(ta.selectionStart);
-          } else {
-            const pos = ta.selectionStart;
-            ta.value = ta.value.slice(0, pos) + '\n[ ] ' + ta.value.slice(pos);
-            ta.selectionStart = ta.selectionEnd = pos + 5;
-          }
-          ta.oninput();
-        }
-      }
-      if (e.key === 'Escape') { e.stopPropagation(); if (overlayOpen()) hideMenus(); else ta.blur(); }   // önce açık seçici kapanır
-    };
-    ta.onblur = () => {
-      if (stylePop && stylePop.owner === note) return;   // yazı tipi / renk seçiliyor: düzenleme sürsün
-      if (editing && editing.note === note) editing = null;
-      el.classList.remove('editing');
-      bar.remove();
-      if (lockId) setTimeout(() => api.companyUnlock(lockId), 300);   // kayıt gittikten sonra kilidi bırak
-      const cleaned = KenarRender.dropEmptyTasks(note.text);
-      if (cleaned !== note.text) { note.text = cleaned; save(); }
-      if (!hasContent(note)) { tab.notes = tab.notes.filter(n => n !== note); save(); renderPanel(); renderTabs(); return; }
-      ta.replaceWith(renderBody(note, tab, el)); renderTabs();
-      const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
-    };
-    old.replaceWith(ta); el.classList.add('editing');
-    const bar = makeStyleBar(noteStyleTarget(note, el));
-    ta.after(bar);
-    editing = { note, tab, el, ta, bar };
-    ta.focus();
-    requestAnimationFrame(() => { grow(); focusEl(ta).then(() => { const pos = caretPos == null ? ta.value.length : caretPos; ta.selectionStart = ta.selectionEnd = pos; }); });
+  function finishEditing(note, tab, el, ed, force) {
+    if (!force && stylePop && stylePop.owner === note) return;   // yazı tipi / renk seçiliyor: düzenleme sürsün
+    const e = editing;
+    if (!e || e.note !== note || e.finishing) return;
+    e.finishing = true;
+    if (ed.isFocused()) ed.blur();
+    if (!e.denied) ed.finalize();                              // boş maddeler, sondaki boş satırlar (kilit beklenirken de doğru yere yazılır)
+    editing = null;
+    el.classList.remove('editing');
+    e.bar.remove();
+    const waiting = e.sp === 'company' && !e.lockId && !e.denied;   // kilit yanıtı gelince kaydedilecek
+    const empty = !e.denied && !waiting && !hasContent(note);   // hepsi silindiyse not da silinir
+    if (empty) tab.notes = tab.notes.filter(n => n !== note);
+    if (!e.denied && !waiting) saveSpaceNow(e.sp);              // son yazılanlar bekletilmeden gitsin (gelen eski veri üstüne yazmasın)
+    if (e.lockId) setTimeout(() => api.companyUnlock(e.lockId), 300);   // kayıt gittikten sonra kilidi bırak
+    if (empty) { renderPanel(); renderTabs(); return; }
+    renderTabs();
+    const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
+    if (missedRedraw) { missedRedraw = false; setTimeout(() => { if (!editing && panelOpen) refreshNotes(); }, 0); }
   }
-
+  function noteChanged(note, tab, el, txt, kind) {
+    if (lockedBy(note)) return;
+    const e = editing && editing.note === note ? editing : null;
+    if (e && e.denied) return;
+    // ekip notu: kilit gelmeden yazılanlar bekler (işaretleme kilitsiz de olur)
+    if (isCompany() && e && !e.lockId) {
+      if (kind !== 'toggle') { e.pending = txt; return; }
+      if (e.pending != null) e.pending = txt;
+    }
+    note.text = txt;
+    if (kind !== 'toggle') note.t = Date.now();
+    // yazarken kayıt biraz bekletilir; tek seferlik değişiklikler (işaretleme, bitirme) hemen gider:
+    // düzenleme dışındayken gelen eski veri bekleyen değişikliğin üstüne yazmasın
+    if (kind === 'toggle' || kind === 'finalize' || !e) saveNow(); else save();
+    renderTabs();
+    const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
+  }
+  // notu düzenlemeye aç (yeni not, kod bloğu ekleme vb.)
+  function editNote(note, tab, el, caret) {
+    const ed = editorOf(el); if (!ed) return;
+    focusEl(ed.el).then(() => ed.focus(caret == null ? 'end' : caret));
+  }
 
   // ---------- not kartı ----------
   function fillMeta(meta, note) {
@@ -556,21 +598,10 @@
   }
 
   function addCodeBlock(note, tab, el) {
-    if (editing && editing.note === note) {
-      const ta = el.querySelector('textarea');
-      if (ta) {
-        const pos = ta.selectionStart, v = ta.value;
-        const pre = (pos > 0 && v[pos - 1] !== '\n') ? '\n' : '';
-        ta.value = v.slice(0, pos) + pre + '```\n\n```\n' + v.slice(pos);
-        ta.selectionStart = ta.selectionEnd = pos + pre.length + 4;
-        ta.oninput(); ta.focus(); return;
-      }
-    }
-    const base = note.text.replace(/\s+$/, '');
-    const prefix = base ? base + '\n' : '';
-    note.text = prefix + '```\n\n```';
-    note.t = Date.now(); save();
-    editNote(note, tab, el, prefix.length + 4);
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    const ed = editorOf(el); if (!ed) return;
+    if (editing && editing.note === note) { ed.insertCodeBlock(); return; }
+    focusEl(ed.el).then(() => { ed.focus(); ed.insertCodeBlock(); });   // en son imlecin olduğu yere
   }
 
 
@@ -776,9 +807,9 @@
     const ed = () => (editing && editing.note === note ? editing : null);
     return {
       owner: note,
-      input: () => { const e = ed(); return e ? e.ta : null; },
-      refocus: () => { const e = ed(); if (e && e.ta.isConnected) e.ta.focus(); },
-      finish: () => { const e = ed(); if (e && e.ta.isConnected) e.ta.onblur(); },
+      input: () => { const e = ed(); return e ? e.ed.el : null; },
+      refocus: () => { const e = ed(); if (e && e.ed.el.isConnected) e.ed.focus(); },
+      finish: () => { const e = ed(); if (e) e.finish(); },
       get: () => styleOf(note),
       set: patch => { setNoteStyle(note, el, patch); const e = ed(); if (e && e.bar) e.bar.refresh(); },
       preview: p => { if (el.isConnected) KenarRender.applyNoteVars(el, p ? { ...note, ...p } : note, themeCard()); }
@@ -1018,6 +1049,7 @@
 
   // ---------- arama ----------
   function renderSearch() {
+    if (editing) editing.finish();
     const q = searchInput.value.trim().toLocaleLowerCase('tr');
     notesEl.innerHTML = '';
     let hits = 0;
@@ -1418,8 +1450,7 @@
   }
   function setSpace(sp, silent) {
     if (sp === space) return;
-    const a = document.activeElement;
-    if (editing && a && a.tagName === 'TEXTAREA') a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
+    if (editing) editing.finish();   // düzenlenen not kaydedilsin, kilit bırakılsın
     hideMenus(); closeModal();
     space = sp; state = spaces[sp]; searching = false; searchInput.value = '';
     try { localStorage.setItem('sidenote-space', sp); } catch {}
@@ -1748,14 +1779,14 @@
     mergeState(d, spaces.personal);
     if (space !== 'personal') return;
     renderTabs();
-    if (panelOpen && !editing) refreshNotes();
+    if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
   if (api.onCompanyData) api.onCompanyData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
     mergeState(d, spaces.company);
     if (!isCompany()) return;
     renderTabs();
-    if (panelOpen && !editing) refreshNotes();
+    if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
   if (api.onCompanyStatus) api.onCompanyStatus(st => {
     const wasReady = companyReady();
@@ -1766,7 +1797,7 @@
   });
   if (api.onCompanyLocks) api.onCompanyLocks(l => {
     companyLocks = l || {};
-    if (isCompany() && panelOpen && !editing) refreshNotes();
+    if (isCompany() && panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
   if (api.onCompanyPresence) api.onCompanyPresence(list => { presence = Array.isArray(list) ? list : []; renderOnline(); });
   api.onSettings(s => {

@@ -4,7 +4,6 @@
   const $ = id => document.getElementById(id);
   const content = $('content');
   const SIZES = [5, 3, 2, 1];
-  const TASK_RE = KenarRender.TASK_RE;
 
   // tarayıcıda önizleme için yedek API
   const api = window.api || (() => {
@@ -18,7 +17,8 @@
     };
   })();
 
-  let noteId = null, data = null, editingTa = null, sendT = null;
+  let noteId = null, data = null, ed = null, sendT = null, missed = false;   // missed: yazarken gelen değişiklik
+  const editingNow = () => !!(ed && ed.isFocused());
 
   function find() {
     for (const t of (data && data.tabs) || []) { const n = (t.notes || []).find(x => x.id === noteId); if (n) return { note: n, tab: t }; }
@@ -42,22 +42,37 @@
     // notun kendi rengi ve yazı tipi varsa onlar, yoksa sekmenin rengi ve yapışkan not yazı tipi
     const col = KenarRender.hex6(note.bg) || KenarRender.tone(tab.color);
     document.body.style.background = col;
+    document.body.style.setProperty('--paper', col);
     document.body.classList.toggle('on-dark', KenarRender.isDark(col));
     const ink = KenarRender.hex6(note.ink);
     document.body.classList.toggle('inked', !!ink);
     if (ink) document.body.style.setProperty('--ink', ink); else document.body.style.removeProperty('--ink');
     applyNoteFont();
     document.title = (note.text.split('\n')[0] || tab.name).slice(0, 60);
-    if (editingTa) return;
+    if (editingNow()) return;
     content.innerHTML = '';
-    content.appendChild(KenarRender.render(note, {
-      emptyHint: 'Yazmak için tıkla…',
-      onEdit: pos => edit(pos),
-      onToggle: txt => { note.text = txt; push(note); },
-      onAddTask: (txt, pos) => { note.text = txt; push(note); edit(pos); },
+    // not her zaman göründüğü gibi düzenlenir: tıklanan yere imleç, onay kutuları kutu olarak kalır
+    ed = KenarEditor.create({
+      text: note.text,
+      historyKey: 's:' + note.id,
+      placeholder: 'Yazmak için tıkla…',
+      onChange: (txt, kind) => {
+        const f2 = find(); if (!f2) return;
+        f2.note.text = txt;
+        if (kind === 'toggle' && !editingNow()) { clearTimeout(sendT); api.stickyUpdate(noteId, { text: txt }); }   // tek tık: hemen
+        else push(f2.note);
+      },
+      onBlur: () => {
+        const f2 = find(); if (!f2) return;
+        f2.note.text = ed.finalize();
+        clearTimeout(sendT); api.stickyUpdate(noteId, { text: f2.note.text });
+        document.title = (f2.note.text.split('\n')[0] || f2.tab.name).slice(0, 60);
+        if (missed) { missed = false; setTimeout(render, 0); }   // yazarken gelenleri (resim vb.) şimdi çiz
+      },
       openLink: url => api.openLink(url),
       copy
-    }));
+    });
+    content.appendChild(ed.el);
     if (note.images && note.images.length) {
       const size = (note.size >= 0 && note.size < SIZES.length) ? note.size : 1;
       const grid = document.createElement('div');
@@ -74,43 +89,21 @@
     }
   }
 
-  function edit(caretPos) {
-    const f = find(); if (!f || editingTa) return;
-    const { note } = f;
-    content.innerHTML = '';
-    const ta = document.createElement('textarea');
-    ta.value = note.text; ta.spellcheck = false; ta.placeholder = 'Bir şeyler yaz…  [ ] = yapılacak · ``` = kod bloğu';
-    const grow = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
-    ta.oninput = () => { note.text = ta.value; grow(); push(note); };
-    ta.onkeydown = e => {
-      if (e.key === 'Escape') { e.preventDefault(); ta.blur(); return; }
-      if (e.key === 'Enter' && !e.shiftKey) {
-        const before = ta.value.slice(0, ta.selectionStart), cur = before.split('\n').pop();
-        if (TASK_RE.test(cur)) {
-          e.preventDefault();
-          if (/^\s*\[[ xX]\]\s*$/.test(cur)) ta.value = before.slice(0, before.length - cur.length) + ta.value.slice(ta.selectionStart);
-          else { const pos = ta.selectionStart; ta.value = ta.value.slice(0, pos) + '\n[ ] ' + ta.value.slice(pos); ta.selectionStart = ta.selectionEnd = pos + 5; }
-          ta.oninput();
-        }
-      }
-    };
-    ta.onblur = () => {
-      editingTa = null;
-      note.text = KenarRender.dropEmptyTasks(note.text);
-      clearTimeout(sendT); api.stickyUpdate(noteId, { text: note.text });
-      render();
-    };
-    editingTa = ta;
-    content.appendChild(ta);
-    grow(); ta.focus(); ta.selectionStart = ta.selectionEnd = (typeof caretPos === 'number' ? caretPos : ta.value.length);
-  }
+  // üstteki kalem düğmesi: yazmaya başla (imleç sona)
+  function edit() { if (ed) ed.focus('end'); }
+  // yazının altındaki boşluğa tıklamak da yazmaya geçirir (imleç sona)
+  content.addEventListener('mousedown', e => {
+    if (e.target !== content || e.button !== 0 || !ed) return;
+    e.preventDefault(); edit();
+  });
 
   api.onStickyInit(({ noteId: id, data: d }) => { noteId = id; data = d; render(); });
   api.onData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
     // düzenlerken gelen güncelleme, yazılan metni ezmesin
-    const mine = editingTa && find();
+    const mine = editingNow() && find();
     const keep = mine ? mine.note.text : null;
+    if (mine) missed = true;
     data = d;
     if (keep !== null) { const f = find(); if (f) f.note.text = keep; }
     render();
@@ -125,7 +118,6 @@
   const applyFonts = s => {
     fonts = { ...KenarRender.FONT_DEFAULTS, ...((s && s.fonts) || {}) };
     applyNoteFont();
-    if (editingTa) { editingTa.style.height = 'auto'; editingTa.style.height = editingTa.scrollHeight + 'px'; }
   };
   applyFonts(null);
   Promise.resolve(api.getSettings()).then(applyFonts).catch(() => {});

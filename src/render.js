@@ -1,130 +1,8 @@
-// Not metnini görünüme çevirir (dock ve yapışkan not ortak kullanır)
-//  - "[ ] madde" / "[x] madde"  → tıklanabilir yapılacak satırı
-//  - ``` ile başlayıp ``` ile biten satırlar → kopyala butonlu kod bloğu
-//  - `satır içi kod`
-//  - http(s) linkleri → tıklanınca tarayıcıda açılır
+// Notların ortak görünüm yardımcıları (panel, yapışkan not, hızlı not): yazı tipleri, renkler, tema, görev sayımı.
+// Notun kendisi editor.js ile çizilir ve düzenlenir.
 window.KenarRender = (() => {
   const TASK_RE = /^\s*\[([ xX])\]\s?(.*)$/;
   const FENCE_RE = /^\s*```(.*)$/;
-  const URL_RE = /https?:\/\/[^\s<>"'`]+[^\s<>"'`.,;:!?)\]]/g;
-
-  function linkify(text, opts, parent) {
-    let last = 0;
-    text.replace(URL_RE, (url, idx) => {
-      if (idx > last) parent.appendChild(document.createTextNode(text.slice(last, idx)));
-      const a = document.createElement('a');
-      a.className = 'link'; a.textContent = url; a.href = '#'; a.title = url + '\n(tarayıcıda aç)';
-      a.onclick = e => { e.preventDefault(); e.stopPropagation(); opts.openLink && opts.openLink(url); };
-      parent.appendChild(a);
-      last = idx + url.length;
-      return url;
-    });
-    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
-  }
-
-  function inline(text, opts) {
-    const frag = document.createDocumentFragment();
-    const parts = text.split(/(`[^`]+`)/g);
-    parts.forEach(p => {
-      if (/^`[^`]+`$/.test(p)) {
-        const c = document.createElement('code'); c.className = 'inline-code'; c.textContent = p.slice(1, -1);
-        c.title = 'Tıkla: kopyala';
-        c.onclick = e => { e.stopPropagation(); opts.copy && opts.copy(c.textContent); };
-        frag.appendChild(c);
-      } else if (p) linkify(p, opts, frag);
-    });
-    return frag;
-  }
-
-  function codeBlock(lang, content, opts) {
-    const box = document.createElement('div'); box.className = 'code-block';
-    const head = document.createElement('div'); head.className = 'code-head';
-    const lb = document.createElement('span'); lb.textContent = lang || 'kod';
-    const btn = document.createElement('button'); btn.textContent = 'Kopyala'; btn.title = 'Kodu panoya kopyala';
-    btn.onmousedown = e => e.preventDefault();
-    btn.onclick = e => { e.stopPropagation(); opts.copy && opts.copy(content); };
-    head.append(lb, btn);
-    const pre = document.createElement('pre'); const code = document.createElement('code');
-    code.textContent = content; pre.appendChild(code);
-    box.append(head, pre);
-    return box;
-  }
-
-  function render(note, opts = {}) {
-    const wrap = document.createElement('div');
-    wrap.className = 'note-body';
-    const text = note.text || '';
-    if (!text.trim()) {
-      const d = document.createElement('div'); d.className = 'line muted'; d.textContent = opts.emptyHint || ' ';
-      wrap.appendChild(d);
-      wrap.onclick = () => opts.onEdit && opts.onEdit();
-      return wrap;
-    }
-    const lines = text.split('\n');
-    // idx numaralı satırın sonunun metindeki konumu (imleci oraya koymak için)
-    const endOf = idx => lines.slice(0, idx + 1).join('\n').length;
-    let lastTaskRow = null, lastTaskIdx = -1;
-    let end = lines.length;
-    while (end > 1 && !lines[end - 1].trim()) end--;   // sondaki boş satırları gösterme
-    for (let i = 0; i < end; i++) {
-      const ln = lines[i];
-      const fence = ln.match(FENCE_RE);
-      if (fence) {
-        const body = [];
-        let j = i + 1;
-        while (j < end && !FENCE_RE.test(lines[j])) body.push(lines[j++]);
-        wrap.appendChild(codeBlock(fence[1].trim(), body.join('\n'), opts));
-        i = j; // kapanış satırını atla (yoksa metin sonuna kadar blok)
-        continue;
-      }
-      const m = ln.match(TASK_RE);
-      if (m) {
-        const idx = i;
-        // onay kutusu işaretler; madde yazısına tıklamak o satırda düzenlemeye geçer
-        const row = document.createElement('div');
-        row.className = 'task' + (m[1] !== ' ' ? ' done' : '');
-        const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = m[1] !== ' ';
-        const sp = document.createElement('span'); sp.appendChild(inline(m[2] || ' ', opts));
-        cb.onclick = e => e.stopPropagation();
-        cb.onchange = () => {
-          lines[idx] = lines[idx].replace(/\[([ xX])\]/, cb.checked ? '[x]' : '[ ]');
-          row.classList.toggle('done', cb.checked);
-          opts.onToggle && opts.onToggle(lines.join('\n'));
-        };
-        sp.onclick = e => {
-          e.stopPropagation();
-          if (!getSelection().toString()) opts.onEdit && opts.onEdit(endOf(idx));
-        };
-        row.append(cb, sp); wrap.appendChild(row);
-        lastTaskRow = row; lastTaskIdx = idx;
-      } else {
-        const d = document.createElement('div'); d.className = 'line';
-        if (ln) d.appendChild(inline(ln, opts)); else d.textContent = ' ';
-        wrap.appendChild(d);
-      }
-    }
-    // listenin sonuna "+ Madde ekle": yeni boş madde açıp doğrudan yazmaya geçer
-    if (lastTaskRow && opts.onAddTask) {
-      const add = document.createElement('button');
-      add.className = 'add-task'; add.type = 'button';
-      add.innerHTML = '<span class="plus">+</span> Madde ekle';
-      add.onmousedown = e => e.preventDefault();
-      add.onclick = e => {
-        e.stopPropagation();
-        const next = lines.slice(); next.splice(lastTaskIdx + 1, 0, '[ ] ');
-        const caret = next.slice(0, lastTaskIdx + 2).join('\n').length;
-        opts.onAddTask(next.join('\n'), caret);
-      };
-      lastTaskRow.after(add);
-    }
-    wrap.onclick = () => { if (!getSelection().toString()) opts.onEdit && opts.onEdit(); };
-    return wrap;
-  }
-
-  // Düzenleme bitince içi boş kalan maddeleri ("[ ]") temizle
-  function dropEmptyTasks(text) {
-    return String(text || '').split('\n').filter(l => !/^\s*\[[ xX]\]\s*$/.test(l)).join('\n');
-  }
 
   // Görev sayımı: kod blokları içindeki satırlar sayılmaz
   function taskStats(text) {
@@ -302,7 +180,7 @@ window.KenarRender = (() => {
     return lightText > darkText;
   }
 
-  return { render, taskStats, dropEmptyTasks, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark, tone,
+  return { taskStats, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark, tone,
     fontCss, fontLabel, isPreset, cleanFont, WINDOWS_FONTS, hex6, mix, contrast, inkFor, soften,
     noteVars, applyNoteVars, NOTE_VARS, themeVars, THEME_PRESETS };
 })();

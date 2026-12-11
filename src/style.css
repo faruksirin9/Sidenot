@@ -203,11 +203,6 @@ body.space-company .note .pin-label { color: var(--team-text); }
 .note .pin-label .ic { width: 13px; height: 13px; }
 .note .hit-cat { color: var(--muted); letter-spacing: .02em; font-weight: 600; }
 .note .hit-cat i { width: 8px; height: 8px; border-radius: 50%; }
-.note textarea {
-  width: 100%; min-height: 24px; border: 0; outline: none; resize: none; background: transparent; padding: 0; overflow: hidden;
-  font-family: var(--note-font, inherit); font-size: var(--note-size, 14px); line-height: 1.5; color: var(--text); user-select: text;
-}
-.note textarea::placeholder { color: var(--muted); }
 .note.editing { border-color: var(--accent); }
 body.space-company .note.editing { border-color: var(--team); }
 .note.locked { border: 1px dashed var(--team); }
@@ -228,24 +223,25 @@ body.space-company .note.editing { border-color: var(--team); }
 .note-actions button .ic { width: 15px; height: 15px; }
 .note-actions button:hover { background: var(--hover); color: var(--text); }
 .note-actions button.on { color: var(--accent-text); }
-.note.locked .add-task { display: none; }
-.note.locked .task input { pointer-events: none; opacity: .6; }
 
 /* not içeriği: ortak note.css'in kâğıt renklerini panelde temaya uydur */
 .panel .note-body { color: var(--text); }
-.panel .note-body .line.muted { color: var(--muted); }
-.panel .note-body .task input { accent-color: var(--accent); }
-body.space-company .panel .note-body .task input { accent-color: var(--team); }
-.panel .note-body .task.done > span { color: var(--done); opacity: 1; }
-.panel .note-body a.link { color: var(--link); }
-.panel .note-body a.link:hover { color: var(--text); }
-.panel .inline-code { background: var(--code); color: var(--code-text); }
-.panel .code-block { background: var(--code); color: var(--code-text); border: 1px solid var(--card-line); }
-.panel .code-head { color: var(--muted); background: transparent; border-bottom: 1px solid var(--card-line); }
-.panel .code-head button { background: var(--seg); color: var(--text2); }
-.panel .code-head button:hover { background: var(--accent); color: var(--on-accent); }
-.panel .note-body .add-task { color: var(--muted); }
-.panel .note-body .add-task:hover { color: var(--text); background: var(--hover); }
+
+/* yerinde düzenleyici: panelde temaya uy */
+.panel .note-body.ed { --cb-fill: var(--accent); --cb-mark: var(--on-accent); }
+body.space-company .panel .note-body.ed { --cb-fill: var(--team); --cb-mark: var(--on-team); }
+.panel .note-body.ed.empty::before { color: var(--muted); opacity: 1; }
+.panel .note-body.ed .blk.task::before { color: var(--icon); opacity: 1; }
+.panel .note-body.ed .blk.task:hover::before { color: var(--text); }
+.panel .note-body.ed .blk.task.done { color: var(--done); opacity: 1; }
+.panel .note-body.ed a.lnk { color: var(--link); }
+.panel .note-body.ed code.icode { background: var(--code); color: var(--code-text); }
+.panel .note-body.ed .blk.code { background: var(--code); color: var(--code-text); border: 1px solid var(--card-line); }
+.panel .note-body.ed .code-tools { color: var(--muted); background: transparent; border-bottom: 1px solid var(--card-line); }
+.panel .note-body.ed .code-copy { background: var(--seg); color: var(--text2); }
+.panel .note-body.ed .code-copy:hover { background: var(--accent); color: var(--on-accent); }
+.note.locked .note-body.ed { cursor: default; }
+.note.locked .note-body.ed .blk.task::before { cursor: default; opacity: .5; }
 
 /* resimler */
 .refs { display: flex; flex-direction: column; gap: 6px; }

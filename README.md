@@ -37,8 +37,9 @@ Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kıs
 | Paneli aç | Fareyi kenardaki raya getir (kısa bir an bekle) ya da `Ctrl+Alt+Space`. Raydaki renkli noktaya tıklarsan o sekme açılır. |
 | Paneli kapat | ✕, `Esc` ya da `Ctrl+Alt+Space`. Başlıktaki raptiye kapalıysa panel fare çekilince kendiliğinden kapanır. |
 | Not yaz | Üstteki **Bir şey yaz…** kutusuna yaz, `Enter`. Yeni satır: `Shift+Enter`. Kısayolla açınca kutu hazır bekler. |
-| Yapılacak listesi | Kutudaki liste düğmesi: yazdığın her satır madde olur. Kutu boşken basarsan yeni liste açılır. Notta satırı `[ ] ` ile başlatabilirsin; maddede `Enter` yeni madde açar. |
-| Düzenle | Notun yazısına tıkla. `Esc` ya da dışarı tıklamak kaydeder. |
+| Yapılacak listesi | Kutudaki liste düğmesi: yazdığın her satır madde olur. Kutu boşken basarsan yeni liste açılır. Notun içinde satır başına `[] ` yazınca o satır onay kutusu olur. Maddede `Enter` yeni madde açar, boş maddede `Enter` listeden çıkar, madde başında `Backspace` kutuyu kaldırır. Yazarken de maddeler kutu olarak görünür. |
+| Düzenle | Notun yazısına tıkla: imleç tıkladığın yere gelir, hemen yazabilirsin. Sürükleyerek ya da çift tıklayarak seçip üstüne yazabilirsin. Kutuya tıklamak yalnızca işaretler. Her şey yazdıkça kaydedilir; `Esc` ya da dışarı tıklamak düzenlemeyi bitirir. |
+| Geri al | `Ctrl+Z` geri alır, `Ctrl+Y` (ya da `Ctrl+Shift+Z`) yineler. Notun geçmişi uygulama açık kaldıkça durur; nottan çıkıp dönünce de çalışır. Yapışkan notta da aynı. |
 | Nota özel yazı tipi ve renk | Notu yazarken altında bir çubuk çıkar: **yazı tipi** (bilgisayarındaki bütün yazı tipleri; aranabilir, üzerine gelince notta önizler) ve **Renk** (not rengi ve yazı rengi, ya da en sondaki kutudan istediğin renk). Yeni not yazarken de yazma kutusunun altındaki aynı çubuk çıkar. Notun **⋯** menüsünden de değiştirilebilir. Yazı rengi **Otomatik**'teyken her zaman okunaklıdır; seçtiğin yazı rengi notta okunmuyorsa aynı ton okunur hâle getirilir. Yapışkan not da notun kendi yazı tipini ve rengini kullanır. Ekip notlarında herkes aynı görünümü görür. |
 | Not düğmeleri | Notun üzerine gelince çıkar: sabitle, kopyala, yapışkan not, **⋯** (kod bloğu, panodaki resmi ekle, başka sekmeye taşı, sil). Silme ve taşıma **Geri al** ile geri alınır. |
 | Sekmeler | Sol sütunda; sayılar not ya da yapılacak sayısıdır. **+ Yeni sekme** ile ekle. Sağ tık ya da başlıktaki **⋯**: ad, renk, silme. Başlığa tıklayıp yazarak da adlandırabilirsin. Sürükleyerek sırala. Boş sekme sorusuz silinir, dolu sekmede önce sorulur. |
@@ -50,8 +51,8 @@ Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kıs
 | Yazı tipi | Ayarlar › Görünüm: not ve yapışkan not için ayrı yazı tipi ve boyut (**A− / A+**). Listede hazırların yanında bilgisayarında kurulu bütün yazı tipleri var. Yeni kurduğun yazı tipleri Sidenote yeniden başlayınca listeye girer. |
 | Rayı taşı | Rayın üstündeki tutamacı sürükleyip herhangi bir ekranda bırak; kenara yakın bırakırsan yapışır. Ya da Ayarlar › Görünüm › Konum: **Sol / Sağ / Üst** ve **Ekran 1 / 2 / 3** ("Ekran numaralarını göster" hangisinin hangisi olduğunu gösterir). |
 | Oyun modu | Sol alttaki oyun kolu düğmesi (ya da Ayarlar › Davranış). Açıkken panel ancak fare rayda 1,5 sn bekleyince açılır, ray bu sürede dolar; o zamana kadar tıklamalar oyuna geçer. |
-| Kod bloğu | **⋯ → Kod bloğu ekle** ya da ```` ``` ```` ile başlayıp ```` ``` ```` ile biten satırlar. Bloğun **Kopyala** düğmesi içeriği panoya alır. Satır içinde `` `komut` `` yazarsan tıklayınca kopyalanır. |
-| Linkler | http(s) ile başlayan adresler tıklanabilir, tarayıcıda açılır. |
+| Kod bloğu | **⋯ → Kod bloğu ekle** ya da satıra ```` ``` ```` yazıp `Enter` (dil adı da yazılabilir: ```` ```js ````). Bloğun içinde `Enter` yeni satır, en sonda iki kez `Enter` bloktan çıkar. **Kopyala** düğmesi içeriği panoya alır. Satır içinde `` `komut` `` yazarsan tıklayınca kopyalanır (yazarken `Ctrl`+tık). |
+| Linkler | http(s) ile başlayan adresler tıklanabilir, tarayıcıda açılır. Notu yazarken bağlantıyı açmak için `Ctrl`+tık. |
 | Yapışkan not | Notun üzerindeki yapışkan not düğmesi: not her zaman üstte duran küçük bir pencerede açılır, panelle anlık eşitlenir. Konumu hatırlanır. Kapatmak notu silmez. |
 | Hızlı not | `Ctrl+Alt+N` (`Tab`: sekme değiştir, `Enter`: kaydet, `Esc`: kapat) |
 | Resim | Resmi panele, bir nota ya da sol sütundaki bir sekmeye sürükle, ya da `Ctrl+V`. Yazma kutusundaki resim düğmesi panodaki resmi yeni not yapar. |
@@ -107,7 +108,8 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `src/quick.html / quick.js`: hızlı not penceresi
 - `src/ref.html / ref.js`: resim görüntüleme penceresi
 - `src/sticky.html / sticky.js`: yapışkan not penceresi
-- `src/render.js / note.css`: not metnini (madde, kod bloğu, link) çizen ortak kod
+- `src/editor.js / note.css`: not düzenleyici (göründüğü gibi düzenleme, onay kutuları, kod blokları, linkler, geri al) — panel ve yapışkan not ortak
+- `src/render.js`: yazı tipi, renk, tema ve görev sayımı yardımcıları
 - `src/icons.js`: arayüz ikonları
 - `src/ops.js`: not işlemleri (uygulama ve Claude bağlantısı ortak kullanır)
 - `mcp/server.js`: Claude için MCP sunucusu · `mcp/install.js`: Claude ayarına ekleyen betik

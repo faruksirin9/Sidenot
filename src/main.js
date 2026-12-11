@@ -25,6 +25,7 @@ app.setAppUserModelId('com.kenarnotlari.app');
 // Windows açılışında başladı mı, kapanırken ne oldu, hata var mı: %APPDATA%\KenarNotlari\startup.log (son 200 satır)
 const START_LOG = path.join(app.getPath('userData'), 'startup.log');
 const LOGIN_ARG = '--sidenote-login';   // Windows açılış kaydına eklenir; böylece açılışta başladığı anlaşılır
+const LOGIN_ARG_V = 1;                    // açılış kaydının biçimi (1: işaretli); değişince kayıt bir kez yeniden yazılır
 function startLog(msg) {
   try {
     let lines = [];
@@ -942,10 +943,12 @@ function start() {
   function describeLogin() {
     const it = loginItem();
     if (!it) return 'kayıt yok';
-    return `${it.enabled === false ? 'Görev Yöneticisi’nden KAPATILMIŞ' : 'açık'} · ${it.path || ''} ${(it.args || []).join(' ')}`;
+    return `${it.enabled === false ? 'Görev Yöneticisi’nden KAPATILMIŞ' : 'açık'} · ${it.path || ''}`;
   }
   function setOpenAtLogin(on) {
-    settings.openAtLogin = !!on; saveSettings();
+    settings.openAtLogin = !!on;
+    if (on) settings.loginArgV = LOGIN_ARG_V;
+    saveSettings();
     try { app.setLoginItemSettings({ openAtLogin: !!on, ...loginOpts() }); }
     catch (e) { startLog('açılış kaydı yazılamadı: ' + ((e && e.message) || e)); }
     startLog(`Windows açılışında başlat ${on ? 'açıldı' : 'kapatıldı'} → ${describeLogin()}`);
@@ -960,9 +963,11 @@ function start() {
     if (settings.openAtLogin) {
       const want = String(process.execPath).toLowerCase();
       const okPath = it && String(it.path || '').toLowerCase() === want;
-      const okArgs = it && (it.args || []).includes(LOGIN_ARG);
+      // Electron kayıttaki "--" ile başlayan bayrakları listelemiyor; açılış işaretinin eklendiği bir kez not edilir
+      const okArgs = settings.loginArgV === LOGIN_ARG_V;
       if (!it || !okPath || !okArgs) {
         try { app.setLoginItemSettings({ openAtLogin: true, enabled: !(it && it.enabled === false), ...loginOpts() }); } catch {}
+        settings.loginArgV = LOGIN_ARG_V; saveSettings();
         startLog(`açılış kaydı ${it ? 'güncellendi' : 'kayıptı, yeniden yazıldı'}`);
       }
     }

@@ -39,9 +39,11 @@
   .content::-webkit-scrollbar{width:5px}
   .content::-webkit-scrollbar-thumb{background:rgba(0,0,0,.15);border-radius:3px}
   /* el yazısı fontu sadece not metninde; kod blokları eşit aralıklı kalır */
-  .content .note-body{line-height:1.6}
-  textarea{width:100%;min-height:60px;background:none;border:none;outline:none;resize:none;color:inherit;font-family:var(--note-font,inherit);font-size:var(--note-size,15px);line-height:1.6;overflow:hidden}
-  textarea::placeholder{color:rgba(42,26,16,.45)}
+  .content .note-body{--lh:1.6}
+  .content{cursor:text}
+  /* onay kutusu: dolgu yazı renginde, içindeki işaret kağıt renginde */
+  .content .note-body.ed{--cb-mark:var(--paper,#fff8ee)}
+  body.inked .content .note-body.ed{--cb-fill:var(--ink)}
   .grid{display:grid;gap:5px;margin-top:10px}
   .thumb{position:relative;aspect-ratio:1;border-radius:4px;overflow:hidden;background:rgba(0,0,0,.12);cursor:zoom-in;box-shadow:0 1px 3px rgba(0,0,0,.2)}
   .thumb img{width:100%;height:100%;object-fit:cover;display:block}
@@ -53,8 +55,7 @@
   .toast{position:fixed;z-index:9;left:50%;bottom:10px;transform:translateX(-50%);background:rgba(20,12,12,.9);color:#fff;font:12px "Segoe UI",sans-serif;padding:5px 10px;border-radius:8px;opacity:0;transition:opacity .2s;pointer-events:none}
   .toast.show{opacity:1}
   /* notun kendi yazı rengi */
-  body.inked, body.inked .note-body, body.inked textarea{color:var(--ink) !important}
-  body.inked .note-body .line.muted, body.inked .note-body .add-task{color:var(--ink) !important;opacity:.7}
+  body.inked, body.inked .note-body{color:var(--ink) !important}
 </style>
 </head>
 <body>
@@ -72,6 +73,7 @@
   <div class="toast" id="toast"></div>
 <script src="icons.js"></script>
 <script src="render.js"></script>
+<script src="editor.js"></script>
 <script src="sticky.js"></script>
 </body>
 </html>
