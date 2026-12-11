@@ -194,7 +194,10 @@ function start() {
     return d && Array.isArray(d.tabs) ? d : seedData();
   }
 
+  let backupDay = null;
   function dailyBackup() {
+    const today = new Date().toISOString().slice(0, 10);
+    if (backupDay === today + '|' + dataDir()) return;          // bugünkü yedek zaten alındı
     try {
       if (!fs.existsSync(notesFile())) return;
       fs.mkdirSync(backupDir(), { recursive: true });
@@ -204,6 +207,7 @@ function start() {
       const files = fs.readdirSync(backupDir()).filter(f => /^notes-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort();
       files.slice(0, Math.max(0, files.length - BACKUP_KEEP))
         .forEach(f => fs.unlinkSync(path.join(backupDir(), f)));
+      backupDay = today + '|' + dataDir();
     } catch (e) { console.error('Yedek alınamadı:', e); }
   }
 
@@ -471,11 +475,24 @@ function start() {
     for (const t of data.tabs) { const n = (t.notes || []).find(x => x.id === id); if (n) return { note: n, tab: t }; }
     return null;
   }
-  // Veriyi dock'a ve açık yapışkan notlara gönder (değişikliği yapan pencere hariç)
+  // Veriyi dock'a ve açık yapışkan notlara gönder (değişikliği yapan pencere hariç).
+  // Yapışkan not yalnızca kendi notu (ya da sekmesinin rengi/adı) değiştiyse alır: panelde yazarken
+  // açık yapışkan notların hepsi her kayıtta yeniden çizilmesin.
+  const stickySig = noteId => {
+    const f = findNote(noteId);
+    if (!f) return 'yok';
+    const n = f.note;
+    return JSON.stringify([n.text, n.bg || '', n.ink || '', n.font || '', n.size, n.images || [], f.tab.color, f.tab.name]);
+  };
   function broadcast(exceptWc) {
-    const targets = [dock, ...stickyWins.values()];
-    for (const w of targets) {
-      if (w && !w.isDestroyed() && w.webContents !== exceptWc) w.webContents.send('data:updated', data);
+    if (dock && !dock.isDestroyed() && dock.webContents !== exceptWc) dock.webContents.send('data:updated', data);
+    for (const [noteId, w] of stickyWins) {
+      if (!w || w.isDestroyed()) continue;
+      const sig = stickySig(noteId);
+      if (w.webContents === exceptWc) { w.sentSig = sig; continue; }   // değişikliği bu pencere yaptı
+      if (w.sentSig === sig) continue;
+      w.sentSig = sig;
+      w.webContents.send('data:updated', data);
     }
   }
 
@@ -509,7 +526,7 @@ function start() {
     });
     w.setAlwaysOnTop(true, 'floating');
     w.loadFile(path.join(__dirname, 'sticky.html'));
-    w.webContents.once('did-finish-load', () => w.webContents.send('sticky:init', { noteId, data }));
+    w.webContents.once('did-finish-load', () => { w.sentSig = stickySig(noteId); w.webContents.send('sticky:init', { noteId, data }); });
     w.once('ready-to-show', () => w.showInactive());
     w.on('moved', persistStickies);
     w.on('resized', persistStickies);
@@ -748,7 +765,7 @@ function start() {
     try { return await fn(...a); }
     catch (err) { return { error: err && err.userError ? err.message : 'Beklenmeyen hata: ' + (err && err.message) }; }
   };
-  ipcMain.handle('company:get', safe(async () => { setTimeout(() => { company.emitData(); company.emitPresence(true); }, 0); return companyPublic(); }));
+  ipcMain.handle('company:get', safe(async () => { setTimeout(() => { company.emitData(true); company.emitPresence(true); }, 0); return companyPublic(); }));
   const uErr = msg => Object.assign(new Error(msg), { userError: true });
   // Yapıştırılan metne göre:
   //   SN2:… ekip kodu      → o ekibe katıl (ad gerekir)
@@ -1283,18 +1300,28 @@ function start() {
     // hover durumu doğru kalsın (yönlendirilen fare olaylarına güvenmiyoruz)
     // Sadece imleç pencerenin içindeyken (ve çıktığı anda bir kez) mesaj gönder:
     // fare başka ekranlarda gezerken panele boşuna iş düşmesin.
+    // Fare pencereden uzaktayken (150 px'ten fazla) daha seyrek bakılır.
     let lx = null, ly = null, wasIn = false;
-    setInterval(() => {
-      if (!dock || dock.isDestroyed() || !dock.isVisible()) return;
-      const c = screen.getCursorScreenPoint(), b = dock.getBounds();
-      const x = c.x - b.x, y = c.y - b.y;
-      const isIn = x >= 0 && y >= 0 && x < b.width && y < b.height;
-      if (!isIn && !wasIn) return;
-      if (isIn && x === lx && y === ly) return;
-      if (isIn && !wasIn && !drag && !settings.gameMode) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); }
-      wasIn = isIn; lx = x; ly = y;
-      dock.webContents.send('cursor', { x, y, w: b.width, h: b.height });
-    }, 90);
+    const NEAR = 150;
+    const cursorTick = () => {
+      let next = 90;
+      try {
+        if (!dock || dock.isDestroyed() || !dock.isVisible()) { next = 500; return; }
+        const c = screen.getCursorScreenPoint(), b = dock.getBounds();
+        const x = c.x - b.x, y = c.y - b.y;
+        const isIn = x >= 0 && y >= 0 && x < b.width && y < b.height;
+        if (!isIn && !wasIn) {
+          const dx = Math.max(-x, 0, x - b.width), dy = Math.max(-y, 0, y - b.height);
+          if (dx > NEAR || dy > NEAR) next = 250;
+          return;
+        }
+        if (isIn && x === lx && y === ly) return;
+        if (isIn && !wasIn && !drag && !settings.gameMode) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); }
+        wasIn = isIn; lx = x; ly = y;
+        dock.webContents.send('cursor', { x, y, w: b.width, h: b.height });
+      } finally { setTimeout(cursorTick, next); }
+    };
+    cursorTick();
 
     setInterval(keepOnTop, 1500);
 

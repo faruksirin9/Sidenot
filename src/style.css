@@ -403,7 +403,8 @@ body.theme-light .modal-bg { background: rgba(60,45,25,.18); }
 .gate .link { background: none; border: 0; padding: 2px; font-size: 12px; color: var(--team-text); font-weight: 600; }
 .gate .link:hover { text-decoration: underline; }
 .gate .link.subtle { color: var(--muted); font-weight: 500; }
-.gate.wait .gate-ic { animation: pulse 1.2s ease-in-out infinite; }
+/* yalnızca panel açıkken: kapalı (görünmeyen) panelde sonsuz animasyon ekranı boşuna yeniden çizdirmesin */
+body.panel-open .gate.wait .gate-ic { animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .45; } }
 
 /* güncelleme hazır: ayarlar düğmesinde yeşil nokta */

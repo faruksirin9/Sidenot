@@ -252,6 +252,7 @@ class CompanySync extends EventEmitter {
     this.auth = null; this.mirror = {}; this.pending = {}; this.base = { tabs: {}, notes: {} };
     this.store && this.store.clearAuth && this.store.clearAuth();
     this.saveCache();
+    this.lastDataSig = this.lastLocksSig = null;
     this.emit('data', this.uiState());
     this.setStatus(this.cfg ? 'signedOut' : 'unconfigured');
   }
@@ -303,6 +304,7 @@ class CompanySync extends EventEmitter {
     this.stop();
     if (!this.cfg || !this.auth) return;
     const gen = this.gen;
+    this.lastDataSig = this.lastLocksSig = null;
     this.emit('data', this.uiState());      // önbellekteki veriyi hemen göster
     this.setStatus('connecting');
     this.loop(gen);
@@ -423,14 +425,16 @@ class CompanySync extends EventEmitter {
     }
     // henüz gönderilmemiş yerel değişiklikleri sunucudan gelen verinin üstüne tekrar uygula
     for (const [p, v] of Object.entries(this.pending)) this.mirror = CompanySync.setAt(this.mirror, p, clone(v));
-    // kilitlerin görülme zamanı (yerel saatle; bilgisayar saatleri farklı olabilir)
+    // kilitlerin görülme zamanı (yerel saatle; bilgisayar saatleri farklı olabilir).
+    // Yalnızca şu an var olan kilitler tutulur: her yenilemede yeni kayıt birikmesin.
     const locks = (this.mirror.locks) || {};
-    const now = Date.now();
+    const now = Date.now(), seen = {};
     for (const id of Object.keys(locks)) {
       const l = locks[id];
       const key = id + ':' + (l && l.at);
-      if (!this.lockSeen[key]) this.lockSeen[key] = now;
+      seen[key] = this.lockSeen[key] || now;
     }
+    this.lockSeen = seen;
     const pres = (this.mirror.presence) || {};
     for (const uid of Object.keys(pres)) {
       const key = uid + ':' + (pres[uid] && pres[uid].at);
@@ -443,7 +447,18 @@ class CompanySync extends EventEmitter {
       const k = this.auth.uid + ':' + mine.at;
       if (this.presenceSeen[k] >= this.beatSentAt && this.skewKey !== k) { this.skewKey = k; this.presenceSkew = this.presenceSeen[k] - mine.at; }
     }
-    this.saveCacheSoon();
+    // önbelleğe yalnızca pano değişince yaz (çevrimiçi kaydı ve kilit yenilemeleri her yarım dakikada bir gelir)
+    if (!CompanySync.onlyLive(path, type === 'patch' ? ev.data : null)) this.saveCacheSoon();
+  }
+  // olay yalnızca "kim çevrimiçi" ya da kilit kaydına mı dokunuyor?
+  static onlyLive(path, patchData) {
+    const live = p => /^\/?(presence|locks)(\/|$)/.test(p);
+    if (path === '/' || path === '') {
+      if (!patchData || typeof patchData !== 'object') return false;
+      const keys = Object.keys(patchData);
+      return keys.length > 0 && keys.every(k => live(k));
+    }
+    return live(path);
   }
 
   // ---------- kim çevrimiçi ----------
@@ -507,9 +522,18 @@ class CompanySync extends EventEmitter {
     // yazılmayı bekleyen yerel değişiklikleri de göster (çevrimdışıyken kaybolmuş gibi görünmesin)
     return { tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: byTab[t.id] || [] })), ver: this.ver };
   }
-  emitData() {
-    this.ver++;
+  // force: arayüz istedi (pencere yeniden yüklendi vb.), değişmemiş olsa da gönder
+  emitData(force) {
     const ui = this.uiState();
+    const sig = JSON.stringify(ui.tabs);
+    if (!force && sig === this.lastDataSig) {   // pano aynı: yalnızca kilit / çevrimiçi değişmiş olabilir
+      this.emitLocks();
+      this.emitPresence();
+      return;
+    }
+    this.lastDataSig = sig;
+    this.ver++;
+    ui.ver = this.ver;
     // taban: arayüzün bu sürümde bildiği hal (değişiklik tespiti buna göre yapılır)
     this.base = { tabs: {}, notes: {} };
     ui.tabs.forEach((t, i) => {
@@ -520,8 +544,15 @@ class CompanySync extends EventEmitter {
     this.bases.set(this.ver, this.base);
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
     this.emit('data', ui);
-    this.emit('locks', this.activeLocks());
+    this.emitLocks(force);
     this.emitPresence();
+  }
+  emitLocks(force) {
+    const locks = this.activeLocks();
+    const sig = JSON.stringify(locks);
+    if (!force && sig === this.lastLocksSig) return;
+    this.lastLocksSig = sig;
+    this.emit('locks', locks);
   }
 
   // ---------- arayüzden gelen kayıt: sadece değişenleri yaz ----------

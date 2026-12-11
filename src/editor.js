@@ -10,8 +10,10 @@
   const FENCE_RE = /^\s*```(.*)$/;
   const URL_RE = /https?:\/\/[^\s<>"'`]+/g;
   const CB_ZONE = 24;          // madde satırının solundaki onay kutusu alanı (px; asıl değer CSS'teki sol boşluk)
-  const HIST_MAX = 300;
-  const histories = new Map();  // geçmiş anahtarı → { stack: [{ text, caret }], idx }
+  const HIST_MAX = 300;               // not başına en fazla adım
+  const HIST_NOTE_CHARS = 2e6;        // not başına geçmişte tutulan en fazla karakter (büyük notta daha az adım)
+  const HIST_TOTAL_CHARS = 8e6;       // bütün notların geçmişi toplamda
+  const histories = new Map();  // geçmiş anahtarı → { stack: [{ text, caret }], idx, chars } — yalnızca düzenlenmiş notlar, en son kullanılan sonda
 
   // ---------- metin ↔ bloklar ----------
   function parse(text) {
@@ -162,9 +164,9 @@
     }
     return n;
   }
-  function pointToGlobal(root, node, offset) {
+  function pointToGlobal(root, node, offset, known) {
     if (!root.contains(node)) return null;
-    const blocks = domBlocks(root);
+    const blocks = known || domBlocks(root);
     if (!blocks.length) return 0;
     let bi, local;
     if (node === root) {
@@ -210,6 +212,19 @@
     return [root, 0];
   }
 
+  // geçmişi kaydet: en son kullanılan sona; toplam sınır aşılırsa en eski notların geçmişi bırakılır
+  function rememberHist(key, hist) {
+    if (!key) return;
+    histories.delete(key); histories.set(key, hist);
+    let total = 0;
+    for (const h of histories.values()) total += h.chars || 0;
+    for (const [k, h] of histories) {
+      if (total <= HIST_TOTAL_CHARS) break;
+      if (h === hist) continue;
+      total -= h.chars || 0; histories.delete(k);
+    }
+  }
+
   // ---------- düzenleyici ----------
   function create(opts = {}) {
     const root = mk('div', 'note-body ed');
@@ -220,10 +235,12 @@
     let readOnly = !!opts.readOnly, focused = false, composing = false, dirty = false;
     let lastCaret = null, commitT = null;
     const key = opts.historyKey || null;
+    // geçmiş yalnızca not düzenlenince saklanır; dışarıdan değişmişse (ekip arkadaşı, Claude) eski geçmiş geçersiz
     let hist = key ? histories.get(key) : null;
-    if (!hist) { hist = { stack: [], idx: -1 }; if (key) histories.set(key, hist); }
-    // dışarıdan değişmişse (ekip arkadaşı, Claude) eski geçmiş geçersiz
-    if (hist.idx < 0 || hist.stack[hist.idx].text !== text) { hist.stack = [{ text, caret: null }]; hist.idx = 0; }
+    if (!hist || hist.idx < 0 || !hist.stack[hist.idx] || hist.stack[hist.idx].text !== text) {
+      if (hist && key) histories.delete(key);
+      hist = { stack: [{ text, caret: null }], idx: 0, chars: text.length };
+    }
 
     function draw() {
       root.textContent = '';
@@ -233,12 +250,14 @@
       root.dataset.placeholder = opts.placeholder || '';
     }
     const domText = () => serialize(domBlocks(root));
-    function selection() {
+    function selection(known) {
       const s = getSelection();
       if (!s || !s.rangeCount) return null;
       const r = s.getRangeAt(0);
       if (!root.contains(r.startContainer)) return null;
-      const a = pointToGlobal(root, r.startContainer, r.startOffset), b = pointToGlobal(root, r.endContainer, r.endOffset);
+      const blocks = known || domBlocks(root);
+      const a = pointToGlobal(root, r.startContainer, r.startOffset, blocks);
+      const b = r.collapsed ? a : pointToGlobal(root, r.endContainer, r.endOffset, blocks);
       if (a == null || b == null) return null;
       return { start: Math.min(a, b), end: Math.max(a, b) };
     }
@@ -250,7 +269,7 @@
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
       lastCaret = g;
     }
-    const trackCaret = () => { if (focused) { const s = selection(); if (s) lastCaret = s.start; } };
+    const trackCaret = known => { if (focused) { const s = selection(known); if (s) lastCaret = s.start; } };
     const emit = kind => { if (opts.onChange) opts.onChange(text, kind); };
 
     // ---- geçmiş ----
@@ -260,8 +279,13 @@
       if (top && top.text === s.text) { top.caret = s.caret; return; }
       hist.stack.splice(hist.idx + 1);
       hist.stack.push(s);
-      if (hist.stack.length > HIST_MAX) hist.stack.shift();
+      let chars = 0;
+      for (const x of hist.stack) chars += x.text.length;
+      // en eski adımlar: adım sayısı ya da karakter sınırı aşılınca (en az son iki hâl kalır)
+      while (hist.stack.length > 2 && (hist.stack.length > HIST_MAX || chars > HIST_NOTE_CHARS)) chars -= hist.stack.shift().text.length;
+      hist.chars = chars;
       hist.idx = hist.stack.length - 1;
+      rememberHist(key, hist);
     }
     function scheduleCommit() { clearTimeout(commitT); commitT = setTimeout(() => { commitT = null; pushHist(); }, 450); }
     function commitTyping() { if (commitT) { clearTimeout(commitT); commitT = null; pushHist(); } }
@@ -371,11 +395,17 @@
       apply(t.slice(0, sel.start) + ins + t.slice(sel.end), sel.start + ins.length, 'paste');
     }
     // satır başında "[] ", "[ ] ", "[x] ", "- [ ] " → onay kutusu (maddenin içinde yazılırsa fazlalık silinir)
-    function shortcut() {
-      const sel = selection(); if (!sel || sel.start !== sel.end) return false;
+    const SHORTCUT_RE = /^\s*(?:[-*]\s+)?\[([ xX]?)\]\s/;
+    function shortcut(known) {
+      // önce yalnızca imlecin olduğu satıra bak: çoğu tuşta tüm notu ayrıştırmaya gerek yok
+      const ds = getSelection();
+      let n = ds && ds.anchorNode;
+      while (n && n.parentNode !== root) n = n.parentNode;
+      if (!n || n.nodeType !== 1 || !n.classList.contains('blk') || n.classList.contains('code') || !SHORTCUT_RE.test(textOf(n))) return false;
+      const sel = selection(known); if (!sel || sel.start !== sel.end) return false;
       const t = text, at = blockAt(t, sel.start);
       if (!at || at.b.type === 'code') return false;
-      const m = at.b.text.match(/^\s*(?:[-*]\s+)?\[([ xX]?)\]\s/);
+      const m = at.b.text.match(SHORTCUT_RE);
       if (!m || at.local < m[0].length) return false;
       const done = /[xX]/.test(m[1]) || (at.b.type === 'task' && at.b.done);
       const rest = at.b.text.slice(m[0].length);
@@ -444,7 +474,7 @@
       if (k === 'Backspace' && !mod && !e.altKey) { if (backspace()) e.preventDefault(); return; }
       if (k === 'Delete' && !mod && !e.altKey) { if (del()) e.preventDefault(); return; }
     });
-    root.addEventListener('keyup', trackCaret);
+    root.addEventListener('keyup', e => { if (e.key.length !== 1) trackCaret(); });   // gezinme tuşları (yazı zaten girişte izlenir)
     root.addEventListener('mouseup', () => setTimeout(trackCaret, 0));
     root.addEventListener('beforeinput', e => {
       const t = e.inputType;
@@ -470,12 +500,13 @@
         const r = document.createRange();
         try { r.setStart(anchor[0], anchor[1]); r.collapse(true); s.removeAllRanges(); s.addRange(r); } catch {}
       }
-      const t = domText();
+      const blocks = domBlocks(root);
+      const t = serialize(blocks);
       root.classList.toggle('empty', !t);
       if (t === text) return;
       text = t; dirty = true;
-      trackCaret();
-      if (shortcut()) return;
+      trackCaret(blocks);
+      if (shortcut(blocks)) return;
       refreshInline();
       scheduleCommit();
       emit('type');
@@ -511,7 +542,7 @@
         commitTyping();
         text = String(t == null ? '' : t); draw();
         if (focused) setCaret(Math.min(lastCaret == null ? text.length : lastCaret, text.length));
-        if (!keepHistory) { hist.stack = [{ text, caret: null }]; hist.idx = 0; }
+        if (!keepHistory) { hist.stack = [{ text, caret: null }]; hist.idx = 0; hist.chars = text.length; if (key) histories.delete(key); }
       },
       // imlecin olduğu bloğun ardına boş bir kod bloğu ekle ve içine geç
       insertCodeBlock() {

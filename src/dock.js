@@ -194,13 +194,17 @@
     updateInside(inWin ? document.elementFromPoint(x, y) : null);
   });
 
-  setInterval(() => {
+  // Fare çekilince paneli kapatma denetimi: yalnızca panel açıkken çalışır
+  let hideT = null;
+  function hideCheck() {
     if (dragging) return;
     if (inside || busy) lastInside = Date.now();
     const away = Date.now() - lastInside;
     if (overlayOpen()) return;
     if (panelOpen && !pinned && !document.hasFocus() && away > 900) closePanel();
-  }, 150);
+  }
+  const startHideCheck = () => { if (!hideT) hideT = setInterval(hideCheck, 150); };
+  const stopHideCheck = () => { clearInterval(hideT); hideT = null; };
 
   // input'a tıklanınca pencereyi odaklanabilir yap
   document.addEventListener('mousedown', e => {
@@ -270,6 +274,7 @@
 
   function renderTabs() {
     const showActive = !searching && view === 'notes';
+    tabsSig = curTabsSig();
     // ray: her sekme küçük bir nokta
     railTabs.innerHTML = '';
     state.tabs.forEach(tab => {
@@ -299,17 +304,34 @@
     position();
   }
 
+  // gelen veride: sekme listesi (ad, renk, sayı, seçili) değiştiyse yeniden kur
+  let tabsSig = '';   // ekranda çizili sekme listesinin imzası (renderTabs her çizimde günceller)
+  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)])]);
+  function renderTabsIfChanged() {
+    if (curTabsSig() === tabsSig && railTabs.childElementCount === state.tabs.length) return;
+    renderTabs();
+  }
+  // yalnızca sekme sayılarını güncelle (yazarken her tuşta bütün sekme listesi yeniden kurulmasın)
+  function updateTabCounts() {
+    const rows = tabsEl.querySelectorAll(':scope > .side-row');
+    if (rows.length !== state.tabs.length) { renderTabs(); return; }
+    state.tabs.forEach((tab, i) => {
+      const c = rows[i].querySelector('.cnt'), v = tabCount(tab);
+      if (c && c.textContent !== v) c.textContent = v;
+    });
+  }
   function openTab(id) {
     searching = false; searchInput.value = ''; view = 'notes';
     state.active = id; save();
     if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
-  function openPanel() { panelOpen = true; lastInside = Date.now(); disarm(); renderPanel(); renderTabs(); refreshLayout(); }
+  function openPanel() { panelOpen = true; lastInside = Date.now(); disarm(); startHideCheck(); renderPanel(); renderTabs(); refreshLayout(); }
   function closePanel() {
     if (!panelOpen) return;
     const a = document.activeElement;
     if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable)) a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
     panelOpen = false; searching = false; searchInput.value = ''; view = 'notes';
+    stopHideCheck();
     hideMenus(); closeModal();
     if (document.hasFocus()) api.release();
     renderTabs(); refreshLayout();
@@ -335,7 +357,7 @@
       title.value = isCompany() ? 'Ekip notları' : 'Notlar'; title.readOnly = true;
       $('pSwatch').style.background = 'var(--muted)'; $('pCount').textContent = '';
       $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
-      notesEl.innerHTML = '';
+      notesEl.innerHTML = ''; cardCache = new Map();
       const e = document.createElement('div'); e.className = 'empty';
       e.innerHTML = isCompany() ? '<b>Ekip panosu boş.</b><br>İlk sekmeyi aç; ekipteki herkes görecek.' : '<b>Henüz sekme yok.</b><br>İlk sekmeni oluşturarak başla.';
       const b = document.createElement('button'); b.className = 'btn primary'; b.textContent = 'Yeni sekme'; b.onclick = () => addTabDialog();
@@ -356,16 +378,48 @@
     if (document.activeElement !== title) title.value = tab.name;
     $('pSwatch').style.background = tone(tab.color);
     $('pCount').textContent = noteCountText(tab);
-    notesEl.innerHTML = '';
     if (!tab.notes.length) {
+      cardCache = new Map();
       notesEl.innerHTML = isCompany()
         ? '<div class="empty">Bu sekmede henüz not yok.<br>Yukarıya yazıp <b>Enter</b>’a bas; ekipteki herkes anında görür.</div>'
         : '<div class="empty">Bu sekmede henüz not yok.<br>Yukarıya yazıp <b>Enter</b>’a bas ya da buraya metin veya resim sürükle.</div>';
       return;
     }
-    sorted(tab.notes).forEach(n => notesEl.appendChild(noteEl(n, tab)));
+    const next = new Map(), card = themeCard();
+    const els = sorted(tab.notes).map(n => cardFor(n, tab, false, next, card));
+    cardCache = next;
+    setNoteList(els);
+  }
+  // not listesini yerleştir: kartlar ve sıraları aynıysa hiçbir şey yapılmaz (gereksiz yerleşim hesabı olmasın)
+  function setNoteList(els) {
+    const cur = [...notesEl.children];
+    if (cur.length === els.length) {
+      const diff = [];
+      for (let i = 0; i < els.length; i++) if (cur[i] !== els[i]) diff.push(i);
+      if (!diff.length) return;
+      // yalnızca birkaç kart yerinde değiştiyse sadece onları değiştir
+      if (diff.length <= 3 && diff.every(i => !cur.includes(els[i]))) { diff.forEach(i => cur[i].replaceWith(els[i])); return; }
+    }
+    notesEl.replaceChildren(...els);
   }
   const refreshNotes = () => { if (view !== 'notes') return; searching ? renderSearch() : renderPanel(); };
+
+  // Not kartları önbelleği: içeriği (metin, görünüm, kilit, resimler…) değişmeyen kart yeniden
+  // oluşturulmaz, olduğu gibi yerine konur. Ekipte biri yazarken yalnızca o not çizilir.
+  let cardCache = new Map();
+  function cardSig(note, tab, showCat, card) {
+    return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, note.size,
+      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', card]);
+  }
+  function cardFor(note, tab, showCat, next, card) {
+    const key = space + (showCat ? ':s:' : ':') + note.id;
+    const sig = cardSig(note, tab, showCat, card);
+    const old = cardCache.get(key);
+    const el = old && old.sig === sig && old.note === note && old.tab === tab && !old.el.classList.contains('editing')
+      ? old.el : noteEl(note, tab, showCat);
+    next.set(key, { sig, note, tab, el });
+    return el;
+  }
 
   const sorted = notes => [...notes].sort((a, b) => (b.pinned - a.pinned) || (b.t - a.t));
 
@@ -493,7 +547,7 @@
     // yazarken kayıt biraz bekletilir; tek seferlik değişiklikler (işaretleme, bitirme) hemen gider:
     // düzenleme dışındayken gelen eski veri bekleyen değişikliğin üstüne yazmasın
     if (kind === 'toggle' || kind === 'finalize' || !e) saveNow(); else save();
-    renderTabs();
+    updateTabCounts();
     const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
   }
   // notu düzenlemeye aç (yeni not, kod bloğu ekleme vb.)
@@ -621,7 +675,8 @@
   }
 
   // ---------- nota özel görünüm: yazı tipi, not rengi, yazı rengi ----------
-  const themeCard = () => getComputedStyle(body).getPropertyValue('--card').trim();
+  let themeCardV = null;   // tema değişince sıfırlanır (her çizimde stil hesaplatmamak için)
+  const themeCard = () => themeCardV || (themeCardV = getComputedStyle(body).getPropertyValue('--card').trim());
   const STYLE_KEYS = ['font', 'bg', 'ink'];
   const styleOf = n => ({ font: (n && n.font) || '', bg: (n && n.bg) || '', ink: (n && n.ink) || '' });
   const hasStyle = n => !!(n && (n.font || n.bg || n.ink));
@@ -1051,15 +1106,18 @@
   function renderSearch() {
     if (editing) editing.finish();
     const q = searchInput.value.trim().toLocaleLowerCase('tr');
-    notesEl.innerHTML = '';
-    let hits = 0;
-    const frag = document.createDocumentFragment();
+    const els = [];
+    const next = new Map(), card = themeCard();
     state.tabs.forEach(tab => sorted(tab.notes).forEach(n => {
-      if (n.text.toLocaleLowerCase('tr').includes(q)) { frag.appendChild(noteEl(n, tab, true)); hits++; }
+      if (n.text.toLocaleLowerCase('tr').includes(q)) els.push(cardFor(n, tab, true, next, card));
     }));
-    const h = document.createElement('div'); h.className = hits ? 'results-head' : 'empty';
-    h.textContent = hits ? `${hits} sonuç · ${isCompany() ? 'ekip notlarında' : 'tüm sekmelerde'}` : 'Sonuç bulunamadı.';
-    notesEl.append(h, frag);
+    cardCache = next;
+    const hits = els.length;
+    const headText = hits ? `${hits} sonuç · ${isCompany() ? 'ekip notlarında' : 'tüm sekmelerde'}` : 'Sonuç bulunamadı.';
+    const cur = notesEl.firstElementChild;
+    const h = cur && cur.dataset.head === '1' && cur.textContent === headText ? cur : document.createElement('div');
+    h.className = hits ? 'results-head' : 'empty'; h.dataset.head = '1'; h.textContent = headText;
+    setNoteList([h, ...els]);
   }
   function setSearch(q) {
     searching = !!String(q).trim();
@@ -1233,7 +1291,7 @@
   function applyTheme() {
     const sig = theme() + JSON.stringify(theme() === 'custom' ? customTheme() : '') + (darkMq && darkMq.matches);
     if (sig === themeSig) return;
-    themeSig = sig;
+    themeSig = sig; themeCardV = null;
     themeInline.forEach(k => body.style.removeProperty(k)); themeInline = [];
     if (theme() === 'custom') {
       // özel tema: seçilen 4 renkten bütün renkler (yazılar okunaklı kalacak şekilde) türetilir
@@ -1778,14 +1836,14 @@
     if (!d || !Array.isArray(d.tabs)) return;
     mergeState(d, spaces.personal);
     if (space !== 'personal') return;
-    renderTabs();
+    renderTabsIfChanged();
     if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
   if (api.onCompanyData) api.onCompanyData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
     mergeState(d, spaces.company);
     if (!isCompany()) return;
-    renderTabs();
+    renderTabsIfChanged();
     if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
   if (api.onCompanyStatus) api.onCompanyStatus(st => {
@@ -1795,7 +1853,11 @@
     if (panelOpen && view === 'settings' && section === 'team') renderSettings();
     if (isCompany() && panelOpen && view === 'notes' && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
   });
+  let locksSig = '{}';
   if (api.onCompanyLocks) api.onCompanyLocks(l => {
+    const sig = JSON.stringify(l || {});
+    if (sig === locksSig) return;
+    locksSig = sig;
     companyLocks = l || {};
     if (isCompany() && panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
