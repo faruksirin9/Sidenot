@@ -259,6 +259,9 @@ body.space-company .panel .note-body.ed { --cb-fill: var(--team); --cb-mark: var
 .refs .thumb.broken { display: grid; place-items: center; }
 .refs .thumb.broken img { display: none; }
 .refs .thumb.broken::after { content: 'Resim bulunamadı'; font-size: 11px; color: var(--muted); }
+.refs .thumb.pending { display: grid; place-items: center; }
+.refs .thumb.pending img { display: none; }
+.refs .thumb.pending::after { content: 'İndiriliyor…'; font-size: 11px; color: var(--muted); }
 
 .empty { padding: 28px 12px; text-align: center; font-size: 13px; line-height: 20px; color: var(--muted); }
 .empty b { color: var(--text); }

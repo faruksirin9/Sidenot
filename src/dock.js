@@ -33,6 +33,14 @@
         return name;
       },
       clipboardImage: async () => null,
+      // önizleme: ekip resmi (gönderildi sayılır; __teamImgOffline ile çevrimdışı denenir)
+      companyImage: async (bytes, ext) => {
+        const name = 'tm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + '.' + ext;
+        previewImgs[name] = URL.createObjectURL(new Blob([bytes], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
+        (window.__teamImgs = window.__teamImgs || []).push(name);
+        return { name, uploaded: !window.__teamImgOffline };
+      },
+      companyClipboardImage: async () => null,
       copyText: async t => { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } },
       openLink: u => { window.__lastLink = u; }, openSticky: id => { window.__lastSticky = id; },
       openRef: src => { window.__lastRef = src; },
@@ -325,7 +333,7 @@
     state.active = id; save();
     if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
-  function openPanel() { panelOpen = true; lastInside = Date.now(); disarm(); startHideCheck(); renderPanel(); renderTabs(); refreshLayout(); }
+  function openPanel() { panelOpen = true; lastInside = Date.now(); disarm(); startHideCheck(); if (settings.stayBehind && api.raise) api.raise(); renderPanel(); renderTabs(); refreshLayout(); }
   function closePanel() {
     if (!panelOpen) return;
     const a = document.activeElement;
@@ -600,7 +608,7 @@
     };
     mk('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'En üste sabitle', () => { note.pinned = !note.pinned; save(); refreshNotes(); }, note.pinned ? 'on' : '');
     mk('copy', 'Metni kopyala', () => copyText(note.text));
-    if (!isCompany()) mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id); if (!window.api) toast('Not ayrı pencerede açılır'); });
+    mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id, space); if (!window.api) toast('Not ayrı pencerede açılır'); });
     mk('more', 'Diğer: kod bloğu, resim, taşı, sil', e => openNoteMenu(note, tab, el, e.currentTarget));
     foot.append(meta, acts); el.appendChild(foot);
     return el;
@@ -620,7 +628,7 @@
       item('palette', 'Not rengi ve yazı rengi…', () => openStyleColor(anchor, noteStyleTarget(note, el)));
     }
     item('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
-    if (!isCompany()) item('image', 'Panodaki resmi ekle', () => pasteFromClipboard(note, tab, el));
+    if (!lockedBy(note)) item('image', 'Panodaki resmi ekle', () => pasteFromClipboard(note, tab, el));
     const others = state.tabs.filter(t => t !== tab);
     if (others.length) {
       const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Başka sekmeye taşı'; noteMenu.appendChild(lb);
@@ -996,17 +1004,26 @@
   const SIZES = [5, 3, 2, 1];               // satırdaki küçük resim sayısı: küçük → büyük
   const sizeOf = n => (n.size >= 0 && n.size < SIZES.length) ? n.size : 1;
 
+  // ekip notuna resim: önce küçültülüp ekibe gönderilir (çevrimdışıysa bağlanınca); herkes bir kez indirir
+  let teamOffline = false;
+  const teamImageNote = r => {
+    if (!r || r.error) { toast((r && r.error) || 'Resim eklenemedi'); return null; }
+    if (!r.uploaded) teamOffline = true;
+    return r.name;
+  };
+  const imageBlocked = note => { if (note && lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return true; } return false; };
   async function addImageFiles(files, note, tab, el) {
-    if (isCompany()) { toast('Ekip notlarına şimdilik resim eklenemiyor'); return; }
-    busy = true;
+    if (imageBlocked(note)) return;
+    busy = true; teamOffline = false;
     try {
       const names = [];
       for (const f of files) {
         const ext = (f.type.split('/')[1] || 'png').replace('jpeg', 'jpg');
-        const n = await api.saveImage(new Uint8Array(await f.arrayBuffer()), ext);
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const n = isCompany() ? teamImageNote(await api.companyImage(bytes, ext)) : await api.saveImage(bytes, ext);
         if (n) names.push(n);
       }
-      if (!names.length) { toast('Resim eklenemedi'); return; }
+      if (!names.length) { if (!isCompany()) toast('Resim eklenemedi'); return; }
       addImageNames(names, note, tab, el);
     } finally { busy = false; lastInside = Date.now(); }
   }
@@ -1019,16 +1036,18 @@
     (note.images = note.images || []).push(...names);
     note.t = Date.now(); saveNow();
     afterRefChange(note, tab, el);
-    toast(names.length === 1 ? 'Resim eklendi' : `${names.length} resim eklendi`);
+    const msg = names.length === 1 ? 'Resim eklendi' : `${names.length} resim eklendi`;
+    if (isCompany() && teamOffline) toast(msg + '; ekibe bağlanınca gönderilecek', null, null, 4000); else toast(msg);
   }
 
   async function pasteFromClipboard(note, tab, el) {
-    if (isCompany()) { toast('Ekip notlarına şimdilik resim eklenemiyor'); return; }
-    busy = true;
+    if (imageBlocked(note)) return;
+    busy = true; teamOffline = false;
     try {
-      const n = await api.clipboardImage();
-      if (!n) { toast('Panoda resim yok — önce bir resim ya da ekran görüntüsü kopyala'); return; }
-      addImageNames([n], note, tab, el);
+      const r = isCompany() ? await api.companyClipboardImage() : await api.clipboardImage();
+      if (!r) { toast('Panoda resim yok — önce bir resim ya da ekran görüntüsü kopyala'); return; }
+      const n = isCompany() ? teamImageNote(r) : r;
+      if (n) addImageNames([n], note, tab, el);
     } finally { busy = false; lastInside = Date.now(); }
   }
 
@@ -1061,7 +1080,7 @@
       b.onclick = e => { e.stopPropagation(); fn(); };
       return b;
     };
-    const resize = d => { note.size = Math.max(0, Math.min(SIZES.length - 1, size + d)); save(); afterRefChange(note, tab, el); };
+    const resize = d => { if (imageBlocked(note)) return; note.size = Math.max(0, Math.min(SIZES.length - 1, size + d)); save(); afterRefChange(note, tab, el); };
     head.append(lb,
       mkBtn('−', 'Küçük resimleri küçült', () => resize(-1), size === 0),
       mkBtn('+', 'Küçük resimleri büyüt', () => resize(1), size === SIZES.length - 1));
@@ -1075,11 +1094,15 @@
       t.title = 'Tıkla: büyük aç · Sağ tık: kaldır';
       const img = document.createElement('img');
       img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.draggable = false; img.src = thumbSrc(name);
-      img.onerror = () => t.classList.add('broken');
+      img.dataset.name = name;
+      // ekip resmi bu bilgisayara henüz inmediyse "indiriliyor" görünür; inince yenilenir
+      img.onerror = () => t.classList.add(isCompany() ? 'pending' : 'broken');
+      img.onload = () => t.classList.remove('pending', 'broken');
       t.appendChild(img);
       t.onclick = e => { e.stopPropagation(); api.openRef(imgSrc(name)); if (!window.api) toast('Resim büyük pencerede açılır'); };
       t.oncontextmenu = e => {
         e.preventDefault(); e.stopPropagation();
+        if (imageBlocked(note)) return;
         const i = note.images.indexOf(name);
         note.images.splice(i, 1); saveNow(); afterRefChange(note, tab, el);
         toast('Resim kaldırıldı', 'Geri al', () => { note.images.splice(i, 0, name); saveNow(); afterRefChange(note, tab, el); });
@@ -1247,7 +1270,7 @@
   function setGameMode(on) {
     settings.gameMode = !!on;
     api.setSetting('gameMode', settings.gameMode);
-    applyGameBtn();
+    applyGameBtn(); applyBehindBtn();
     if (view === 'settings') renderSettings();
     toast(on ? 'Oyun modu açık: panel, fare rayda 1,5 sn bekleyince açılır' : 'Oyun modu kapalı', null, null, 3500);
   }
@@ -1259,6 +1282,22 @@
     body.classList.toggle('game-mode', gameMode());
   }
   $('gameBtn').onclick = () => setGameMode(!gameMode());
+
+  // ---------- arkada kalabilir (her zaman üstte değil) ----------
+  function setStayBehind(on) {
+    settings.stayBehind = !!on;
+    api.setSetting('stayBehind', settings.stayBehind);
+    applyBehindBtn();
+    if (view === 'settings') renderSettings();
+    toast(on ? 'Arkada kalabilir: başka pencereye tıklayınca Sidenote arkada kalır; kısayol ya da tepsi simgesi öne getirir' : 'Her zaman üstte', null, null, 4000);
+  }
+  function applyBehindBtn() {
+    const b = $('behindBtn'), on = !!settings.stayBehind;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+    b.title = on ? 'Arkada kalabilir açık · tıkla: her zaman üstte olsun' : 'Arkada kalabilir: Sidenote her zaman üstte durmasın, diğer pencerelerin arkasında kalabilsin';
+  }
+  $('behindBtn').onclick = () => setStayBehind(!settings.stayBehind);
 
   $('addTab').onclick = () => {
     if (isCompany() && !companyReady()) { openPanel(); return; }
@@ -1383,6 +1422,7 @@
     const s = settings;
     return `<section class="set-sec"><h2>AÇILIŞ</h2>
         ${toggleHtml('gameMode', 'Oyun modu', 'Panel, fare rayın üzerinde 1,5 sn bekleyince açılır; o zamana kadar tıklamalar alttaki oyuna geçer.', s.gameMode)}
+        ${toggleHtml('stayBehind', 'Arkada kalabilir', 'Sidenote ve yapışkan notlar her zaman üstte durmaz; başka pencereye tıklayınca arkada kalır. Kısayol ya da tepsi simgesi öne getirir.', s.stayBehind)}
         ${toggleHtml('panelPinned', 'Paneli açık tut', 'Açıkken panel fare çekilince kapanmaz; ✕ ya da Esc ile kapanır.', pinned)}
         ${toggleHtml('openAtLogin', 'Windows açılışında başlat', '', s.openAtLogin)}</section>
       <section class="set-sec"><h2>KISAYOLLAR</h2><div class="keys">
@@ -1477,6 +1517,7 @@
       const k = d.toggle;
       if (k === 'panelPinned') { setPinned(!pinned); renderSettings(); return; }
       if (k === 'gameMode') { setGameMode(!gameMode()); return; }
+      if (k === 'stayBehind') { setStayBehind(!settings.stayBehind); return; }
       settings[k] = !settings[k]; api.setSetting(k, settings[k]); renderSettings(); return;
     }
     if (d.act === 'quitAsk') { quitConfirm(); return; }
@@ -1853,6 +1894,12 @@
     if (panelOpen && view === 'settings' && section === 'team') renderSettings();
     if (isCompany() && panelOpen && view === 'notes' && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
   });
+  // ekip resmi bu bilgisayara indi: o resmi gösteren küçük resimleri yenile
+  if (api.onCompanyImage) api.onCompanyImage(name => {
+    notesEl.querySelectorAll('img[data-name]').forEach(img => {
+      if (img.dataset.name === name) img.src = thumbSrc(name) + '?r=' + Date.now();
+    });
+  });
   let locksSig = '{}';
   if (api.onCompanyLocks) api.onCompanyLocks(l => {
     const sig = JSON.stringify(l || {});
@@ -1868,7 +1915,7 @@
     applyUpdateDot();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     applyTheme();
-    applyGameBtn();
+    applyGameBtn(); applyBehindBtn();
     if (panelOpen && view === 'settings' && !busy) renderSettings();   // renk penceresi açıkken çizme
     else if (panelOpen) $('pPin').classList.toggle('on', pinned);
   });
@@ -1896,7 +1943,7 @@
     applySpaceUi();
     applyUpdateDot();
     applyTheme();
-    applyGameBtn();
+    applyGameBtn(); applyBehindBtn();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     renderTabs(); refreshLayout();
     setIgnore(true);

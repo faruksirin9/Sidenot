@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('api', {
 
   setIgnore: v => ipcRenderer.send('dock:ignore', v),
   focus: () => ipcRenderer.invoke('dock:focus'),
+  raise: () => ipcRenderer.send('dock:raise'),
   release: () => ipcRenderer.send('dock:release'),
   dragStart: rect => ipcRenderer.send('dock:dragStart', rect),
   dragEnd: () => ipcRenderer.send('dock:dragEnd'),
@@ -39,7 +40,11 @@ contextBridge.exposeInMainWorld('api', {
   refClose: () => ipcRenderer.send('ref:close'),
 
   // yapışkan notlar, pano, linkler
-  openSticky: noteId => ipcRenderer.send('sticky:open', noteId),
+  openSticky: (noteId, space) => ipcRenderer.send('sticky:open', noteId, space),
+  stickyEditing: (noteId, on) => ipcRenderer.send('sticky:editing', noteId, !!on),
+  onStickyLock: cb => on('sticky:lock', cb),
+  onStickyDenied: cb => on('sticky:denied', cb),
+  onStickyImage: cb => on('sticky:imgReady', cb),
   onStickyInit: cb => on('sticky:init', cb),
   stickyUpdate: (noteId, patch) => ipcRenderer.send('sticky:update', noteId, patch),
   stickyClose: () => ipcRenderer.send('sticky:close'),
@@ -71,6 +76,9 @@ contextBridge.exposeInMainWorld('api', {
   companyAddMember: email => ipcRenderer.invoke('company:addMember', email),
   companyRemoveMember: key => ipcRenderer.invoke('company:removeMember', key),
   onCompanyData: cb => on('company:data', cb),
+  companyImage: (bytes, ext) => ipcRenderer.invoke('company:img', bytes, ext),
+  companyClipboardImage: () => ipcRenderer.invoke('company:imgClipboard'),
+  onCompanyImage: cb => on('company:imgReady', cb),
   onCompanyStatus: cb => on('company:status', cb),
   onCompanyLocks: cb => on('company:locks', cb),
   onCompanyPresence: cb => on('company:presence', cb),

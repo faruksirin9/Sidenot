@@ -95,6 +95,13 @@ const cleanStyle = (k, v) => {
   return /^#[0-9a-f]{6}$/i.test(v) ? v.toUpperCase() : null;
 };
 const styleKeys = n => { const o = {}; STYLE.forEach(k => { o[k] = cleanStyle(k, n && n[k]); }); return o; };
+// nottaki resimler: sunucuda "ad1|ad2" diye tek yazı olarak durur (dizi yerine: Firebase dizileri nesneye çevirebiliyor)
+const IMG_NAME = /^[a-z0-9-]{1,48}\.(png|jpe?g|webp|gif|bmp)$/i;
+const imagesOf = v => {
+  const list = Array.isArray(v) ? v : typeof v === 'string' ? v.split('|') : [];
+  return list.filter(x => typeof x === 'string' && IMG_NAME.test(x)).slice(0, 40);
+};
+const imagesStr = v => imagesOf(v).join('|') || null;
 const styleOf = n => { const o = {}; STYLE.forEach(k => { const v = cleanStyle(k, n && n[k]); if (v) o[k] = v; }); return o; };
 
 class CompanySync extends EventEmitter {
@@ -279,6 +286,42 @@ class CompanySync extends EventEmitter {
     const q = [tok ? 'auth=' + encodeURIComponent(tok) : '', extra.replace(/^&/, '')].filter(Boolean).join('&');
     return `${this.cfg.databaseURL}/${root}${path ? '/' + path : ''}.json${q ? '?' + q : ''}`;
   }
+  // ---------- ekip resimleri ----------
+  // Resimler panonun dışında, ayrı bir yolda durur (teams/{kod}_img): canlı akış onları taşımasın,
+  // her açılışta hepsi inmesin. Her kişi bir resmi yalnızca bir kez indirir (yerelde saklanır).
+  canImages() { return !!(this.cfg && this.keyMode() && this.auth); }
+  imageUrl(name, tok) {
+    const q = tok ? '?auth=' + encodeURIComponent(tok) : '';
+    return `${this.cfg.databaseURL}/teams/${this.cfg.team}_img/${String(name).replace(/\./g, ',')}.json${q}`;
+  }
+  async imageRest(method, name, body) {
+    if (!this.canImages() || !IMG_NAME.test(name)) return { ok: false };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const tok = await this.token();
+      const res = await this.fetch(this.imageUrl(name, tok), {
+        method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body)
+      });
+      if (res.status === 401 && attempt === 0) { this.auth.expiresAt = 0; continue; }
+      const text = await res.text();
+      let json = null; try { json = text ? JSON.parse(text) : null; } catch {}
+      return { ok: res.ok, status: res.status, json };
+    }
+    return { ok: false };
+  }
+  async putImage(name, buf, type) {
+    try {
+      const r = await this.imageRest('PUT', name, { d: Buffer.from(buf).toString('base64'), type: String(type || ''), by: this.auth.name || '', at: { '.sv': 'timestamp' } });
+      return !!r.ok;
+    } catch { return false; }
+  }
+  async getImage(name) {
+    try {
+      const r = await this.imageRest('GET', name);
+      if (!r.ok || !r.json || typeof r.json.d !== 'string') return null;
+      return Buffer.from(r.json.d, 'base64');
+    } catch { return null; }
+  }
+
   async rest(method, path, body, headers = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const tok = await this.token();
@@ -516,7 +559,8 @@ class CompanySync extends EventEmitter {
       if (!n || !tabsRaw[n.tab]) continue;
       (byTab[n.tab] = byTab[n.tab] || []).push({
         id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0,
-        by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {}), ...styleOf(n)
+        by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {}), ...styleOf(n),
+        ...(imagesOf(n.images).length ? { images: imagesOf(n.images) } : {})
       });
     }
     // yazılmayı bekleyen yerel değişiklikleri de göster (çevrimdışıyken kaybolmuş gibi görünmesin)
@@ -539,7 +583,7 @@ class CompanySync extends EventEmitter {
     ui.tabs.forEach((t, i) => {
       this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
       this.seen.tabs.add(t.id);
-      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, size: n.size, ...styleKeys(n) }; this.seen.notes.add(n.id); });
+      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, size: n.size, images: imagesStr(n.images), ...styleKeys(n) }; this.seen.notes.add(n.id); });
     });
     this.bases.set(this.ver, this.base);
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
@@ -574,16 +618,18 @@ class CompanySync extends EventEmitter {
       }
       (t.notes || []).forEach(n => {
         curNotes.add(n.id);
-        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, size: n.size, ...styleKeys(n) };
+        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, size: n.size, images: imagesStr(n.images), ...styleKeys(n) };
         const b2 = base.notes[n.id];
         const styleChanged = !b2 || STYLE.some(k => (b2[k] || null) !== want2[k]);
-        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || b2.size !== want2.size || styleChanged;
+        const imagesChanged = !b2 || (b2.images || null) !== want2.images;
+        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || b2.size !== want2.size || styleChanged || imagesChanged;
         if (!changed) return;
         const textChanged = !b2 || b2.text !== want2.text;
         const p = `board/notes/${n.id}`;
         upd[p + '/tab'] = want2.tab; upd[p + '/text'] = want2.text; upd[p + '/pinned'] = want2.pinned;
         if (want2.size !== undefined) upd[p + '/size'] = want2.size;
         if (styleChanged) STYLE.forEach(k => { upd[p + '/' + k] = want2[k]; });   // null = sil
+        if (imagesChanged) upd[p + '/images'] = want2.images;
         if (textChanged) { upd[p + '/t'] = now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         else if (!b2) { upd[p + '/t'] = n.t || now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         remember('notes', n.id, want2); this.seen.notes.add(n.id);

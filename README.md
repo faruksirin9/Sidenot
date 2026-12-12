@@ -51,6 +51,7 @@ Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kıs
 | Yazı tipi | Ayarlar › Görünüm: not ve yapışkan not için ayrı yazı tipi ve boyut (**A− / A+**). Listede hazırların yanında bilgisayarında kurulu bütün yazı tipleri var. Yeni kurduğun yazı tipleri Sidenote yeniden başlayınca listeye girer. |
 | Rayı taşı | Rayın üstündeki tutamacı sürükleyip herhangi bir ekranda bırak; kenara yakın bırakırsan yapışır. Ya da Ayarlar › Görünüm › Konum: **Sol / Sağ / Üst** ve **Ekran 1 / 2 / 3** ("Ekran numaralarını göster" hangisinin hangisi olduğunu gösterir). |
 | Oyun modu | Sol alttaki oyun kolu düğmesi (ya da Ayarlar › Davranış). Açıkken panel ancak fare rayda 1,5 sn bekleyince açılır, ray bu sürede dolar; o zamana kadar tıklamalar oyuna geçer. |
+| Arkada kalabilir | Sol alttaki katman düğmesi (ya da Ayarlar › Davranış, ya da tepsi menüsü). Açıkken Sidenote, yapışkan notlar ve büyük resim pencereleri her zaman üstte durmaz: başka bir pencereye tıklayınca onların arkasında kalır (PureRef'teki "Always on top" kapalıyken olduğu gibi). Panel açılınca, kısayolla (`Ctrl+Alt+Space`) ya da tepsi simgesine tıklayınca bir kez öne gelir. Kapatınca her şey yine en üstte durur. |
 | Kod bloğu | **⋯ → Kod bloğu ekle** ya da satıra ```` ``` ```` yazıp `Enter` (dil adı da yazılabilir: ```` ```js ````). Bloğun içinde `Enter` yeni satır, en sonda iki kez `Enter` bloktan çıkar. **Kopyala** düğmesi içeriği panoya alır. Satır içinde `` `komut` `` yazarsan tıklayınca kopyalanır (yazarken `Ctrl`+tık). |
 | Linkler | http(s) ile başlayan adresler tıklanabilir, tarayıcıda açılır. Notu yazarken bağlantıyı açmak için `Ctrl`+tık. |
 | Yapışkan not | Notun üzerindeki yapışkan not düğmesi: not her zaman üstte duran küçük bir pencerede açılır, panelle anlık eşitlenir. Konumu hatırlanır. Kapatmak notu silmez. |
@@ -69,6 +70,8 @@ Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları aras�
 - Sol altta **ÇEVRİMİÇİ** listesinde o an Sidenote'u açık olan ekip arkadaşların görünür (ekip koduyla kullanımda).
 - Biri bir notu düzenlerken not başkalarına kilitlenir ve üzerinde "Ahmet düzenliyor…" yazar.
 - Her notun altında son değiştirenin adı görünür.
+- Ekip notlarına da resim eklenir: düzenlerken `Ctrl+V`, sürükle-bırak ya da **⋯ › Panodaki resmi ekle**. Resim gönderilmeden önce küçültülür (en uzun kenar 2560 px, büyük olanlar JPEG) ve ekibin Firebase'inde panodan ayrı bir yerde durur; her arkadaşın bilgisayarına bir kez iner. İnternet yokken eklenen resim bağlantı gelince gönderilir. Tek resim en fazla 4 MB.
+- Ekip notu da yapışkan not olarak ekrana alınabilir. Yapışkanda yazmaya başlayınca not kilitlenir; başkası düzenliyorsa yapışkanda "Ahmet düzenliyor…" yazar ve yazılamaz.
 - İnternet yokken yazılanlar bekler ve bağlantı gelince gönderilir.
 - Kişisel notlar Firebase'e hiç gitmez.
 - Hesap gerekmez: ekibi kuran kişi Firebase kodunu yapıştırır, Sidenote gizli bir ekip kodu (`SN2:…`) üretir. Bu kodu yapıştırıp adını yazan ekibe katılır. Kodu yalnızca ekibinle paylaş.

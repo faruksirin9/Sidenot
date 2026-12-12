@@ -12,12 +12,16 @@
       onStickyInit: cb => setTimeout(() => cb({ noteId: 'n1', data: demo }), 0),
       onData: () => {}, getSettings: async () => ({}), onSettings: () => {}, setSetting: (k, v) => { window.__lastSetting = v; },
       stickyUpdate: (id, p) => { window.__lastUpdate = p; }, stickyClose: () => {},
+      stickyEditing: (id, on) => { (window.__editing = window.__editing || []).push(on); },
+      onStickyLock: cb => { window.__lock = cb; }, onStickyDenied: cb => { window.__denied = cb; }, onStickyImage: () => {},
       openRef: () => {}, openLink: u => { window.__lastLink = u; },
       copyText: async t => { window.__lastCopy = t; return true; }
     };
   })();
 
   let noteId = null, data = null, ed = null, sendT = null, missed = false;   // missed: yazarken gelen değişiklik
+  let space = 'personal', lockBy = null;   // ekip notu: başkası düzenliyorsa adı
+  const team = () => space === 'company';
   const editingNow = () => !!(ed && ed.isFocused());
 
   function find() {
@@ -54,8 +58,11 @@
     // not her zaman göründüğü gibi düzenlenir: tıklanan yere imleç, onay kutuları kutu olarak kalır
     ed = KenarEditor.create({
       text: note.text,
-      historyKey: 's:' + note.id,
+      historyKey: (team() ? 'sc:' : 's:') + note.id,
       placeholder: 'Yazmak için tıkla…',
+      readOnly: !!lockBy,
+      onBlocked: () => toast(lockBy + ' düzenliyor'),
+      onFocus: () => { if (team()) api.stickyEditing(noteId, true); },
       onChange: (txt, kind) => {
         const f2 = find(); if (!f2) return;
         f2.note.text = txt;
@@ -66,6 +73,7 @@
         const f2 = find(); if (!f2) return;
         f2.note.text = ed.finalize();
         clearTimeout(sendT); api.stickyUpdate(noteId, { text: f2.note.text });
+        if (team()) api.stickyEditing(noteId, false);
         document.title = (f2.note.text.split('\n')[0] || f2.tab.name).slice(0, 60);
         if (missed) { missed = false; setTimeout(render, 0); }   // yazarken gelenleri (resim vb.) şimdi çiz
       },
@@ -81,7 +89,10 @@
       note.images.forEach(name => {
         const src = 'kref://img/' + encodeURIComponent(name);
         const t = document.createElement('div'); t.className = 'thumb'; t.title = 'Büyük aç';
-        const img = document.createElement('img'); img.src = 'kref://thumb/' + encodeURIComponent(name); img.alt = ''; img.draggable = false; img.loading = 'lazy';
+        const img = document.createElement('img'); img.alt = ''; img.draggable = false; img.loading = 'lazy'; img.dataset.name = name;
+        img.onerror = () => t.classList.add('pending');            // ekip resmi henüz inmedi
+        img.onload = () => t.classList.remove('pending');
+        img.src = 'kref://thumb/' + encodeURIComponent(name);
         t.appendChild(img); t.onclick = () => api.openRef(src);
         grid.appendChild(t);
       });
@@ -97,7 +108,20 @@
     e.preventDefault(); edit();
   });
 
-  api.onStickyInit(({ noteId: id, data: d }) => { noteId = id; data = d; render(); });
+  api.onStickyInit(({ noteId: id, data: d, space: sp }) => { noteId = id; data = d; space = sp === 'company' ? 'company' : 'personal'; render(); });
+  // ekip notu: başkası düzenlerken salt okunur
+  const applyLock = () => {
+    document.body.classList.toggle('locked', !!lockBy);
+    $('lockNote').textContent = lockBy ? lockBy + ' düzenliyor…' : '';
+    if (ed) ed.setReadOnly(!!lockBy);
+  };
+  if (api.onStickyLock) api.onStickyLock(name => { lockBy = name || null; applyLock(); });
+  // kilit alınamadı: yazılanlar kaydedilmedi
+  if (api.onStickyDenied) api.onStickyDenied(by => { if (ed && ed.isFocused()) ed.blur(); toast(by + ' bu notu düzenliyor, yazdıkların kaydedilmedi'); });
+  // ekip resmi indi: o resmi yeniden yükle
+  if (api.onStickyImage) api.onStickyImage(name => {
+    content.querySelectorAll('img[data-name]').forEach(img => { if (img.dataset.name === name) img.src = 'kref://thumb/' + encodeURIComponent(name) + '?r=' + Date.now(); });
+  });
   api.onData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
     // düzenlerken gelen güncelleme, yazılan metni ezmesin

@@ -70,6 +70,7 @@ function start() {
     panelPinned: true,
     theme: 'night',
     gameMode: false,
+    stayBehind: false,   // açıkken pencereler her zaman üstte değil, diğer pencerelerin arkasında kalabilir
     fonts: { panelFamily: 'ui', panelSize: 14, stickyFamily: 'print', stickySize: 15 }
   };
   const FONT_KEYS = ['ui', 'print', 'ink', 'georgia', 'bahn', 'mono'];
@@ -134,19 +135,28 @@ function start() {
   // Notta tam boyutlu resim yerine ~400 px'lik JPEG kopya gösterilir; bellek ve açılış hızı için.
   const THUMB_W = 400;
   const thumbsDir = () => path.join(imagesDir(), 'thumbs');
-  const thumbPath = name => path.join(thumbsDir(), path.basename(name) + '.jpg');
+  // Ekip notlarının resimleri kişisel veri klasörüne karışmasın: ayrı klasörde (yalnızca bu bilgisayarda önbellek)
+  const teamImagesDir = () => path.join(userDir, 'team-images');
+  // resmin bulunduğu klasör (önce kişisel, sonra ekip)
+  const imgDirOf = name => {
+    const b = path.basename(name);
+    for (const d of [imagesDir(), teamImagesDir()]) if (fs.existsSync(path.join(d, b))) return d;
+    return null;
+  };
 
   // Küçük kopyayı üretir; üretilemezse (desteklenmeyen biçim vb.) null döner ve orijinal kullanılır
   function makeThumb(name) {
     try {
-      const out = thumbPath(name);
+      const dir = imgDirOf(name);
+      if (!dir) return null;
+      const out = path.join(dir, 'thumbs', path.basename(name) + '.jpg');
       if (fs.existsSync(out)) return out;
-      const img = nativeImage.createFromPath(path.join(imagesDir(), path.basename(name)));
+      const img = nativeImage.createFromPath(path.join(dir, path.basename(name)));
       if (img.isEmpty()) return null;
       const { width, height } = img.getSize();
       if (!width || !height) return null;
       const small = width > THUMB_W ? img.resize({ width: THUMB_W, quality: 'good' }) : img;
-      fs.mkdirSync(thumbsDir(), { recursive: true });
+      fs.mkdirSync(path.join(dir, 'thumbs'), { recursive: true });
       fs.writeFileSync(out, small.toJPEG(82));
       return out;
     } catch (e) { console.error('Küçük resim üretilemedi:', e); return null; }
@@ -281,17 +291,35 @@ function start() {
   // Windows'ta pencerenin odaklanabilirliği değişince "her zaman üstte" bayrağı düşebiliyor;
   // ayrıca bazı uygulamalar kendini sonradan en üste alıyor. Bu yüzden bayrak her fırsatta
   // yeniden veriliyor ve kısa aralıklarla kontrol ediliyor.
+  // "Arkada kalabilir" açıkken (PureRef'teki gibi) hiçbir pencere üstte tutulmaz; kısayol, tepsi ya da
+  // panelin açılması onu bir kez öne getirir, başka pencereye tıklayınca yine arkada kalır.
   const DOCK_LEVEL = 'screen-saver';
+  const onTop = () => !settings.stayBehind;
   function setDockFocusable(v) {
     if (!dock || dock.isDestroyed()) return;
     dock.setFocusable(v);
-    dock.setAlwaysOnTop(true, DOCK_LEVEL);
+    if (onTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
   }
   function keepOnTop() {
+    if (!onTop()) return;
     if (dock && !dock.isDestroyed() && dock.isVisible() && !dock.isAlwaysOnTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
     for (const w of [...stickyWins.values(), ...refWins]) {
       if (w && !w.isDestroyed() && !w.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'floating');
     }
+  }
+  // ayar değişince bütün pencerelere uygula
+  function applyOnTop() {
+    const top = onTop();
+    if (dock && !dock.isDestroyed()) { if (top) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); } else dock.setAlwaysOnTop(false); }
+    for (const w of [...stickyWins.values(), ...refWins]) {
+      if (!w || w.isDestroyed()) continue;
+      if (top) w.setAlwaysOnTop(true, 'floating'); else w.setAlwaysOnTop(false);
+    }
+  }
+  // arkada kalma açıkken öne getir (odağı çalmadan)
+  function raiseDock() {
+    if (onTop() || !dock || dock.isDestroyed()) return;
+    dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); dock.setAlwaysOnTop(false);
   }
 
   // ---------- pencereler ----------
@@ -306,13 +334,13 @@ function start() {
       ...l.bounds,
       frame: false, transparent: true, backgroundColor: '#00000000',
       resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
-      skipTaskbar: true, alwaysOnTop: true, focusable: false, hasShadow: false, show: false,
+      skipTaskbar: true, alwaysOnTop: onTop(), focusable: false, hasShadow: false, show: false,
       webPreferences: webPrefs
     });
-    dock.setAlwaysOnTop(true, DOCK_LEVEL);
-    // bayrak düşerse hemen geri ver
+    if (onTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
+    // bayrak düşerse hemen geri ver (arkada kalma kapalıyken)
     dock.on('always-on-top-changed', (e, isTop) => {
-      if (!isTop) setTimeout(() => { if (dock && !dock.isDestroyed()) dock.setAlwaysOnTop(true, DOCK_LEVEL); }, 0);
+      if (!isTop && onTop()) setTimeout(() => { if (dock && !dock.isDestroyed() && onTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL); }, 0);
     });
     dock.setIgnoreMouseEvents(true, { forward: true });
     dock.loadFile(path.join(__dirname, 'dock.html'));
@@ -413,8 +441,9 @@ function start() {
         let file;
         const name = path.basename(rest);
         if (!IMG_RE.test(name)) return new Response('yok', { status: 404 });
-        const orig = path.join(imagesDir(), name);
-        if (!fs.existsSync(orig)) return new Response('yok', { status: 404 });
+        const dir = imgDirOf(name);
+        if (!dir) return new Response('yok', { status: 404 });
+        const orig = path.join(dir, name);
         if (u.host === 'img') file = orig;
         else if (u.host === 'thumb') file = makeThumb(name) || orig;   // eski resimler için ilk istekte üretilir
         else return new Response('yok', { status: 404 });
@@ -443,11 +472,11 @@ function start() {
       fresh = true;
     }
     const w = new BrowserWindow({
-      ...b, frame: false, backgroundColor: '#141010', alwaysOnTop: true, skipTaskbar: true,
+      ...b, frame: false, backgroundColor: '#141010', alwaysOnTop: onTop(), skipTaskbar: true,
       resizable: true, minWidth: 160, minHeight: 120, minimizable: false, maximizable: false, fullscreenable: false,
       show: false, webPreferences: webPrefs
     });
-    w.setAlwaysOnTop(true, 'floating');
+    if (onTop()) w.setAlwaysOnTop(true, 'floating');
     w.refSrc = src; w.refFresh = fresh;
     w.loadFile(path.join(__dirname, 'ref.html'));
     w.webContents.once('did-finish-load', () => w.webContents.send('ref:state', { src }));
@@ -475,11 +504,17 @@ function start() {
     for (const t of data.tabs) { const n = (t.notes || []).find(x => x.id === id); if (n) return { note: n, tab: t }; }
     return null;
   }
+  // ekip panosundaki not (yapışkan not için)
+  function findTeamNote(id, ui) {
+    for (const t of (ui || company.uiState()).tabs) { const n = (t.notes || []).find(x => x.id === id); if (n) return { note: n, tab: t }; }
+    return null;
+  }
+  const findIn = (space, id, ui) => (space === 'company' ? findTeamNote(id, ui) : findNote(id));
   // Veriyi dock'a ve açık yapışkan notlara gönder (değişikliği yapan pencere hariç).
   // Yapışkan not yalnızca kendi notu (ya da sekmesinin rengi/adı) değiştiyse alır: panelde yazarken
   // açık yapışkan notların hepsi her kayıtta yeniden çizilmesin.
-  const stickySig = noteId => {
-    const f = findNote(noteId);
+  const stickySig = (noteId, space, ui) => {
+    const f = findIn(space, noteId, ui);
     if (!f) return 'yok';
     const n = f.note;
     return JSON.stringify([n.text, n.bg || '', n.ink || '', n.font || '', n.size, n.images || [], f.tab.color, f.tab.name]);
@@ -487,7 +522,7 @@ function start() {
   function broadcast(exceptWc) {
     if (dock && !dock.isDestroyed() && dock.webContents !== exceptWc) dock.webContents.send('data:updated', data);
     for (const [noteId, w] of stickyWins) {
-      if (!w || w.isDestroyed()) continue;
+      if (!w || w.isDestroyed() || w.space === 'company') continue;   // ekip notları kendi verisini alır
       const sig = stickySig(noteId);
       if (w.webContents === exceptWc) { w.sentSig = sig; continue; }   // değişikliği bu pencere yaptı
       if (w.sentSig === sig) continue;
@@ -499,16 +534,22 @@ function start() {
   // ---------- yapışkan notlar ----------
   let stickySaveT = null;
   const stickySnapshot = () => [...stickyWins.entries()].filter(([, w]) => !w.isDestroyed())
-    .map(([noteId, w]) => ({ noteId, bounds: w.getBounds() }));
+    .map(([noteId, w]) => ({ noteId, bounds: w.getBounds(), ...(w.space === 'company' ? { space: 'company' } : {}) }))
+    .concat([...waitingTeamStickies].map(([noteId, bounds]) => ({ noteId, bounds, space: 'company' })));   // pano gelince açılacaklar da kalsın
   function persistStickies() {
     if (quitting) return;
     clearTimeout(stickySaveT);
     stickySaveT = setTimeout(() => { settings.stickies = stickySnapshot(); saveSettings(); }, 400);
   }
 
-  function openSticky(noteId, bounds) {
-    const found = findNote(noteId);
-    if (!found) return;
+  function openSticky(noteId, bounds, space) {
+    space = space === 'company' ? 'company' : 'personal';
+    const found = findIn(space, noteId);
+    if (!found) {
+      // ekip notu: açılışta pano henüz gelmemiş olabilir, gelince açılır
+      if (space === 'company' && bounds) waitingTeamStickies.set(noteId, bounds);
+      return;
+    }
     const existing = stickyWins.get(noteId);
     if (existing && !existing.isDestroyed()) { existing.show(); existing.focus(); return; }
     let b = bounds;
@@ -520,13 +561,19 @@ function start() {
       b = { width: 300, height: 300, x: Math.round(wa.x + wa.width / 2 - 150), y: Math.round(wa.y + wa.height / 2 - 150) };
     }
     const w = new BrowserWindow({
-      ...b, frame: false, backgroundColor: /^#[0-9a-f]{6}$/i.test(found.tab.color || '') ? found.tab.color : '#D9BA7A', alwaysOnTop: true, skipTaskbar: true,
+      ...b, frame: false, backgroundColor: /^#[0-9a-f]{6}$/i.test(found.tab.color || '') ? found.tab.color : '#D9BA7A', alwaysOnTop: onTop(), skipTaskbar: true,
       resizable: true, minWidth: 180, minHeight: 110, minimizable: false, maximizable: false, fullscreenable: false,
       show: false, webPreferences: webPrefs
     });
-    w.setAlwaysOnTop(true, 'floating');
+    if (onTop()) w.setAlwaysOnTop(true, 'floating');
     w.loadFile(path.join(__dirname, 'sticky.html'));
-    w.webContents.once('did-finish-load', () => { w.sentSig = stickySig(noteId); w.webContents.send('sticky:init', { noteId, data }); });
+    w.space = space;
+    w.webContents.once('did-finish-load', () => {
+      const d = space === 'company' ? company.uiState() : data;
+      w.sentSig = stickySig(noteId, space, d);
+      w.webContents.send('sticky:init', { noteId, data: d, space });
+      if (space === 'company') { const l = company.activeLocks()[noteId]; w.webContents.send('sticky:lock', l ? l.name || 'Biri' : null); }
+    });
     w.once('ready-to-show', () => w.showInactive());
     w.on('moved', persistStickies);
     w.on('resized', persistStickies);
@@ -537,11 +584,82 @@ function start() {
 
   // notu silinen yapışkan pencereleri kapat
   function closeOrphanStickies() {
-    for (const [id, w] of stickyWins) if (!findNote(id) && !w.isDestroyed()) w.close();
+    for (const [id, w] of stickyWins) if (w.space !== 'company' && !findNote(id) && !w.isDestroyed()) w.close();
   }
 
-  ipcMain.on('sticky:open', (e, noteId) => openSticky(noteId));
+  // ---------- ekip notu yapışkan pencereleri ----------
+  // Yazmaya başlayınca not kilitlenir (panelde olduğu gibi); kilit gelene kadar yazılanlar bekler,
+  // başkası almışsa yazılanlar kaydedilmez ve pencere uyarır.
+  const waitingTeamStickies = new Map();   // not id → konum (pano gelince açılacak)
+  const teamEdits = new Map();             // not id → { lock: 'pending'|'ok'|'denied', text }
+  function teamStickiesData(ui) {
+    for (const [noteId, b] of [...waitingTeamStickies]) if (findTeamNote(noteId, ui)) { waitingTeamStickies.delete(noteId); openSticky(noteId, b, 'company'); }
+    const ready = company.status === 'online';
+    for (const [noteId, w] of stickyWins) {
+      if (!w || w.isDestroyed() || w.space !== 'company') continue;
+      if (!findTeamNote(noteId, ui)) { if (ready && ui.tabs.length) w.close(); continue; }   // not silindi
+      const sig = stickySig(noteId, 'company', ui);
+      if (w.sentSig === sig) continue;
+      w.sentSig = sig;
+      w.webContents.send('data:updated', ui);
+    }
+  }
+  function teamStickiesLocks(locks) {
+    for (const [noteId, w] of stickyWins) {
+      if (!w || w.isDestroyed() || w.space !== 'company') continue;
+      const l = (locks || {})[noteId];
+      w.webContents.send('sticky:lock', l ? l.name || 'Biri' : null);
+    }
+  }
+  function applyTeamText(noteId, text) {
+    const ui = company.uiState();
+    const f = findTeamNote(noteId, ui);
+    if (!f || typeof text !== 'string' || f.note.text === text) return;
+    f.note.text = text;
+    company.saveUi(ui);
+  }
+  // kilit alınamadı: pencereyi uyar ve sunucudaki hâli yeniden gönder (yazılanlar geri alınsın)
+  function teamDenied(w, noteId, by) {
+    if (!w || w.isDestroyed()) return;
+    w.webContents.send('sticky:denied', by || 'Biri');
+    const ui = company.uiState();
+    w.sentSig = stickySig(noteId, 'company', ui);
+    w.webContents.send('data:updated', ui);
+  }
+  ipcMain.on('sticky:editing', (e, noteId, on) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    if (!w || w.space !== 'company') return;
+    if (on) {
+      const s = { lock: 'pending', text: null };
+      teamEdits.set(noteId, s);
+      company.lock(noteId).then(r => {
+        const ok = !!(r && r.ok);
+        if (teamEdits.get(noteId) !== s) {   // bu arada yazmayı bitirdi
+          if (ok) { if (s.text !== null) applyTeamText(noteId, s.text); setTimeout(() => company.unlock(noteId), 300); }
+          else if (s.text !== null) teamDenied(w, noteId, r && r.by);
+          return;
+        }
+        if (ok) { s.lock = 'ok'; if (s.text !== null) { applyTeamText(noteId, s.text); s.text = null; } }
+        else { s.lock = 'denied'; teamDenied(w, noteId, (r && r.by) || (r && r.reason)); }
+      }).catch(() => { s.lock = 'denied'; });
+    } else {
+      const s = teamEdits.get(noteId);
+      teamEdits.delete(noteId);
+      if (s && s.lock === 'ok') setTimeout(() => company.unlock(noteId), 300);
+    }
+  });
+  function teamStickyUpdate(noteId, patch) {
+    if (!patch || typeof patch.text !== 'string') return;
+    const s = teamEdits.get(noteId);
+    if (!s) { if (!company.activeLocks()[noteId]) applyTeamText(noteId, patch.text); return; }   // yazmadan işaretleme
+    if (s.lock === 'ok') applyTeamText(noteId, patch.text);
+    else if (s.lock === 'pending') s.text = patch.text;
+  }
+
+  ipcMain.on('sticky:open', (e, noteId, space) => openSticky(noteId, null, space));
   ipcMain.on('sticky:update', (e, noteId, patch) => {
+    const sw = BrowserWindow.fromWebContents(e.sender);
+    if (sw && sw.space === 'company') { teamStickyUpdate(noteId, patch); return; }
     const found = findNote(noteId);
     if (!found || !patch) return;
     const t = Date.now();
@@ -739,11 +857,103 @@ function start() {
   };
   const company = new CompanySync({ store: companyStore });
   const toDock = (ch, ...a) => { if (dock && !dock.isDestroyed()) dock.webContents.send(ch, ...a); };
-  company.on('data', d => toDock('company:data', d));
-  company.on('status', st => toDock('company:status', companyPublic(st)));
-  company.on('locks', l => toDock('company:locks', l));
+  company.on('data', d => { toDock('company:data', d); teamStickiesData(d); fetchTeamImages(d); });
+  company.on('status', st => {
+    toDock('company:status', companyPublic(st));
+    if (st === 'online') { retryTeamUploads(); fetchTeamImages(company.uiState()); cleanupTeamImages(); }
+  });
+  company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); });
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
+
+  // ---------- ekip notlarındaki resimler ----------
+  // Resim gönderilmeden önce küçültülür (en uzun kenar 2560 px; büyük olanlar JPEG). Ad, içeriğin özeti:
+  // aynı resim iki kez eklenirse bir kez saklanır. Gönderilemezse (çevrimdışı) bağlanınca yeniden denenir.
+  const TEAM_IMG_MAX = 2560, TEAM_IMG_LIMIT = 4e6;
+  const mimeOf = name => 'image/' + (path.extname(name).slice(1).toLowerCase().replace('jpg', 'jpeg'));
+  const teamUploadsFile = () => path.join(teamImagesDir(), 'gonderilecek.json');
+  const teamUploads = new Set((readJSON(path.join(userDir, 'team-images', 'gonderilecek.json'), []) || []).filter(x => typeof x === 'string'));
+  const saveTeamUploads = () => { try { fs.mkdirSync(teamImagesDir(), { recursive: true }); writeJSONAtomic(teamUploadsFile(), [...teamUploads]); } catch {} };
+  function prepTeamImage(buf, ext) {
+    ext = String(ext || 'png').toLowerCase().replace('jpeg', 'jpg');
+    if (!['png', 'jpg', 'webp', 'gif', 'bmp'].includes(ext)) ext = 'png';
+    let out = buf, oext = ext;
+    const img = ext === 'gif' ? null : nativeImage.createFromBuffer(buf);   // hareketli GIF olduğu gibi gider
+    if (img && !img.isEmpty()) {
+      const { width, height } = img.getSize();
+      const big = Math.max(width, height) > TEAM_IMG_MAX;
+      if (big || buf.length > 1.2e6 || ext === 'bmp') {
+        const r = big ? img.resize(width >= height ? { width: TEAM_IMG_MAX, quality: 'good' } : { height: TEAM_IMG_MAX, quality: 'good' }) : img;
+        const png = ext === 'png' ? r.toPNG() : null;               // ekran görüntüsü PNG'yse ve yeterince küçükse net kalsın
+        if (png && png.length <= 1.2e6) { out = png; oext = 'png'; } else { out = r.toJPEG(88); oext = 'jpg'; }
+      }
+    }
+    return out.length > TEAM_IMG_LIMIT ? null : { buf: out, ext: oext };
+  }
+  async function addTeamImage(buf, ext) {
+    if (!company.canImages()) return { error: 'Ekibe bağlı değilsin' };
+    const p = prepTeamImage(buf, ext);
+    if (!p) return { error: 'Resim çok büyük (en fazla 4 MB)' };
+    const name = crypto.createHash('sha1').update(p.buf).digest('hex').slice(0, 24) + '.' + p.ext;
+    fs.mkdirSync(teamImagesDir(), { recursive: true });
+    const file = path.join(teamImagesDir(), name);
+    if (!fs.existsSync(file)) fs.writeFileSync(file, p.buf);
+    makeThumb(name);
+    const uploaded = await company.putImage(name, p.buf, mimeOf(name));
+    if (!uploaded) { teamUploads.add(name); saveTeamUploads(); scheduleTeamRetry(); }
+    return { name, uploaded };
+  }
+  let teamRetryT = null;
+  const scheduleTeamRetry = () => { if (!teamRetryT) teamRetryT = setTimeout(() => { teamRetryT = null; retryTeamUploads(); fetchTeamImages(company.uiState()); }, 60000); };
+  async function retryTeamUploads() {
+    if (!teamUploads.size || !company.canImages()) return;
+    for (const name of [...teamUploads]) {
+      const f = path.join(teamImagesDir(), name);
+      if (!fs.existsSync(f)) { teamUploads.delete(name); continue; }
+      if (await company.putImage(name, fs.readFileSync(f), mimeOf(name))) teamUploads.delete(name);
+      else { scheduleTeamRetry(); break; }
+    }
+    saveTeamUploads();
+  }
+  // panodaki notların bu bilgisayarda olmayan resimlerini indir (her resim bir kez)
+  const teamFetch = new Map();   // ad → 'busy' ya da son başarısız deneme zamanı
+  function fetchTeamImages(ui) {
+    if (!company.canImages() || !ui || !Array.isArray(ui.tabs)) return;
+    for (const t of ui.tabs) for (const n of t.notes || []) for (const name of n.images || []) {
+      if (imgDirOf(name)) continue;
+      const st = teamFetch.get(name);
+      if (st === 'busy' || (st && Date.now() - st < 60000)) continue;
+      teamFetch.set(name, 'busy');
+      company.getImage(name).then(buf => {
+        if (!buf || !buf.length) { teamFetch.set(name, Date.now()); scheduleTeamRetry(); return; }
+        fs.mkdirSync(teamImagesDir(), { recursive: true });
+        fs.writeFileSync(path.join(teamImagesDir(), name), buf);
+        makeThumb(name);
+        teamFetch.delete(name);
+        toDock('company:imgReady', name);
+        for (const w of stickyWins.values()) if (w && !w.isDestroyed() && w.space === 'company') w.webContents.send('sticky:imgReady', name);
+      }).catch(() => { teamFetch.set(name, Date.now()); scheduleTeamRetry(); });
+    }
+  }
+  // panoda artık hiçbir notun kullanmadığı ekip resimlerini 2 hafta sonra yerelden sil (sunucuda kalır)
+  let teamCleaned = false;
+  function cleanupTeamImages() {
+    if (teamCleaned) return;
+    teamCleaned = true;
+    try {
+      const dir = teamImagesDir();
+      if (!fs.existsSync(dir)) return;
+      const used = new Set(company.uiState().tabs.flatMap(t => t.notes.flatMap(n => n.images || [])));
+      (settings.refs || []).forEach(r => { const m = /^kref:\/\/img\/(.+)$/.exec(r.src || ''); if (m) used.add(decodeURIComponent(m[1])); });
+      teamUploads.forEach(n => used.add(n));
+      const old = Date.now() - 14 * 86400e3;
+      for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (!d.isFile() || !IMG_RE.test(d.name) || used.has(d.name)) continue;
+        const full = path.join(dir, d.name);
+        if (fs.statSync(full).mtimeMs < old) { fs.unlinkSync(full); try { fs.unlinkSync(path.join(dir, 'thumbs', d.name + '.jpg')); } catch {} }
+      }
+    } catch (e) { console.error('Ekip resmi temizliği:', e); }
+  }
   // GitHub'dan derlenen kurulu sürümde app-update.yml depo bilgisini taşır → ekibe verilecek indirme bağlantısı
   let downloadUrlCache;
   function downloadUrl() {
@@ -921,6 +1131,7 @@ function start() {
         { label: 'Serbest (sürükleyerek)', type: 'radio', checked: settings.pos.mode === 'float', enabled: settings.pos.mode === 'float' }
       ] },
       { label: 'Oyun modu (panel geç açılır)', type: 'checkbox', checked: !!settings.gameMode, click: m => setSetting('gameMode', m.checked) },
+      { label: 'Arkada kalabilir (her zaman üstte değil)', type: 'checkbox', checked: !!settings.stayBehind, click: m => setSetting('stayBehind', m.checked) },
       { label: 'Windows açılışında başlat', type: 'checkbox', checked: openAtLogin, click: m => setSetting('openAtLogin', m.checked) },
       { label: `Açık resimleri kapat (${refWins.size})`, enabled: refWins.size > 0, click: () => [...refWins].forEach(w => w.close()) },
       { type: 'separator' },
@@ -1054,6 +1265,7 @@ function start() {
       theme: normTheme(settings.theme),
       customTheme: settings.customTheme || null,
       gameMode: !!settings.gameMode,
+      stayBehind: !!settings.stayBehind,
       fonts: { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) },
       autoHide: settings.autoHide,
       openAtLogin: isOpenAtLogin(),
@@ -1081,6 +1293,8 @@ function start() {
       setOpenAtLogin(!!value);
     } else if (key === 'gameMode') {
       settings.gameMode = !!value; saveSettings(); rebuildTray(); pushSettings(); return;
+    } else if (key === 'stayBehind') {
+      settings.stayBehind = !!value; saveSettings(); applyOnTop(); rebuildTray(); pushSettings(); return;
     } else if (key === 'theme') {
       settings.theme = normTheme(value); saveSettings(); pushSettings(); return;
     } else if (key === 'customTheme') {
@@ -1160,7 +1374,7 @@ function start() {
     const failed = [];
     if (!globalShortcut.register(settings.hotkeyToggle, () => {
       if (hidden) setVisible(true);
-      dock.webContents.send('dock:toggle');
+      raiseDock(); dock.webContents.send('dock:toggle');
     })) failed.push(settings.hotkeyToggle);
     if (!globalShortcut.register(settings.hotkeyQuick, showQuick)) failed.push(settings.hotkeyQuick);
     if (failed.length) notify('Şu kısayollar başka bir uygulamada kullanılıyor: ' + failed.join(', '));
@@ -1185,33 +1399,48 @@ function start() {
   ipcMain.handle('img:save', (e, bytes, ext) => {
     try { return storeImageBuffer(Buffer.from(bytes), ext); } catch (err) { console.error(err); return null; }
   });
+  // Panodaki resmi oku → { buf, ext } (yoksa null).
   // Electron 44+: clipboard W3C Clipboard API'sine geçti (read() → ClipboardItem[], hepsi async).
   // Eski sürümlerde çalışırsa diye readImage() yolu da duruyor.
+  async function readClipboardImage() {
+    if (typeof clipboard.readImage === 'function') {
+      const img = clipboard.readImage();
+      return img.isEmpty() ? null : { buf: img.toPNG(), ext: 'png' };
+    }
+    const items = await clipboard.read();
+    for (const item of items || []) {
+      const type = (item.types || []).find(t => /^image\//i.test(t));
+      if (!type) continue;
+      const payload = await item.getType(type);
+      const buf = Buffer.isBuffer(payload) ? payload
+        : payload instanceof ArrayBuffer ? Buffer.from(payload)
+        : Buffer.from(await payload.arrayBuffer());
+      if (!buf.length) continue;
+      // her türü (bmp, dib vb.) PNG'ye çevirerek sakla; çevrilemezse olduğu gibi yaz
+      const img = nativeImage.createFromBuffer(buf);
+      if (!img.isEmpty()) return { buf: img.toPNG(), ext: 'png' };
+      return { buf, ext: type.split('/')[1] };
+    }
+    return null;
+  }
   ipcMain.handle('img:clipboard', async () => {
     try {
-      if (typeof clipboard.readImage === 'function') {
-        const img = clipboard.readImage();
-        return img.isEmpty() ? null : storeImageBuffer(img.toPNG(), 'png');
-      }
-      const items = await clipboard.read();
-      for (const item of items || []) {
-        const type = (item.types || []).find(t => /^image\//i.test(t));
-        if (!type) continue;
-        const payload = await item.getType(type);
-        const buf = Buffer.isBuffer(payload) ? payload
-          : payload instanceof ArrayBuffer ? Buffer.from(payload)
-          : Buffer.from(await payload.arrayBuffer());
-        if (!buf.length) continue;
-        // her türü (bmp, dib vb.) PNG'ye çevirerek sakla; çevrilemezse olduğu gibi yaz
-        const img = nativeImage.createFromBuffer(buf);
-        if (!img.isEmpty()) return storeImageBuffer(img.toPNG(), 'png');
-        return storeImageBuffer(buf, type.split('/')[1]);
-      }
-      return null;
+      const c = await readClipboardImage();
+      return c ? storeImageBuffer(c.buf, c.ext) : null;
     } catch (err) {
       console.error('Panodan resim okunamadı:', err);
       return null;
     }
+  });
+  // ekip notuna resim: dosyadan / sürüklemeden (bytes) ya da panodan
+  ipcMain.handle('company:img', async (e, bytes, ext) => {
+    try { return await addTeamImage(Buffer.from(bytes), ext); } catch (err) { console.error(err); return { error: 'Resim eklenemedi' }; }
+  });
+  ipcMain.handle('company:imgClipboard', async () => {
+    try {
+      const c = await readClipboardImage();
+      return c ? await addTeamImage(c.buf, c.ext) : null;
+    } catch (err) { console.error(err); return { error: 'Resim eklenemedi' }; }
   });
   ipcMain.on('ref:open', (e, src) => openRef({ src }));
   ipcMain.handle('settings:get', () => publicSettings());
@@ -1229,6 +1458,7 @@ function start() {
     setDockFocusable(true);
     dock.focus();
   });
+  ipcMain.on('dock:raise', () => raiseDock());   // panel açılınca öne gelsin (arkada kalma açıkken)
   ipcMain.on('dock:release', () => {
     if (!dock || !dock.isFocused()) { setDockFocusable(false); return; }
     dock.blur();
@@ -1258,7 +1488,7 @@ function start() {
   ipcMain.on('quick:close', () => quick && quick.hide());
 
   // ---------- başlat ----------
-  app.on('second-instance', () => { setVisible(true); dock && dock.webContents.send('dock:toggle'); });
+  app.on('second-instance', () => { setVisible(true); raiseDock(); dock && dock.webContents.send('dock:toggle'); });
 
   app.whenReady().then(() => {
     settings = { ...DEFAULT_SETTINGS, ...readJSON(settingsFile, {}) };
@@ -1288,11 +1518,11 @@ function start() {
       }
     }
     (settings.refs || []).forEach(r => openRef(r));
-    (settings.stickies || []).forEach(st => openSticky(st.noteId, st.bounds));
+    (settings.stickies || []).forEach(st => openSticky(st.noteId, st.bounds, st.space));
 
     tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png')));
     updateTrayTip();
-    tray.on('click', () => { if (hidden) setVisible(true); else dock.webContents.send('dock:toggle'); });
+    tray.on('click', () => { if (hidden) setVisible(true); else { raiseDock(); dock.webContents.send('dock:toggle'); } });
     rebuildTray();
     registerHotkeys();
 
@@ -1316,7 +1546,7 @@ function start() {
           return;
         }
         if (isIn && x === lx && y === ly) return;
-        if (isIn && !wasIn && !drag && !settings.gameMode) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); }
+        if (isIn && !wasIn && !drag && !settings.gameMode && onTop()) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); }
         wasIn = isIn; lx = x; ly = y;
         dock.webContents.send('cursor', { x, y, w: b.width, h: b.height });
       } finally { setTimeout(cursorTick, next); }
