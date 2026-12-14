@@ -180,7 +180,21 @@ window.KenarRender = (() => {
     return lightText > darkText;
   }
 
-  return { taskStats, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark, tone,
+  // Not tamamlandı mı: maddesi varsa hepsi işaretliyse; maddesi yoksa elle "Tamamlandı" denmişse (done)
+  function isComplete(note) {
+    const s = taskStats(note && note.text);
+    return s.total ? s.done === s.total : !!(note && note.done);
+  }
+  // bütün maddeleri işaretle / işareti kaldır (kod blokları hariç)
+  function setAllTasks(text, on) {
+    let inCode = false;
+    return String(text || '').split('\n').map(l => {
+      if (FENCE_RE.test(l)) { inCode = !inCode; return l; }
+      if (inCode || !TASK_RE.test(l)) return l;
+      return l.replace(/^(\s*)\[[ xX]\]/, '$1' + (on ? '[x]' : '[ ]'));
+    }).join('\n');
+  }
+  return { taskStats, isComplete, setAllTasks, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark, tone,
     fontCss, fontLabel, isPreset, cleanFont, WINDOWS_FONTS, hex6, mix, contrast, inkFor, soften,
     noteVars, applyNoteVars, NOTE_VARS, themeVars, THEME_PRESETS };
 })();

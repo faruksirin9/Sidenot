@@ -54,6 +54,7 @@
     applyNoteFont();
     document.title = (note.text.split('\n')[0] || tab.name).slice(0, 60);
     if (editingNow()) return;
+    document.body.classList.toggle('complete', KenarRender.isComplete(note));
     content.innerHTML = '';
     // not her zaman göründüğü gibi düzenlenir: tıklanan yere imleç, onay kutuları kutu olarak kalır
     ed = KenarEditor.create({
@@ -66,6 +67,7 @@
       onChange: (txt, kind) => {
         const f2 = find(); if (!f2) return;
         f2.note.text = txt;
+        document.body.classList.toggle('complete', KenarRender.isComplete(f2.note));
         if (kind === 'toggle' && !editingNow()) { clearTimeout(sendT); api.stickyUpdate(noteId, { text: txt }); }   // tek tık: hemen
         else push(f2.note);
       },

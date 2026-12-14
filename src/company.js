@@ -4,7 +4,7 @@
 //   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
 //   /team/members/{emailKey}    { email, name, addedAt }     sahibin eklediği üyeler (emailKey: küçük harf, '.' → ',')
 //   /team/board/tabs/{id}       { name, color, order }
-//   /team/board/notes/{id}      { tab, text, pinned, size, font, bg, ink, t, by, byUid }
+//   /team/board/notes/{id}      { tab, text, pinned, done, size, font, bg, ink, images, t, by, byUid }
 //   /team/locks/{noteId}        { uid, name, at }            kart kilidi (biri düzenlerken)
 //
 // İki kullanım şekli:
@@ -558,7 +558,7 @@ class CompanySync extends EventEmitter {
     for (const [id, n] of Object.entries(notesRaw)) {
       if (!n || !tabsRaw[n.tab]) continue;
       (byTab[n.tab] = byTab[n.tab] || []).push({
-        id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0,
+        id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0, ...(n.done === true ? { done: true } : {}),
         by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {}), ...styleOf(n),
         ...(imagesOf(n.images).length ? { images: imagesOf(n.images) } : {})
       });
@@ -583,7 +583,7 @@ class CompanySync extends EventEmitter {
     ui.tabs.forEach((t, i) => {
       this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
       this.seen.tabs.add(t.id);
-      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, size: n.size, images: imagesStr(n.images), ...styleKeys(n) }; this.seen.notes.add(n.id); });
+      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, done: !!n.done, size: n.size, images: imagesStr(n.images), ...styleKeys(n) }; this.seen.notes.add(n.id); });
     });
     this.bases.set(this.ver, this.base);
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
@@ -618,15 +618,15 @@ class CompanySync extends EventEmitter {
       }
       (t.notes || []).forEach(n => {
         curNotes.add(n.id);
-        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, size: n.size, images: imagesStr(n.images), ...styleKeys(n) };
+        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, done: !!n.done, size: n.size, images: imagesStr(n.images), ...styleKeys(n) };
         const b2 = base.notes[n.id];
         const styleChanged = !b2 || STYLE.some(k => (b2[k] || null) !== want2[k]);
         const imagesChanged = !b2 || (b2.images || null) !== want2.images;
-        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || b2.size !== want2.size || styleChanged || imagesChanged;
+        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || !!b2.done !== want2.done || b2.size !== want2.size || styleChanged || imagesChanged;
         if (!changed) return;
         const textChanged = !b2 || b2.text !== want2.text;
         const p = `board/notes/${n.id}`;
-        upd[p + '/tab'] = want2.tab; upd[p + '/text'] = want2.text; upd[p + '/pinned'] = want2.pinned;
+        upd[p + '/tab'] = want2.tab; upd[p + '/text'] = want2.text; upd[p + '/pinned'] = want2.pinned; upd[p + '/done'] = want2.done || null;
         if (want2.size !== undefined) upd[p + '/size'] = want2.size;
         if (styleChanged) STYLE.forEach(k => { upd[p + '/' + k] = want2[k]; });   // null = sil
         if (imagesChanged) upd[p + '/images'] = want2.images;

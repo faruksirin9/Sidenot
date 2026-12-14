@@ -538,6 +538,13 @@
       blur() { if (focused) root.blur(); },
       setReadOnly(v) { readOnly = !!v; root.contentEditable = readOnly ? 'false' : 'true'; },
       // dışarıdan metin (ör. kilit alınamadı, uzaktan güncelleme): geçmiş sıfırlanır
+      // dışarıdan geri alınabilir değişiklik (ör. "Tamamlandı" düğmesi bütün maddeleri işaretler)
+      replace(t) {
+        t = String(t == null ? '' : t);
+        if (readOnly || t === text) return false;
+        apply(t, focused ? lastCaret : null, 'toggle');
+        return true;
+      },
       setText(t, keepHistory) {
         commitTyping();
         text = String(t == null ? '' : t); draw();

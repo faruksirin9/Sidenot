@@ -256,7 +256,15 @@
     tab.notes.forEach(n => { const st = KenarRender.taskStats(n.text); total += st.total; done += st.done; });
     return { total, done };
   }
-  const tabCount = tab => { const st = taskStats(tab); return st.total ? `${st.done}/${st.total}` : String(tab.notes.length || ''); };
+  // Soldaki ilerleme: tamamlanan not / toplam not. Hiç tamamlanan ya da yapılacak listesi olan not yoksa yalnızca not sayısı.
+  const isComplete = n => KenarRender.isComplete(n);
+  const tabProgress = tab => {
+    const total = tab.notes.length, done = tab.notes.filter(isComplete).length;
+    const tracked = done > 0 || tab.notes.some(n => KenarRender.taskStats(n.text).total);
+    return { total, done, tracked };
+  };
+  const tabCount = tab => { const p = tabProgress(tab); return !p.total ? '' : p.tracked ? `${p.done}/${p.total}` : String(p.total); };
+  const tabAllDone = tab => { const p = tabProgress(tab); return p.total > 0 && p.done === p.total; };
 
   function tabDropHandlers(b, tab) {
     b.draggable = true;
@@ -304,6 +312,7 @@
       b.querySelector('.dot').style.background = tone(tab.color);
       b.querySelector('.name').textContent = tab.name;
       b.querySelector('.cnt').textContent = tabCount(tab);
+      b.querySelector('.cnt').classList.toggle('all-done', tabAllDone(tab));
       b.onclick = () => openTab(tab.id);
       b.oncontextmenu = e => { e.preventDefault(); openTabMenu(tab.id, e.clientX, e.clientY); };
       tabDropHandlers(b, tab);
@@ -326,6 +335,7 @@
     state.tabs.forEach((tab, i) => {
       const c = rows[i].querySelector('.cnt'), v = tabCount(tab);
       if (c && c.textContent !== v) c.textContent = v;
+      if (c) c.classList.toggle('all-done', tabAllDone(tab));
     });
   }
   function openTab(id) {
@@ -346,7 +356,23 @@
   }
 
   // ---------- panel ----------
-  const noteCountText = tab => (tab.notes.length ? tab.notes.length + ' not' : '');
+  // sekme adı kutusu yazısı kadar geniş olsun (yanındaki sayıya yer kalsın)
+  let titleCanvas = null;
+  function fitTitle() {
+    const t = $('pTitle');
+    try {
+      titleCanvas = titleCanvas || document.createElement('canvas').getContext('2d');
+      const cs = getComputedStyle(t);
+      titleCanvas.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      const w = Math.ceil(titleCanvas.measureText(t.value || ' ').width) + 10;
+      t.style.width = Math.max(36, Math.min(170, w)) + 'px';
+    } catch {}
+  }
+  const noteCountText = tab => {
+    if (!tab.notes.length) return '';
+    const done = tab.notes.filter(isComplete).length;
+    return done ? `${done}/${tab.notes.length} ✓` : tab.notes.length + ' not';
+  };
   function renderPanel() {
     if (editing) editing.finish();   // kartlar yeniden çizilecek: düzenleme kaydedilsin, kilit bırakılsın
     applyClasses();
@@ -362,7 +388,7 @@
     let tab = tabById(state.active);
     if (!tab) { tab = state.tabs[0]; if (tab) state.active = tab.id; }
     if (!tab) {
-      title.value = isCompany() ? 'Ekip notları' : 'Notlar'; title.readOnly = true;
+      title.value = isCompany() ? 'Ekip notları' : 'Notlar'; title.readOnly = true; fitTitle();
       $('pSwatch').style.background = 'var(--muted)'; $('pCount').textContent = '';
       $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
       notesEl.innerHTML = ''; cardCache = new Map();
@@ -384,6 +410,7 @@
     $('pTools').style.display = ''; $('pMenu').style.display = '';
     title.readOnly = false;
     if (document.activeElement !== title) title.value = tab.name;
+    fitTitle();
     $('pSwatch').style.background = tone(tab.color);
     $('pCount').textContent = noteCountText(tab);
     if (!tab.notes.length) {
@@ -416,18 +443,21 @@
   // oluşturulmaz, olduğu gibi yerine konur. Ekipte biri yazarken yalnızca o not çizilir.
   let cardCache = new Map();
   function cardSig(note, tab, showCat, card) {
-    return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, note.size,
+    return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, !!note.done, note.size,
       note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', card]);
   }
   function cardFor(note, tab, showCat, next, card) {
     const key = space + (showCat ? ':s:' : ':') + note.id;
     const sig = cardSig(note, tab, showCat, card);
     const old = cardCache.get(key);
-    const el = old && old.sig === sig && old.note === note && old.tab === tab && !old.el.classList.contains('editing')
+    // kart yerinde değiştirildiyse (touch) imzası silinir: o zaman yeniden çizilir
+    const el = old && old.sig === sig && old.el._sig === sig && old.note === note && old.tab === tab && !old.el.classList.contains('editing')
       ? old.el : noteEl(note, tab, showCat);
+    el._sig = sig;
     next.set(key, { sig, note, tab, el });
     return el;
   }
+  const touch = el => { if (el) el._sig = null; };   // kart yerinde değişti: önbellekteki hâli artık geçersiz
 
   const sorted = notes => [...notes].sort((a, b) => (b.pinned - a.pinned) || (b.t - a.t));
 
@@ -542,6 +572,7 @@
     if (missedRedraw) { missedRedraw = false; setTimeout(() => { if (!editing && panelOpen) refreshNotes(); }, 0); }
   }
   function noteChanged(note, tab, el, txt, kind) {
+    touch(el);
     if (lockedBy(note)) return;
     const e = editing && editing.note === note ? editing : null;
     if (e && e.denied) return;
@@ -552,10 +583,12 @@
     }
     note.text = txt;
     if (kind !== 'toggle') note.t = Date.now();
+    if (note.done && KenarRender.taskStats(txt).total) delete note.done;   // maddeli notta tamamlanma maddelerden gelir
+    if (kind !== 'toggle' && kind !== 'finalize') beforeDone.delete(note.id);
     // yazarken kayıt biraz bekletilir; tek seferlik değişiklikler (işaretleme, bitirme) hemen gider:
     // düzenleme dışındayken gelen eski veri bekleyen değişikliğin üstüne yazmasın
     if (kind === 'toggle' || kind === 'finalize' || !e) saveNow(); else save();
-    updateTabCounts();
+    updateCompleteUi(note, tab, el);
     const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
   }
   // notu düzenlemeye aç (yeni not, kod bloğu ekleme vb.)
@@ -576,7 +609,7 @@
 
   function noteEl(note, tab, showCat) {
     const el = document.createElement('div');
-    el.className = 'note' + (note.pinned ? ' pinned' : '');
+    el.className = 'note' + (note.pinned ? ' pinned' : '') + (isComplete(note) ? ' complete' : '');
     el._note = note; el._tab = tab; el.dataset.id = note.id;
     if (showCat) {
       const h = document.createElement('div'); h.className = 'hit-cat';
@@ -606,12 +639,53 @@
       b.onclick = e => { e.stopPropagation(); fn(e); };
       acts.appendChild(b); return b;
     };
+    const doneBtn = mk('done', '', () => toggleComplete(note, tab, el), 'done-btn');
+    setDoneBtn(doneBtn, note);
     mk('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'En üste sabitle', () => { note.pinned = !note.pinned; save(); refreshNotes(); }, note.pinned ? 'on' : '');
     mk('copy', 'Metni kopyala', () => copyText(note.text));
     mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id, space); if (!window.api) toast('Not ayrı pencerede açılır'); });
     mk('more', 'Diğer: kod bloğu, resim, taşı, sil', e => openNoteMenu(note, tab, el, e.currentTarget));
     foot.append(meta, acts); el.appendChild(foot);
     return el;
+  }
+
+  // ---------- tamamlandı ----------
+  // Maddeli notta: bütün maddeler işaretliyse tamamlanmıştır; düğme hepsini işaretler (tekrar basınca önceki
+  // hâline döner). Biri işaretsiz kalırsa tamamlanmamış olur. Maddesiz notta düğme "done" işaretini açıp kapatır.
+  const beforeDone = new Map();   // not id → "Tamamlandı"ya basmadan önceki metin (geri dönebilmek için)
+  function setDoneBtn(b, note) {
+    const on = isComplete(note);
+    b.classList.toggle('on', on);
+    const tip = on ? 'Tamamlandı · tıkla: tamamlanmadı yap' : 'Tamamlandı olarak işaretle';
+    b.title = tip; b.setAttribute('aria-label', tip); b.setAttribute('aria-pressed', String(on));
+  }
+  function updateCompleteUi(note, tab, el) {
+    touch(el);
+    if (el) {
+      el.classList.toggle('complete', isComplete(note));
+      const b = el.querySelector('.done-btn'); if (b) setDoneBtn(b, note);
+    }
+    updateTabCounts();
+    if (!searching && view === 'notes' && tab && state.active === tab.id) $('pCount').textContent = noteCountText(tab);
+  }
+  function toggleComplete(note, tab, el) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    const on = isComplete(note);
+    if (KenarRender.taskStats(note.text).total) {
+      let next;
+      if (!on) { beforeDone.set(note.id, note.text); next = KenarRender.setAllTasks(note.text, true); }
+      else {
+        const prev = beforeDone.get(note.id);
+        next = prev && KenarRender.setAllTasks(prev, true) === note.text && prev !== note.text ? prev : KenarRender.setAllTasks(note.text, false);
+        beforeDone.delete(note.id);
+      }
+      const ed = editorOf(el);
+      if (!(ed && ed.replace(next))) { note.text = next; saveNow(); updateCompleteUi(note, tab, el); if (!ed) refreshNotes(); }
+    } else {
+      if (on) delete note.done; else note.done = true;
+      saveNow();
+      updateCompleteUi(note, tab, el);
+    }
   }
 
   function openNoteMenu(note, tab, el, anchor) {
@@ -699,6 +773,7 @@
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return false; }
     patchStyle(note, patch);
     save();
+    touch(el);
     if (el && el.isConnected) KenarRender.applyNoteVars(el, note, themeCard());
     else refreshNotes();
     return true;
@@ -1053,6 +1128,7 @@
 
   // Not düzenlenirken bütün paneli yeniden çizmeden sadece resim bölümünü güncelle
   function afterRefChange(note, tab, el) {
+    touch(el);
     if (el && el.isConnected) {
       const old = el.querySelector('.refs');
       const nu = hasRefs(note) ? refsEl(note, tab, el) : null;
@@ -1159,7 +1235,7 @@
   }
 
   // ---------- başlık ----------
-  $('pTitle').oninput = e => { const t = tabById(state.active); if (!t || searching) return; t.name = e.target.value || 'Sekme'; save(); renderTabs(); };
+  $('pTitle').oninput = e => { fitTitle(); const t = tabById(state.active); if (!t || searching) return; t.name = e.target.value || 'Sekme'; save(); renderTabs(); };
   $('pTitle').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } };
   $('pClose').onclick = closePanel;
   $('setClose').onclick = closePanel;
@@ -1862,7 +1938,11 @@
         const o = oldNotes.get(n.id);
         if (!o) return n;
         if (editing && editing.note === o) { const keep = o.text; Object.assign(o, n); o.text = keep; }
-        else Object.assign(o, n);
+        else {
+          // gelen notta olmayan alanlar (kaldırılan renk, yazı tipi, resim, "tamamlandı"…) burada da kalksın
+          for (const k of Object.keys(o)) if (!(k in n)) delete o[k];
+          Object.assign(o, n);
+        }
         return o;
       });
       const tab = oldTabs.get(t.id) || t;
