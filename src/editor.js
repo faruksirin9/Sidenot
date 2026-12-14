@@ -233,6 +233,9 @@
     root.setAttribute('aria-multiline', 'true');
     let text = String(opts.text == null ? '' : opts.text);
     let readOnly = !!opts.readOnly, focused = false, composing = false, dirty = false;
+    // önizleme (pano kartı): yazı düzenlenmez ama onay kutuları, bağlantılar çalışır; tıklayınca düzenlemeye geçilir
+    let preview = !!opts.preview;
+    const editableNow = () => !(readOnly || preview);
     let lastCaret = null, commitT = null;
     const key = opts.historyKey || null;
     // geçmiş yalnızca not düzenlenince saklanır; dışarıdan değişmişse (ekip arkadaşı, Claude) eski geçmiş geçersiz
@@ -245,7 +248,7 @@
     function draw() {
       root.textContent = '';
       parse(text).forEach(b => root.appendChild(blockEl(b)));
-      root.contentEditable = readOnly ? 'false' : 'true';
+      root.contentEditable = editableNow() ? 'true' : 'false';
       root.classList.toggle('empty', !text);
       root.dataset.placeholder = opts.placeholder || '';
     }
@@ -591,11 +594,24 @@
       isDirty: () => dirty,
       focus(at) {
         if (readOnly) return;
+        if (preview) { preview = false; root.contentEditable = 'true'; }
         root.focus({ preventScroll: true });
         setCaret(at === 'end' ? text.length : typeof at === 'number' ? at : (lastCaret == null ? text.length : lastCaret));
       },
       blur() { if (focused) root.blur(); },
-      setReadOnly(v) { readOnly = !!v; root.contentEditable = readOnly ? 'false' : 'true'; },
+      setReadOnly(v) { readOnly = !!v; root.contentEditable = editableNow() ? 'true' : 'false'; },
+      setPreview(v) { preview = !!v; root.contentEditable = editableNow() ? 'true' : 'false'; },
+      isPreview: () => preview,
+      // tıklanan noktada yazmaya başla (pano kartı önizlemeden düzenlemeye geçerken)
+      focusAt(x, y) {
+        if (readOnly) return false;
+        preview = false; root.contentEditable = 'true';
+        root.focus({ preventScroll: true });
+        const r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+        if (r && root.contains(r.startContainer)) { const s = getSelection(); s.removeAllRanges(); s.addRange(r); trackCaret(); }
+        else setCaret(text.length);
+        return true;
+      },
       // dışarıdan metin (ör. kilit alınamadı, uzaktan güncelleme): geçmiş sıfırlanır
       // dışarıdan geri alınabilir değişiklik (ör. "Tamamlandı" düğmesi bütün maddeleri işaretler)
       replace(t) {

@@ -1,0 +1,27 @@
+/* Sidenote — tema renkleri (panel ve pano ortak) */
+
+/* ---------- renkler: gece (varsayılan) ve açık ---------- */
+:root, body.theme-night {
+  --panel: #1E222B; --side: #191C23; --card: #252A34; --line: #2B303B; --card-line: #303643;
+  --seg: #252A34; --row-on: #2A303B; --hover: rgba(255,255,255,.05); --code: #1A1D24; --code-text: #C9D0DA; --toolbar: #2C323E;
+  --text: #DCE1E8; --text2: #C3CAD5; --muted: #9DA6B5; --icon: #AAB2C0; --done: #959EAD; --seg-text: #AAB2C0;
+  --accent: #E2B062; --on-accent: #2A1E0B; --accent-text: #E2B062; --accent-soft: #3A3222;
+  --team: #76C6B5; --on-team: #0F2A25; --team-text: #76C6B5; --team-soft: #1F3532;
+  --rail: #1E222B; --rail-line: #2E3440; --danger: #E58A80; --danger-soft: rgba(229,138,128,.14); --link: #9CC3F0;
+  --shadow: 0 18px 44px rgba(0,0,0,.5); --menu-shadow: 0 12px 30px rgba(0,0,0,.45);
+  --ok: #7BC98F; --wait: #E2B062; --off: #7C8594;
+  --complete: #5CCB7A; --complete-soft: rgba(92,203,122,.13);
+  color-scheme: dark;
+}
+body.theme-light {
+  --panel: #F8F5EF; --side: #F1ECE3; --card: #FFFFFF; --line: #E2DBCF; --card-line: #E8E2D7;
+  --seg: #E6DFD3; --row-on: #E8E1D5; --hover: rgba(60,45,25,.05); --code: #F3EFE7; --code-text: #3D3933; --toolbar: #FFFFFF;
+  --text: #2B2925; --text2: #3D3933; --muted: #6B655C; --icon: #5E584F; --done: #6E685F; --seg-text: #5E584F;
+  --accent: #E2B062; --on-accent: #2A1E0B; --accent-text: #8A5A12; --accent-soft: #F5E9D2;
+  --team: #76C6B5; --on-team: #0F2A25; --team-text: #2F6B66; --team-soft: #DDEDEA;
+  --complete: #2F9E57; --complete-soft: rgba(47,158,87,.10);
+  --rail: #F1ECE3; --rail-line: #D9D1C3; --danger: #B3261E; --danger-soft: rgba(179,38,30,.08); --link: #2F5D9A;
+  --shadow: 0 16px 36px rgba(70,50,25,.18); --menu-shadow: 0 12px 28px rgba(70,50,25,.18);
+  --ok: #3E8E57; --wait: #B07A1E; --off: #9A928A;
+  color-scheme: light;
+}

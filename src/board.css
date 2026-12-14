@@ -1,0 +1,185 @@
+/* Sidenote — pano penceresi: Yapılacak / Yapılıyor / Bitti */
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--panel); }
+body {
+  display: flex; flex-direction: column; color: var(--text); user-select: none; -webkit-font-smoothing: antialiased;
+  font-family: "Segoe UI Variable Text", "Segoe UI", Inter, system-ui, sans-serif; font-size: 13px;
+}
+button { font: inherit; color: inherit; cursor: pointer; }
+.ic { width: 18px; height: 18px; display: block; flex-shrink: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fill { flex: 1; }
+
+/* ---------- üst çubuk: pencere buradan tutulur; sağda Windows'un kendi pencere düğmeleri ---------- */
+.bar {
+  height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 10px; padding-left: 14px;
+  padding-right: max(150px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 12px));
+  background: var(--side); border-bottom: 1px solid var(--line); -webkit-app-region: drag;
+}
+.bar button { -webkit-app-region: no-drag; }
+.dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; background: var(--muted); }
+.tab-pick {
+  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 300px; height: 30px; padding: 0 6px 0 8px; margin-left: -4px;
+  border: 0; border-radius: 8px; background: transparent; font-size: 14px; font-weight: 650;
+}
+.tab-pick .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-pick .ic { width: 15px; height: 15px; color: var(--icon); }
+.tab-pick:hover, .tab-pick.open { background: var(--hover); }
+.space { flex-shrink: 0; font-size: 10.5px; font-weight: 700; letter-spacing: .06em; padding: 2px 7px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-text); }
+body.team .space { background: var(--team-soft); color: var(--team-text); }
+.prog { display: inline-flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.prog i { width: 84px; height: 5px; flex-shrink: 0; border-radius: 3px; background: var(--seg); overflow: hidden; display: block; }
+.prog i b { display: block; height: 100%; width: 0; background: var(--complete); border-radius: 3px; transition: width .25s; }
+.prog span { overflow: hidden; text-overflow: ellipsis; }
+.net { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--wait); }
+.net:empty { display: none; }
+.tool { width: 30px; height: 30px; flex-shrink: 0; border: 0; border-radius: 8px; background: transparent; color: var(--icon); display: grid; place-items: center; padding: 0; }
+.tool:hover { background: var(--hover); color: var(--text); }
+
+/* ---------- sütunlar ---------- */
+.cols { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 14px; }
+.col { min-height: 0; display: flex; flex-direction: column; background: var(--side); border: 1px solid var(--line); border-radius: 14px; transition: border-color .12s; }
+.col.over { border-color: var(--accent); }
+body.team .col.over { border-color: var(--team); }
+.col[data-col=done].over { border-color: var(--complete); }
+.col-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; font-weight: 700; font-size: 13px; }
+.col-head .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
+.col[data-col=doing] .col-head .mark { background: var(--accent); }
+body.team .col[data-col=doing] .col-head .mark { background: var(--team); }
+.col[data-col=done] .col-head .mark { background: var(--complete); }
+.col-head .n { font-weight: 600; font-size: 11.5px; color: var(--muted); background: var(--seg); padding: 0 7px; border-radius: 999px; line-height: 18px; }
+.list { flex: 1; min-height: 48px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 2px 10px 10px; }
+.list::-webkit-scrollbar { width: 8px; }
+.list::-webkit-scrollbar-thumb { background: var(--card-line); border-radius: 4px; }
+.list:empty::after {
+  content: attr(data-empty); display: block; padding: 16px 8px; text-align: center; color: var(--muted); font-size: 12px;
+  border: 1px dashed var(--line); border-radius: 10px;
+}
+.col-foot { padding: 0 10px 10px; }
+.col-foot:empty { display: none; }
+.add { width: 100%; display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-size: 13px; text-align: left; }
+.add:hover { background: var(--hover); color: var(--text); }
+.add .ic { width: 15px; height: 15px; }
+.composer { display: none; flex-direction: column; gap: 6px; }
+.col.adding .composer { display: flex; }
+.col.adding .add { display: none; }
+.composer textarea {
+  width: 100%; resize: none; min-height: 60px; max-height: 240px; padding: 9px 11px; border: 1px solid var(--accent); border-radius: 11px;
+  background: var(--card); color: var(--text); font-family: var(--note-font, inherit); font-size: var(--note-size, 14px); line-height: 1.45;
+  outline: none; user-select: text;
+}
+body.team .composer textarea { border-color: var(--team); }
+.composer textarea::placeholder { color: var(--muted); }
+.composer .row { display: flex; align-items: center; gap: 6px; }
+.composer .ok { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 650; }
+body.team .composer .ok { background: var(--team); color: var(--on-team); }
+.composer .x { width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--icon); display: grid; place-items: center; padding: 0; }
+.composer .x:hover { background: var(--hover); color: var(--text); }
+.composer .x .ic { width: 15px; height: 15px; }
+.composer .hint { margin-left: auto; font-size: 11px; color: var(--muted); }
+
+/* ---------- kartlar ---------- */
+.card {
+  position: relative; flex-shrink: 0; display: flex; flex-direction: column; gap: 7px; padding: 10px 12px 9px;
+  background: var(--card); border: 1px solid var(--card-line); border-radius: 12px; cursor: grab;
+}
+.card:hover { border-color: color-mix(in srgb, var(--card-line) 55%, var(--muted)); }
+.card.editing { cursor: default; border-color: var(--accent); }
+body.team .card.editing { border-color: var(--team); }
+/* tamamlanan kart: panelde olduğu gibi yeşil çerçeve */
+.card.complete { border-color: var(--complete); box-shadow: 0 0 0 1px var(--complete), 0 0 12px var(--complete-soft); }
+.card.complete.editing { box-shadow: 0 0 0 1px var(--complete); }
+.card.locked { border: 1px dashed var(--team); cursor: default; }
+.card .lock {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px;
+  background: var(--team-soft); color: var(--team-text); font-size: 12px; line-height: 18px; font-weight: 600;
+}
+.card .lock .ic { width: 13px; height: 13px; }
+
+.card-body { position: relative; min-width: 0; }
+/* uzun not: kartta kısaltılır (tıklayınca tamamı) */
+.card:not(.editing) .card-body.clamp { max-height: 300px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 76%, transparent); }
+.card .note-body { color: var(--text); }
+.card:not(.editing) .note-body.ed { cursor: inherit; }
+.card .note-body.ed { --cb-fill: var(--accent); --cb-mark: var(--on-accent); }
+body.team .card .note-body.ed { --cb-fill: var(--team); --cb-mark: var(--on-team); }
+.card .note-body.ed.empty::before { color: var(--muted); opacity: 1; }
+.card .note-body.ed .blk.task::before { color: var(--icon); opacity: 1; }
+.card .note-body.ed .blk.task:hover::before { color: var(--text); }
+.card .note-body.ed .blk.task.done { color: var(--done); opacity: 1; }
+.card .note-body.ed a.lnk { color: var(--link); }
+.card .note-body.ed code.icode { background: var(--code); color: var(--code-text); }
+.card .note-body.ed .blk.code { background: var(--code); color: var(--code-text); border: 1px solid var(--card-line); }
+.card .note-body.ed .code-tools { color: var(--muted); background: transparent; border-bottom: 1px solid var(--card-line); }
+.card .note-body.ed .code-copy { background: var(--seg); color: var(--text2); }
+.card .note-body.ed .code-copy:hover { background: var(--accent); color: var(--on-accent); }
+.card.locked .note-body.ed .blk.task::before { cursor: default; opacity: .5; }
+
+/* kapak resmi (notun ilk resmi) */
+.cover { position: relative; margin: -3px -5px 0; border-radius: 8px; overflow: hidden; background: var(--seg); cursor: zoom-in; }
+.cover img { display: block; width: 100%; max-height: 150px; object-fit: cover; }
+.cover .more { position: absolute; right: 6px; bottom: 6px; padding: 0 7px; border-radius: 999px; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; }
+.cover.pending, .cover.broken { height: 56px; display: grid; place-items: center; }
+.cover.pending img, .cover.broken img { display: none; }
+.cover.pending::after { content: 'İndiriliyor…'; font-size: 11px; color: var(--muted); }
+.cover.broken::after { content: 'Resim bulunamadı'; font-size: 11px; color: var(--muted); }
+
+.card-foot { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; line-height: 18px; color: var(--muted); }
+.card-foot:empty { display: none; }
+.card-foot .tasks { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; border-radius: 6px; background: var(--seg); color: var(--text2); font-weight: 600; }
+.card-foot .tasks .ic { width: 12px; height: 12px; }
+.card-foot .tasks.all { background: var(--complete-soft); color: var(--complete); }
+.card-foot .by { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* kart düğmeleri: üzerine gelince sağ üstte */
+.tools {
+  position: absolute; top: 6px; right: 6px; display: flex; gap: 1px; padding: 2px; background: var(--toolbar);
+  border: 1px solid var(--card-line); border-radius: 9px; opacity: 0; pointer-events: none; transition: opacity .12s;
+}
+.card:hover .tools, .card.editing .tools { opacity: 1; pointer-events: auto; }
+.tools button { width: 26px; height: 26px; border: 0; border-radius: 7px; background: transparent; color: var(--icon); display: grid; place-items: center; padding: 0; cursor: pointer; }
+.tools button .ic { width: 14px; height: 14px; }
+.tools button:hover { background: var(--hover); color: var(--text); }
+.tools button.done-btn.on { color: var(--complete); }
+.tools button.del.sure { background: var(--danger); color: #fff; }
+
+/* ---------- sürükleme ---------- */
+.card.placeholder { opacity: .35; }
+.card.placeholder > * { visibility: hidden; }
+.card.placeholder { border-style: dashed; box-shadow: none; }
+.card.ghost {
+  position: fixed; left: 0; top: 0; z-index: 50; margin: 0; pointer-events: none; opacity: .97;
+  box-shadow: var(--shadow); will-change: transform;
+}
+.card.ghost .tools { display: none; }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+body.dragging .card:hover .tools { opacity: 0; }
+
+/* ---------- sekme seçimi menüsü ---------- */
+.menu {
+  position: fixed; z-index: 40; min-width: 230px; max-width: 320px; max-height: 70vh; overflow-y: auto; padding: 6px; display: none;
+  background: var(--side); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--menu-shadow);
+}
+.menu.open { display: block; }
+.menu button { width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; text-align: left; font-size: 13px; }
+.menu button:hover, .menu button.on { background: var(--hover); }
+.menu button.on { font-weight: 650; }
+.menu button i { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.menu button .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu button .n { color: var(--muted); font-size: 12px; }
+
+/* ---------- boş / bulunamadı ---------- */
+.empty-state { display: none; flex: 1; place-items: center; padding: 30px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; }
+body.missing .cols { display: none; }
+body.missing .empty-state { display: grid; }
+
+/* ---------- bildirim ---------- */
+.toast {
+  position: fixed; z-index: 60; left: 50%; bottom: 16px; transform: translate(-50%, 8px); display: flex; align-items: center; gap: 12px;
+  max-width: calc(100vw - 40px); padding: 8px 14px; border-radius: 10px; background: var(--text); color: var(--panel); font-size: 12.5px;
+  box-shadow: var(--menu-shadow); opacity: 0; pointer-events: none; transition: opacity .18s, transform .18s;
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.toast button { display: none; height: 26px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--panel); color: var(--text); font-weight: 650; white-space: nowrap; }
+.toast.has-act button { display: inline-block; }

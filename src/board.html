@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: kref:">
+<title>Pano</title>
+<link rel="stylesheet" href="theme.css">
+<link rel="stylesheet" href="note.css">
+<link rel="stylesheet" href="board.css">
+</head>
+<body class="theme-night">
+  <header class="bar" id="bar">
+    <span class="dot" id="tabDot"></span>
+    <button class="tab-pick" id="tabPick" title="Başka bir sekmenin panosu" aria-haspopup="menu"><span class="name" id="tabName">Pano</span><span data-icon="chev"></span></button>
+    <span class="space" id="spaceBadge">KİŞİSEL</span>
+    <span class="prog" id="prog" title="Tamamlanan kartlar"><i><b id="progBar"></b></i><span id="progText"></span></span>
+    <span class="net" id="net"></span>
+    <span class="fill"></span>
+    <button class="tool" id="addBtn" title="Yeni kart (Ctrl+N)" aria-label="Yeni kart" data-icon="plus"></button>
+  </header>
+  <main class="cols" id="cols"></main>
+  <div class="empty-state" id="emptyState"></div>
+  <div class="menu" id="tabMenu" role="menu"></div>
+  <div class="toast" id="toast" role="status"><span id="toastMsg"></span><button id="toastAct"></button></div>
+<script src="icons.js"></script>
+<script src="render.js"></script>
+<script src="editor.js"></script>
+<script src="board.js"></script>
+</body>
+</html>

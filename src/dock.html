@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob: kref:">
 <title>Sidenote</title>
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="note.css">
 </head>
@@ -57,6 +58,7 @@
         <span class="space-badge" id="spaceBadge">EKİP</span>
         <span class="p-count" id="pCount"></span>
         <span class="fill"></span>
+        <button class="icon-btn" id="pBoard" title="Pano olarak aç: Yapılacak / Yapılıyor / Bitti (ayrı pencere)" aria-label="Pano olarak aç" data-icon="board"></button>
         <button class="icon-btn" id="pMenu" title="Sekme seçenekleri" aria-label="Sekme seçenekleri" data-icon="more"></button>
         <button class="icon-btn" id="pPin" title="Paneli açık tut" aria-label="Paneli açık tut" data-icon="pin"></button>
         <button class="icon-btn" id="pClose" title="Kapat (Esc)" aria-label="Kapat" data-icon="x"></button>
@@ -80,6 +82,7 @@
 </section>
 
 <div class="menu hit" id="tabMenu">
+  <button class="item" data-act="board"><span data-icon="board"></span>Pano olarak aç</button>
   <button class="item" data-act="rename"><span data-icon="pencil"></span>Yeniden adlandır</button>
   <div class="label">Renk</div>
   <div class="colors" id="colorRow"></div>

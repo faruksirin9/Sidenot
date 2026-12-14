@@ -42,7 +42,7 @@
       },
       companyClipboardImage: async () => null,
       copyText: async t => { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } },
-      openLink: u => { window.__lastLink = u; }, openSticky: id => { window.__lastSticky = id; },
+      openLink: u => { window.__lastLink = u; }, openSticky: id => { window.__lastSticky = id; }, openBoard: (sp, id) => { window.__lastBoard = [sp, id]; },
       openRef: src => { window.__lastRef = src; },
       // önizleme: sahte şirket bağlantısı (gerçeği ana süreçte, Firebase ile)
       ...(() => {
@@ -390,7 +390,7 @@
     if (!tab) {
       title.value = isCompany() ? 'Ekip notları' : 'Notlar'; title.readOnly = true; fitTitle();
       $('pSwatch').style.background = 'var(--muted)'; $('pCount').textContent = '';
-      $('pTools').style.display = 'none'; $('pMenu').style.display = 'none';
+      $('pTools').style.display = 'none'; $('pMenu').style.display = 'none'; $('pBoard').style.display = 'none';
       notesEl.innerHTML = ''; cardCache = new Map();
       const e = document.createElement('div'); e.className = 'empty';
       e.innerHTML = isCompany() ? '<b>Ekip panosu boş.</b><br>İlk sekmeyi aç; ekipteki herkes görecek.' : '<b>Henüz sekme yok.</b><br>İlk sekmeni oluşturarak başla.';
@@ -407,7 +407,7 @@
       notesEl.appendChild(e);
       return;
     }
-    $('pTools').style.display = ''; $('pMenu').style.display = '';
+    $('pTools').style.display = ''; $('pMenu').style.display = ''; $('pBoard').style.display = '';
     title.readOnly = false;
     if (document.activeElement !== title) title.value = tab.name;
     fitTitle();
@@ -444,7 +444,7 @@
   let cardCache = new Map();
   function cardSig(note, tab, showCat, card) {
     return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, !!note.done, note.size,
-      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', card]);
+      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', card]);
   }
   function cardFor(note, tab, showCat, next, card) {
     const key = space + (showCat ? ':s:' : ':') + note.id;
@@ -605,6 +605,8 @@
     meta.appendChild(st);
     const s = KenarRender.taskStats(note.text);
     if (s.total) meta.append(` · ${s.done}/${s.total} tamam`);
+    // panoda "Yapılıyor" sütunundaysa
+    if (note.col === 'doing' && !isComplete(note)) { const d = document.createElement('span'); d.className = 'doing'; d.textContent = 'Yapılıyor'; meta.prepend(d, ' · '); }
   }
 
   function noteEl(note, tab, showCat) {
@@ -1256,6 +1258,14 @@
   }
   $('pPin').onclick = () => setPinned(!pinned);
   $('pMenu').onclick = e => { const r = e.currentTarget.getBoundingClientRect(); openTabMenu(state.active, r.right - 222, r.bottom + 6); };
+  // pano: sekmenin notları Yapılacak / Yapılıyor / Bitti sütunlarında, ayrı pencerede
+  function openBoard(tabId) {
+    if (!tabById(tabId)) return;
+    saveNow();
+    api.openBoard(space, tabId);
+    if (!window.api) toast('Pano ayrı pencerede açılır');
+  }
+  $('pBoard').onclick = () => openBoard(state.active);
 
   // ---------- menüler ----------
   function place(menu, x, y) {
@@ -1302,6 +1312,7 @@
   tabMenu.addEventListener('click', e => {
     const act = e.target.closest('[data-act]') && e.target.closest('[data-act]').dataset.act; if (!act) return;
     const tab = tabById(menuTabId); hideMenus(); if (!tab) return;
+    if (act === 'board') { openBoard(tab.id); return; }
     if (act === 'rename') askName('Sekmeyi yeniden adlandır', tab.name, v => { tab.name = v; save(); renderTabs(); if (panelOpen) renderPanel(); });
     if (act === 'delete') {
       // boş sekme sorusuz silinir (geri alınabilir); dolu sekmede önce sorulur

@@ -49,6 +49,16 @@ contextBridge.exposeInMainWorld('api', {
   stickyUpdate: (noteId, patch) => ipcRenderer.send('sticky:update', noteId, patch),
   stickyClose: () => ipcRenderer.send('sticky:close'),
   copyText: text => ipcRenderer.invoke('clip:write', text),
+
+  // pano (Yapılacak / Yapılıyor / Bitti)
+  openBoard: (space, tabId) => ipcRenderer.send('board:open', space, tabId),
+  boardGet: () => ipcRenderer.invoke('board:get'),
+  onBoardData: cb => on('board:data', cb),
+  boardApply: (seq, ops) => ipcRenderer.send('board:apply', seq, ops),
+  boardShow: tabId => ipcRenderer.send('board:show', tabId),
+  boardSticky: noteId => ipcRenderer.send('board:sticky', noteId),
+  boardChrome: c => ipcRenderer.send('board:chrome', c),
+  onBoardDenied: cb => on('board:denied', cb),
   openLink: url => ipcRenderer.send('link:open', url),
 
   // otomatik güncelleme

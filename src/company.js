@@ -4,7 +4,7 @@
 //   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
 //   /team/members/{emailKey}    { email, name, addedAt }     sahibin eklediği üyeler (emailKey: küçük harf, '.' → ',')
 //   /team/board/tabs/{id}       { name, color, order }
-//   /team/board/notes/{id}      { tab, text, pinned, done, size, font, bg, ink, images, t, by, byUid }
+//   /team/board/notes/{id}      { tab, text, pinned, done, col, ord, size, font, bg, ink, images, t, by, byUid }
 //   /team/locks/{noteId}        { uid, name, at }            kart kilidi (biri düzenlerken)
 //
 // İki kullanım şekli:
@@ -102,6 +102,9 @@ const imagesOf = v => {
   return list.filter(x => typeof x === 'string' && IMG_NAME.test(x)).slice(0, 40);
 };
 const imagesStr = v => imagesOf(v).join('|') || null;
+// pano: kartın yerleştirildiği sütun ("doing" / "done"; yoksa Yapılacak) ve o sütundaki sırası
+const colOf = v => (v === 'doing' || v === 'done' ? v : null);
+const ordOf = v => (typeof v === 'number' && isFinite(v) ? Math.round(v * 1000) / 1000 : null);
 const styleOf = n => { const o = {}; STYLE.forEach(k => { const v = cleanStyle(k, n && n[k]); if (v) o[k] = v; }); return o; };
 
 class CompanySync extends EventEmitter {
@@ -559,6 +562,7 @@ class CompanySync extends EventEmitter {
       if (!n || !tabsRaw[n.tab]) continue;
       (byTab[n.tab] = byTab[n.tab] || []).push({
         id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0, ...(n.done === true ? { done: true } : {}),
+        ...(colOf(n.col) ? { col: colOf(n.col) } : {}), ...(ordOf(n.ord) !== null ? { ord: ordOf(n.ord) } : {}),
         by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {}), ...styleOf(n),
         ...(imagesOf(n.images).length ? { images: imagesOf(n.images) } : {})
       });
@@ -583,7 +587,7 @@ class CompanySync extends EventEmitter {
     ui.tabs.forEach((t, i) => {
       this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
       this.seen.tabs.add(t.id);
-      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, done: !!n.done, size: n.size, images: imagesStr(n.images), ...styleKeys(n) }; this.seen.notes.add(n.id); });
+      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, done: !!n.done, col: colOf(n.col), ord: ordOf(n.ord), size: n.size, images: imagesStr(n.images), ...styleKeys(n) }; this.seen.notes.add(n.id); });
     });
     this.bases.set(this.ver, this.base);
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
@@ -618,15 +622,21 @@ class CompanySync extends EventEmitter {
       }
       (t.notes || []).forEach(n => {
         curNotes.add(n.id);
-        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, done: !!n.done, size: n.size, images: imagesStr(n.images), ...styleKeys(n) };
+        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, done: !!n.done, col: colOf(n.col), ord: ordOf(n.ord), size: n.size, images: imagesStr(n.images), ...styleKeys(n) };
         const b2 = base.notes[n.id];
         const styleChanged = !b2 || STYLE.some(k => (b2[k] || null) !== want2[k]);
         const imagesChanged = !b2 || (b2.images || null) !== want2.images;
-        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || !!b2.done !== want2.done || b2.size !== want2.size || styleChanged || imagesChanged;
+        const boardChanged = !b2 || (b2.col || null) !== want2.col || (b2.ord === undefined ? null : b2.ord) !== want2.ord;
+        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || !!b2.done !== want2.done || b2.size !== want2.size || styleChanged || imagesChanged || boardChanged;
         if (!changed) return;
         const textChanged = !b2 || b2.text !== want2.text;
+        // yalnızca yeri / işareti değişen not bu arada başkası tarafından silinmişse: silme kazansın (yarım not kalmasın)
+        if (!textChanged && !(((this.mirror.board || {}).notes || {})[n.id])) return;
         const p = `board/notes/${n.id}`;
-        upd[p + '/tab'] = want2.tab; upd[p + '/text'] = want2.text; upd[p + '/pinned'] = want2.pinned; upd[p + '/done'] = want2.done || null;
+        // yazı yalnızca değiştiyse gönderilir: kart taşımak, başkasının o an yazdığını eski hâliyle ezmesin
+        upd[p + '/tab'] = want2.tab; upd[p + '/pinned'] = want2.pinned; upd[p + '/done'] = want2.done || null;
+        if (textChanged) upd[p + '/text'] = want2.text;
+        if (boardChanged) { upd[p + '/col'] = want2.col; upd[p + '/ord'] = want2.ord; }
         if (want2.size !== undefined) upd[p + '/size'] = want2.size;
         if (styleChanged) STYLE.forEach(k => { upd[p + '/' + k] = want2[k]; });   // null = sil
         if (imagesChanged) upd[p + '/images'] = want2.images;

@@ -55,6 +55,7 @@ Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kıs
 | Arkada kalabilir | Sol alttaki katman düğmesi (ya da Ayarlar › Davranış, ya da tepsi menüsü). Açıkken Sidenote, yapışkan notlar ve büyük resim pencereleri her zaman üstte durmaz: başka bir pencereye tıklayınca onların arkasında kalır (PureRef'teki "Always on top" kapalıyken olduğu gibi). Panel açılınca, kısayolla (`Ctrl+Alt+Space`) ya da tepsi simgesine tıklayınca bir kez öne gelir. Kapatınca her şey yine en üstte durur. |
 | Kod bloğu | **⋯ → Kod bloğu ekle** ya da satıra ```` ``` ```` yazıp `Enter` (dil adı da yazılabilir: ```` ```js ````). Bloğun içinde `Enter` yeni satır, en sonda iki kez `Enter` bloktan çıkar. **Kopyala** düğmesi içeriği panoya alır. Satır içinde `` `komut` `` yazarsan tıklayınca kopyalanır (yazarken `Ctrl`+tık). |
 | Linkler | http(s) ile başlayan adresler tıklanabilir, tarayıcıda açılır. Notu yazarken bağlantıyı açmak için `Ctrl`+tık. |
+| Pano | Panel başlığındaki sütun düğmesi (ya da sekmenin **⋯** menüsünde **Pano olarak aç**): sekmenin notları ayrı bir pencerede **Yapılacak / Yapılıyor / Bitti** sütunlarında kart olarak açılır (Trello gibi). Pencereyi istediğin monitöre taşı, büyüt; açık panolar Sidenote yeniden açılınca aynı yerde gelir. Kartı tutup başka sütuna ya da sıraya sürükle; bırakılan sıra kaydedilir. **Bitti**'ye bırakılan kart tamamlanır (maddeleri işaretlenir), Bitti'den çıkarılınca önceki hâline döner. Son maddesi işaretlenen kart kendiliğinden Bitti'ye geçer. Karta tıklayınca tıkladığın yerde yazarsın; kutuya tıklamak yalnızca işaretler. **Kart ekle** sütunun altına yeni kart açar (`Enter` ekler, `Esc` vazgeçer; `Ctrl+N` Yapılacak'a). Kartın üzerine gelince: tamamlandı, yapışkan not, sil (iki kez tıkla; **Geri al** ile geri gelir). Üstteki sekme adına tıklayıp başka sekmenin panosuna geç. Ekip sekmelerinde de çalışır: herkes aynı sütunları görür, biri yazarken kartı kilitlenir. Panelde **Yapılıyor** sütunundaki notlar "Yapılıyor" etiketiyle görünür. Henüz elle dizilmemiş kartlar panelin sırasıyla gelir. |
 | Yapışkan not | Notun üzerindeki yapışkan not düğmesi: not her zaman üstte duran küçük bir pencerede açılır, panelle anlık eşitlenir. Konumu hatırlanır. Kapatmak notu silmez. |
 | Hızlı not | `Ctrl+Alt+N` (`Tab`: sekme değiştir, `Enter`: kaydet, `Esc`: kapat) |
 | Resim | Resmi panele, bir nota ya da sol sütundaki bir sekmeye sürükle, ya da `Ctrl+V`. Yazma kutusundaki resim düğmesi panodaki resmi yeni not yapar. |
@@ -112,6 +113,8 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `src/quick.html / quick.js`: hızlı not penceresi
 - `src/ref.html / ref.js`: resim görüntüleme penceresi
 - `src/sticky.html / sticky.js`: yapışkan not penceresi
+- `src/board.html / board.js / board.css`: pano penceresi (Yapılacak / Yapılıyor / Bitti)
+- `src/theme.css`: tema renkleri (panel ve pano ortak)
 - `src/editor.js / note.css`: not düzenleyici (göründüğü gibi düzenleme, onay kutuları, kod blokları, linkler, geri al) — panel ve yapışkan not ortak
 - `src/render.js`: yazı tipi, renk, tema ve görev sayımı yardımcıları
 - `src/icons.js`: arayüz ikonları
