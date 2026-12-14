@@ -444,7 +444,7 @@
   let cardCache = new Map();
   function cardSig(note, tab, showCat, card) {
     return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, !!note.done, note.size,
-      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', card]);
+      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', remindOf(note), card]);
   }
   function cardFor(note, tab, showCat, next, card) {
     const key = space + (showCat ? ':s:' : ':') + note.id;
@@ -482,7 +482,8 @@
       onBlocked: () => toast((lockedBy(note) || 'Biri') + ' bu notu düzenliyor, birazdan tekrar dene'),
       onEscape: () => { if (overlayOpen()) { hideMenus(); return true; } return false; },
       openLink: url => api.openLink(url),
-      copy: txt => copyText(txt)
+      copy: txt => copyText(txt),
+      onTag: (tag, label) => { searchInput.value = label || '#' + tag; setSearch(searchInput.value); }   // etikete tıkla: o etiketi ara
     });
     ed.el._ed = ed;
     return ed.el;
@@ -607,6 +608,66 @@
     if (s.total) meta.append(` · ${s.done}/${s.total} tamam`);
     // panoda "Yapılıyor" sütunundaysa
     if (note.col === 'doing' && !isComplete(note)) { const d = document.createElement('span'); d.className = 'doing'; d.textContent = 'Yapılıyor'; meta.prepend(d, ' · '); }
+    const rem = remindOf(note);
+    if (rem) { const r = document.createElement('span'); r.className = 'rem'; r.title = 'Hatırlatıcı'; r.innerHTML = Icons.svg('bell'); r.append(KenarRender.fmtReminder(rem)); meta.append(' · ', r); }
+  }
+  // ---------- hatırlatıcı ----------
+  // Kişisel notta notun kendisinde (remind); ekip notunda yalnız bu bilgisayarda (senin hatırlatıcın, herkesin değil)
+  let teamRem = {};
+  const remindOf = note => (isCompany() ? teamRem[note.id] : note.remind) || 0;
+  function setReminder(note, at) {
+    if (window.api && api.setReminder) api.setReminder(space, note.id, at || null);
+    else { if (at) note.remind = at; else delete note.remind; refreshNotes(); }   // tarayıcı önizlemesi
+    toast(at ? 'Hatırlatıcı kuruldu: ' + KenarRender.fmtReminder(at) : 'Hatırlatıcı kaldırıldı');
+  }
+  function openReminderMenu(note, el, anchor) {
+    hideMenus();
+    noteMenu.innerHTML = '';
+    const cur = remindOf(note);
+    const item = (icon, label, fn, cls = '') => {
+      const b = document.createElement('button'); b.className = 'item' + (cls ? ' ' + cls : '');
+      b.innerHTML = Icons.svg(icon); b.append(label);
+      b.onclick = () => { hideMenus(); fn(); };
+      noteMenu.appendChild(b);
+    };
+    const lb = document.createElement('div'); lb.className = 'label';
+    lb.textContent = cur ? 'Hatırlatıcı: ' + KenarRender.fmtReminder(cur) : 'Ne zaman hatırlatayım?';
+    noteMenu.appendChild(lb);
+    const presets = KenarRender.reminderPresets();
+    presets.forEach(p => item('bell', p.label, () => setReminder(note, p.at)));
+    const row = document.createElement('div'); row.className = 'rem-row';
+    const inp = document.createElement('input'); inp.type = 'datetime-local'; inp.setAttribute('aria-label', 'Tarih ve saat');
+    inp.value = KenarRender.toLocalInput(cur || (presets.find(p => p.label.startsWith('Yarın')) || presets[0]).at);
+    const ok = document.createElement('button'); ok.className = 'btn'; ok.type = 'button'; ok.textContent = 'Kur';
+    const set = () => {
+      const t = KenarRender.fromLocalInput(inp.value);
+      if (!t || t < Date.now() - 60e3) { toast('Geçmiş bir zaman seçilemez'); return; }
+      hideMenus(); setReminder(note, t);
+    };
+    ok.onclick = set;
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); set(); } });
+    row.append(inp, ok); noteMenu.appendChild(row);
+    if (cur) { const sep = document.createElement('div'); sep.className = 'sep'; noteMenu.appendChild(sep); item('x', 'Hatırlatıcıyı kaldır', () => setReminder(note, null), 'danger'); }
+    const acts = el && el.querySelector('.note-actions'); if (acts) acts.classList.add('keep');
+    const r = anchor.getBoundingClientRect();
+    place(noteMenu, r.right - 230, r.bottom + 4);
+    if (noteMenu.getBoundingClientRect().bottom > innerHeight - 8) place(noteMenu, r.right - 230, r.top - noteMenu.offsetHeight - 4);
+  }
+  // bildirimden gelince: notu göster ve kısa süre vurgula
+  function revealNote(sp, id) {
+    if (sp && sp !== space) setSpace(sp, true);
+    const tab = state.tabs.find(t => (t.notes || []).some(n => n.id === id));
+    if (tab) state.active = tab.id;
+    searching = false; searchInput.value = ''; view = 'notes';
+    if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); }
+    if (api.focus) api.focus();
+    if (!tab) return;
+    requestAnimationFrame(() => {
+      const el = $('notes').querySelector(`.note[data-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1800);
+    });
   }
 
   function noteEl(note, tab, showCat) {
@@ -706,6 +767,7 @@
     if (!lockedBy(note)) item('check', 'Yapılacak maddesi ekle', () => addTaskToNote(note, tab, el));
     item('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
     if (!lockedBy(note)) item('image', 'Panodaki resmi ekle', () => pasteFromClipboard(note, tab, el));
+    { const cur = remindOf(note); item('bell', cur ? 'Hatırlatıcı: ' + KenarRender.fmtReminder(cur) : 'Hatırlatıcı kur…', () => openReminderMenu(note, el, anchor)); }
     const others = state.tabs.filter(t => t !== tab);
     if (others.length) {
       const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Başka sekmeye taşı'; noteMenu.appendChild(lb);
@@ -2021,6 +2083,9 @@
   });
   api.onLayout(l => { layout = l; refreshLayout(); });
   if (api.onToast) api.onToast(msg => toast(msg, null, null, 6000));
+  if (api.onReveal) api.onReveal(r => { if (r && r.id) revealNote(r.space, r.id); });
+  if (api.onReminders) api.onReminders(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); });
+  if (api.getReminders) Promise.resolve(api.getReminders()).then(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }).catch(() => {});
   if (api.onUpdateReady) api.onUpdateReady(v => { toast(`Sidenote ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
   addEventListener('resize', position);
   // "az önce / 5 dk önce" yazılarını dakikada bir tazele (sadece panel açıkken)

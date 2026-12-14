@@ -16,11 +16,14 @@
     <span class="prog" id="prog" title="Tamamlanan kartlar"><i><b id="progBar"></b></i><span id="progText"></span></span>
     <span class="net" id="net"></span>
     <span class="fill"></span>
+    <label class="find" id="find" title="Kartlarda ara (Ctrl+F)"><span data-icon="search"></span><input id="findInput" placeholder="Kartlarda ara" spellcheck="false" aria-label="Kartlarda ara"><button id="findClear" type="button" title="Aramayı temizle" aria-label="Aramayı temizle" data-icon="x"></button></label>
     <button class="tool" id="addBtn" title="Yeni kart (Ctrl+N)" aria-label="Yeni kart" data-icon="plus"></button>
   </header>
+  <div class="tagbar" id="tagbar" role="toolbar" aria-label="Etikete göre süz"></div>
   <main class="cols" id="cols"></main>
   <div class="empty-state" id="emptyState"></div>
   <div class="menu" id="tabMenu" role="menu"></div>
+  <div class="menu rem-menu" id="remMenu" role="dialog" aria-label="Hatırlatıcı"></div>
   <div class="toast" id="toast" role="status"><span id="toastMsg"></span><button id="toastAct"></button></div>
 <script src="icons.js"></script>
 <script src="render.js"></script>

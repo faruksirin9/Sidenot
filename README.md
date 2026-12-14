@@ -56,6 +56,9 @@ Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kıs
 | Kod bloğu | **⋯ → Kod bloğu ekle** ya da satıra ```` ``` ```` yazıp `Enter` (dil adı da yazılabilir: ```` ```js ````). Bloğun içinde `Enter` yeni satır, en sonda iki kez `Enter` bloktan çıkar. **Kopyala** düğmesi içeriği panoya alır. Satır içinde `` `komut` `` yazarsan tıklayınca kopyalanır (yazarken `Ctrl`+tık). |
 | Linkler | http(s) ile başlayan adresler tıklanabilir, tarayıcıda açılır. Notu yazarken bağlantıyı açmak için `Ctrl`+tık. |
 | Pano | Panel başlığındaki sütun düğmesi (ya da sekmenin **⋯** menüsünde **Pano olarak aç**): sekmenin notları ayrı bir pencerede **Yapılacak / Yapılıyor / Bitti** sütunlarında kart olarak açılır (Trello gibi). Pencereyi istediğin monitöre taşı, büyüt; açık panolar Sidenote yeniden açılınca aynı yerde gelir. Kartı tutup başka sütuna ya da sıraya sürükle; bırakılan sıra kaydedilir. **Bitti**'ye bırakılan kart tamamlanır (maddeleri işaretlenir), Bitti'den çıkarılınca önceki hâline döner. Son maddesi işaretlenen kart kendiliğinden Bitti'ye geçer. Karta tıklayınca tıkladığın yerde yazarsın; kutuya tıklamak yalnızca işaretler. **Kart ekle** sütunun altına yeni kart açar (`Enter` ekler, `Esc` vazgeçer; `Ctrl+N` Yapılacak'a). Kartın üzerine gelince: tamamlandı, yapışkan not, sil (iki kez tıkla; **Geri al** ile geri gelir). Üstteki sekme adına tıklayıp başka sekmenin panosuna geç. Ekip sekmelerinde de çalışır: herkes aynı sütunları görür, biri yazarken kartı kilitlenir. Panelde **Yapılıyor** sütunundaki notlar "Yapılıyor" etiketiyle görünür. Henüz elle dizilmemiş kartlar panelin sırasıyla gelir. |
+| Etiket | Notun herhangi bir yerine `#bug`, `#arayüz` gibi yaz: renkli etiket olur (her etiketin rengi sabit, ekipte herkeste aynı). Harfle başlamalı (`#12` etiket değil); büyük/küçük harf fark etmez. Panelde etikete tıklayınca o etiketi arar; panoda tıklayınca o etiketli kartları süzer. |
+| Panoda arama ve süzgeç | Panonun üstündeki **Kartlarda ara** kutusu (`Ctrl+F`): yazdıkça yalnızca eşleşen kartlar kalır. Altındaki **Etiketler** çubuğundan bir ya da birkaç etiket seç: seçilenlerden herhangi birini taşıyan kartlar görünür, sütun sayıları "görünen/toplam" olur. **Süzgeci temizle** ya da `Esc` hepsini geri getirir. Süzgeç açıkken de kart sürüklenebilir. |
+| Hatırlatıcı | Notun **⋯ › Hatırlatıcı kur…** menüsü ya da panodaki kartın zil düğmesi: **1 saat sonra**, **Bu akşam 20:00**, **Yarın 09:00**, **Pazartesi 09:00** ya da istediğin tarih ve saat. Notun altında zil ve zaman görünür. Vakti gelince Windows bildirimi çıkar (panelde de yazar); bildirime tıklayınca panel açılıp not gösterilir. Hatırlatıcı bir kez çalar. Sidenote kapalıyken vakti gelenler açılışta çalar. Ekip notundaki hatırlatıcı yalnızca senin bilgisayarında durur, ekibe gitmez. |
 | Yapışkan not | Notun üzerindeki yapışkan not düğmesi: not her zaman üstte duran küçük bir pencerede açılır, panelle anlık eşitlenir. Konumu hatırlanır. Kapatmak notu silmez. |
 | Hızlı not | `Ctrl+Alt+N` (`Tab`: sekme değiştir, `Enter`: kaydet, `Esc`: kapat) |
 | Resim | Resmi panele, bir nota ya da sol sütundaki bir sekmeye sürükle, ya da `Ctrl+V`. Yazma kutusundaki resim düğmesi panodaki resmi yeni not yapar. |
@@ -82,7 +85,7 @@ Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları aras�
 
 ## Claude ile kullanım (MCP)
 
-Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle", "shader maddesini bitti işaretle", "notlarımda LOD geçenleri bul" gibi.
+Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle", "shader maddesini bitti işaretle", "notlarımda LOD geçenleri bul" gibi. Panoyu da bilir: "Yapılıyor'da ne var?", "kuyruk kartını Bitti'ye al", "#bug etiketli kartları listele", "yarın 10'da bana bu notu hatırlat" diyebilirsin.
 
 1. Ayarlar › **Claude** › **Claude notlarıma erişebilsin** anahtarını aç. Uygulama, Claude masaüstü ayarına `kenar-notlari` girdisini kendisi yazar (diğer girdilere dokunmaz, önce `claude_desktop_config.kenar-yedek.json` yedeğini alır).
 2. Claude uygulamasını tamamen kapat (saatin yanındaki tepsi simgesinden de) ve yeniden aç. Bu sadece ilk açışta ya da uygulamanın yeri değişince gerekir.
@@ -91,7 +94,8 @@ Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle"
 - Bağlantı uygulamanın kendi exe'si ile çalışır: Node.js ya da proje klasörü gerekmez.
 - Sidenote açıksa değişiklikler panelde anında görünür. Kapalıysa dosyaya yazılır, uygulama açılınca görünür.
 - Yerel bağlantı sadece bu bilgisayardan (127.0.0.1) ve her açılışta değişen bir anahtarla çalışır.
-- Araçlar: list_tabs, list_notes, get_note, search_notes, add_note, update_note, set_task, move_note, delete_note, add_tab, update_tab, open_sticky.
+- Araçlar: list_tabs, list_notes (sütuna / etikete göre süzülebilir), get_note, search_notes, add_note, update_note, set_task, set_column (panoda Yapılacak / Yapılıyor / Bitti), set_reminder (hatırlatıcı), move_note, delete_note, add_tab, update_tab, open_sticky. Yanıtlarda her notun sütunu, etiketleri ve hatırlatıcısı da var.
+- Claude bağlantısı yalnızca kişisel notlarda çalışır (ekip notlarında değil).
 - `Claude_Baglantisini_Kur.bat` eski yöntemdir (Node.js ile proje klasöründen çalıştırır); artık gerek yok.
 
 ## Veriler

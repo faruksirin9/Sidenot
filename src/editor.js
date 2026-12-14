@@ -42,6 +42,24 @@
   // ---------- çizim ----------
   const mk = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
   const uiBr = () => { const b = document.createElement('br'); b.dataset.ui = '1'; return b; };
+  // #etiket renkli görünür (metin aynen kalır)
+  function tagText(parent, s) {
+    const R = global.KenarRender;
+    if (!R || !R.TAG_RE || s.indexOf('#') < 0) { parent.appendChild(document.createTextNode(s)); return; }
+    const re = R.TAG_RE;
+    let last = 0, m;
+    re.lastIndex = 0;
+    while ((m = re.exec(s))) {
+      const start = m.index + m[1].length;
+      if (start > last) parent.appendChild(document.createTextNode(s.slice(last, start)));
+      const t = mk('span', 'tag'); t.textContent = '#' + m[2];
+      t.dataset.tag = R.tagKey(m[2]); t.style.setProperty('--tag', R.tagColor(m[2]));
+      parent.appendChild(t);
+      last = start + 1 + m[2].length;
+      re.lastIndex = last;
+    }
+    if (last < s.length) parent.appendChild(document.createTextNode(s.slice(last)));
+  }
   function inline(parent, text) {
     // `kod` ve bağlantılar biçimli görünür; metin aynen kalır (ters tırnaklar dahil)
     for (const p of text.split(/(`[^`\n]+`)/g)) {
@@ -56,13 +74,13 @@
       URL_RE.lastIndex = 0;
       while ((m = URL_RE.exec(p))) {
         const url = m[0].replace(/[.,;:!?)\]]+$/, '');   // sondaki noktalama bağlantıya dahil değil
-        if (m.index > last) parent.appendChild(document.createTextNode(p.slice(last, m.index)));
+        if (m.index > last) tagText(parent, p.slice(last, m.index));
         const a = mk('a', 'lnk'); a.textContent = url; a.dataset.href = url; a.title = 'Tıkla: aç · yazarken Ctrl+tıkla';
         parent.appendChild(a);
         last = m.index + url.length;
         URL_RE.lastIndex = last;
       }
-      if (last < p.length) parent.appendChild(document.createTextNode(p.slice(last)));
+      if (last < p.length) tagText(parent, p.slice(last));
     }
   }
   function blockEl(b) {
@@ -143,7 +161,7 @@
     const flush = () => { if (buf) { s += 't{' + buf + '}'; buf = ''; } };
     for (const c of el.childNodes) {
       if (c.nodeType === 3) buf += c.nodeValue;
-      else if (c.nodeType === 1 && c.tagName !== 'BR') { flush(); s += c.tagName + '.' + c.className + '{' + sig(c) + '}'; }
+      else if (c.nodeType === 1 && c.tagName !== 'BR') { flush(); s += c.tagName + '.' + c.className + (c.dataset && c.dataset.tag ? '#' + c.dataset.tag : '') + '{' + sig(c) + '}'; }
     }
     flush();
     return s;
@@ -249,6 +267,7 @@
       root.textContent = '';
       parse(text).forEach(b => root.appendChild(blockEl(b)));
       root.contentEditable = editableNow() ? 'true' : 'false';
+      if (opts.onTag) root.dataset.tags = '1';
       root.classList.toggle('empty', !text);
       root.dataset.placeholder = opts.placeholder || '';
     }
@@ -584,6 +603,7 @@
         toggleTask(act.el);
       } else if (act.type === 'link') { if (opts.openLink) opts.openLink(act.href); }
       else if (act.type === 'copy') { if (opts.copy) opts.copy(act.text); }
+      else if (act.type === 'tag') { if (opts.onTag) opts.onTag(act.tag, act.label); }
     });
 
     draw();
@@ -672,6 +692,9 @@
     if (a && root.contains(a) && (!focused || mod)) return { type: 'link', href: a.dataset.href };
     const ic = t.closest('code.icode');
     if (ic && root.contains(ic) && (!focused || mod)) return { type: 'copy', text: ic.textContent.replace(/^`|`$/g, '') };
+    // etiket: tıklayınca o etikete göre süz / ara (yalnızca bunu destekleyen pencerelerde)
+    const tg = t.closest('span.tag');
+    if (tg && root.contains(tg) && root.dataset.tags === '1' && (!focused || mod)) return { type: 'tag', tag: tg.dataset.tag, label: tg.textContent };
     return null;
   }
   function isControlClick(e) {

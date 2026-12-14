@@ -59,6 +59,13 @@ contextBridge.exposeInMainWorld('api', {
   boardSticky: noteId => ipcRenderer.send('board:sticky', noteId),
   boardChrome: c => ipcRenderer.send('board:chrome', c),
   onBoardDenied: cb => on('board:denied', cb),
+  boardReminder: (noteId, at) => ipcRenderer.send('board:reminder', noteId, at),
+
+  // hatırlatıcı
+  setReminder: (space, noteId, at) => ipcRenderer.send('reminder:set', space, noteId, at),
+  getReminders: () => ipcRenderer.invoke('reminders:get'),
+  onReminders: cb => on('reminders', cb),
+  onReveal: cb => on('dock:reveal', cb),
   openLink: url => ipcRenderer.send('link:open', url),
 
   // otomatik güncelleme

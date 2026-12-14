@@ -11,7 +11,7 @@ const http = require('http');
 const readline = require('readline');
 const { run, prepare, MUTATING } = require('../src/ops.js');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const APPDATA = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
 const userDir = process.env.KENAR_HOME || path.join(APPDATA, 'KenarNotlari');
 const controlFile = path.join(userDir, 'control.json');
@@ -78,19 +78,25 @@ const str = d => ({ type: 'string', description: d });
 const TOOLS = [
   { name: 'list_tabs', description: 'Sidenote\'taki sekmeleri listeler (ad, renk, not sayısı, biten/toplam madde).',
     inputSchema: S({}), annotations: { readOnlyHint: true, title: 'Sekmeleri listele' } },
-  { name: 'list_notes', description: 'Notları listeler (sabitlenenler önce, sonra en yeni). Sekme verilmezse hepsi. Her notun id\'si, metni, sekmesi, resim sayısı ve madde durumu döner.',
-    inputSchema: S({ tab: str('Sekme adı ya da id (isteğe bağlı)'), limit: { type: 'integer', minimum: 1, description: 'En fazla kaç not' } }), annotations: { readOnlyHint: true, title: 'Notları listele' } },
+  { name: 'list_notes', description: 'Notları listeler (sabitlenenler önce, sonra en yeni). Sekme verilmezse hepsi. Her notun id\'si, metni, sekmesi, pano sütunu (Yapılacak / Yapılıyor / Bitti), etiketleri, hatırlatıcısı, resim sayısı ve madde durumu döner. Sütuna ya da etikete göre süzülebilir.',
+    inputSchema: S({ tab: str('Sekme adı ya da id (isteğe bağlı)'), limit: { type: 'integer', minimum: 1, description: 'En fazla kaç not' },
+      column: str('Yalnızca bu pano sütunu: Yapılacak, Yapılıyor ya da Bitti (isteğe bağlı)'), tag: str('Yalnızca bu etiketi taşıyanlar, ör. bug ya da #bug (isteğe bağlı)') }),
+    annotations: { readOnlyHint: true, title: 'Notları listele' } },
   { name: 'get_note', description: 'Tek bir notu id ile getirir.',
     inputSchema: S({ id: str('Not id') }, ['id']), annotations: { readOnlyHint: true, title: 'Notu getir' } },
   { name: 'search_notes', description: 'Not metinlerinde (ve sekme adlarında) büyük/küçük harf duyarsız arama yapar.',
     inputSchema: S({ query: str('Aranacak metin'), tab: str('Sadece bu sekmede ara (isteğe bağlı)') }, ['query']), annotations: { readOnlyHint: true, title: 'Notlarda ara' } },
-  { name: 'add_note', description: 'Yeni not ekler. Metin biçimi: "[ ] madde" yapılacak satırı, "[x] madde" bitmiş madde, ``` ile başlayıp biten satırlar kod bloğu, `satır içi kod`, http(s) linkleri tıklanabilir. Sekme verilmezse aktif sekmeye eklenir.',
+  { name: 'add_note', description: 'Yeni not ekler. Metin biçimi: "[ ] madde" yapılacak satırı, "[x] madde" bitmiş madde, ``` ile başlayıp biten satırlar kod bloğu, `satır içi kod`, http(s) linkleri tıklanabilir, #etiket renkli etiket olur (panoda etikete göre süzülür). Sekme verilmezse aktif sekmeye eklenir.',
     inputSchema: S({ text: str('Not metni'), tab: str('Sekme adı ya da id'), pinned: { type: 'boolean', description: 'En üste sabitle' },
       create_tab: { type: 'boolean', description: 'Sekme yoksa oluştur' } }, ['text']), annotations: { title: 'Not ekle' } },
   { name: 'update_note', description: 'Notu değiştirir: text tüm metni değiştirir, append metnin sonuna yeni satır olarak ekler, pinned sabitlemeyi açar/kapatır.',
     inputSchema: S({ id: str('Not id'), text: str('Yeni tam metin'), append: str('Sona eklenecek metin'), pinned: { type: 'boolean' } }, ['id']), annotations: { title: 'Notu düzenle' } },
   { name: 'set_task', description: 'Notun içindeki bir yapılacak maddesini işaretler ya da işareti kaldırır. item, madde metninin bir parçası olabilir.',
     inputSchema: S({ id: str('Not id'), item: str('Madde metni (tamamı ya da bir kısmı)'), done: { type: 'boolean', description: 'true: bitti, false: bitmedi (varsayılan true)' } }, ['id', 'item']), annotations: { title: 'Maddeyi işaretle' } },
+  { name: 'set_column', description: 'Panoda kartı (notu) başka sütuna alır: Yapılacak, Yapılıyor ya da Bitti. Bitti notu tamamlar (bütün maddeler işaretlenir); Bitti\'den çıkarmak tamamlanmayı geri alır. Kart yeni sütununun en üstüne gelir.',
+    inputSchema: S({ id: str('Not id'), column: str('Yapılacak, Yapılıyor ya da Bitti') }, ['id', 'column']), annotations: { title: 'Panoda sütun değiştir' } },
+  { name: 'set_reminder', description: 'Nota hatırlatıcı kurar ya da kaldırır. Zamanı gelince Sidenote Windows bildirimi gösterir, tıklayınca not açılır. Zamanı kullanıcının saat dilimiyle ISO biçiminde ver; kaldırmak için at boş bırak ya da null ver.',
+    inputSchema: S({ id: str('Not id'), at: { type: ['string', 'null'], description: 'ISO zaman, ör. 2026-12-16T09:00:00+03:00; null: kaldır' } }, ['id']), annotations: { title: 'Hatırlatıcı kur' } },
   { name: 'move_note', description: 'Notu başka bir sekmeye taşır.',
     inputSchema: S({ id: str('Not id'), tab: str('Hedef sekme adı ya da id') }, ['id', 'tab']), annotations: { title: 'Notu taşı' } },
   { name: 'delete_note', description: 'Notu siler. Silinen notun metni yanıtta döner; günlük yedeklerde de kalır.',
@@ -127,7 +133,7 @@ async function handle(msg) {
           protocolVersion: SUPPORTED.includes(v) ? v : SUPPORTED[0],
           capabilities: { tools: {} },
           serverInfo: { name: 'kenar-notlari', title: 'Sidenote', version: VERSION },
-          instructions: 'Sidenote (eski adı Kenar Notları) kullanıcının masaüstü not uygulaması. Not düzenlemeden önce list_notes ya da search_notes ile doğru notun id\'sini bul. Kullanıcı açıkça istemedikçe not silme.'
+          instructions: 'Sidenote (eski adı Kenar Notları) kullanıcının masaüstü not uygulaması. Not düzenlemeden önce list_notes ya da search_notes ile doğru notun id\'sini bul. Kullanıcı açıkça istemedikçe not silme. Her sekme panoda Yapılacak / Yapılıyor / Bitti sütunlarında görünür: sütun değiştirmek için set_column, hatırlatıcı için set_reminder kullan.'
         };
         break;
       }

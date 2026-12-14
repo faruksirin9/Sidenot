@@ -62,13 +62,58 @@ function taskStats(text) {
   return { total, done };
 }
 
+// pano sütunu: tamamlanan not Bitti'de; değilse panoda yerleştirildiği sütun (Yapılıyor) ya da Yapılacak
+const COLUMN_NAMES = { todo: 'Yapılacak', doing: 'Yapılıyor', done: 'Bitti' };
+const isComplete = note => { const s = taskStats(note.text); return s.total ? s.done === s.total : note.done === true; };
+const columnOf = note => (isComplete(note) ? 'done' : note.col === 'doing' ? 'doing' : 'todo');
+function columnKey(c) {
+  const k = low(c).replace(/\s+/g, '');
+  if (['todo', 'yapılacak', 'yapilacak', 'to-do', 'backlog'].includes(k)) return 'todo';
+  if (['doing', 'yapılıyor', 'yapiliyor', 'inprogress', 'in-progress', 'progress'].includes(k)) return 'doing';
+  if (['done', 'bitti', 'tamamlandı', 'tamamlandi', 'completed', 'complete'].includes(k)) return 'done';
+  return null;
+}
+// #etiket: harfle başlar; kod bloğu, `satır içi kod` ve bağlantı içinde sayılmaz (arayüzle aynı kural)
+const TAG_RE = /(^|[\s(\[{,;:!?])#(\p{L}[\p{L}\p{N}_-]{0,29})(?![\p{L}\p{N}_-])/gu;
+const tagKey = t => low(String(t || '').replace(/^#/, '')).replace(/ı/g, 'i');   // #UI = #ui, #Işık = #ışık
+function tagEntries(text) {
+  const out = [], seen = new Set();
+  let inCode = false;
+  for (const line of String(text || '').split('\n')) {
+    if (FENCE_RE.test(line)) { inCode = !inCode; continue; }
+    if (inCode) continue;
+    const plain = line.replace(/`[^`\n]+`/g, ' ').replace(/https?:\/\/[^\s<>"'`]+/g, ' ');
+    TAG_RE.lastIndex = 0;
+    let m;
+    while ((m = TAG_RE.exec(plain))) {
+      const k = tagKey(m[2]);
+      if (!seen.has(k)) { seen.add(k); out.push({ key: k, label: m[2] }); }
+      TAG_RE.lastIndex = m.index + m[0].length;
+    }
+  }
+  return out;
+}
+const tagsOf = text => tagEntries(text).map(e => e.key);
+function setAllTasks(text, on) {
+  let inCode = false;
+  return String(text || '').split('\n').map(l => {
+    if (FENCE_RE.test(l)) { inCode = !inCode; return l; }
+    if (inCode) return l;
+    return TASK_RE.test(l) ? l.replace(/\[([ xX])\]/, on ? '[x]' : '[ ]') : l;
+  }).join('\n');
+}
+
 function summary(note, tab) {
   const st = taskStats(note.text);
+  const tags = tagEntries(note.text).map(e => e.label);
   return {
     id: note.id, tab: tab.name, tab_id: tab.id,
     text: note.text, pinned: !!note.pinned,
+    column: COLUMN_NAMES[columnOf(note)],
     images: (note.images || []).length,
     tasks: st.total ? `${st.done}/${st.total}` : undefined,
+    tags: tags.length ? tags : undefined,
+    reminder: Number.isFinite(note.remind) ? new Date(note.remind).toISOString() : undefined,
     updated: note.t ? new Date(note.t).toISOString() : undefined
   };
 }
@@ -82,10 +127,17 @@ const ops = {
     });
   },
 
-  list_notes(data, { tab, limit } = {}) {
+  list_notes(data, { tab, limit, column, tag } = {}) {
     const tabs = tab ? [needTab(data, tab)] : data.tabs;
+    const col = column ? columnKey(column) : null;
+    if (column && !col) fail(`Sütun anlaşılmadı: "${column}". Yapılacak, Yapılıyor ya da Bitti olabilir.`);
+    const tg = tag ? tagKey(tag) : null;
     const out = [];
-    tabs.forEach(t => sorted(t.notes || []).forEach(n => out.push(summary(n, t))));
+    tabs.forEach(t => sorted(t.notes || []).forEach(n => {
+      if (col && columnOf(n) !== col) return;
+      if (tg && !tagsOf(n.text).includes(tg)) return;
+      out.push(summary(n, t));
+    }));
     return limit ? out.slice(0, Math.max(1, limit | 0)) : out;
   },
 
@@ -161,6 +213,35 @@ const ops = {
     return summary(note, tab);
   },
 
+  // panoda kartı başka sütuna al: Bitti notu tamamlar (maddeler işaretlenir), Bitti'den çıkarmak geri alır
+  set_column(data, { id, column, now }) {
+    const { tab, note } = needNote(data, id);
+    const key = columnKey(column);
+    if (!key) fail(`Sütun anlaşılmadı: "${column}". Yapılacak, Yapılıyor ya da Bitti olabilir.`);
+    const tasks = taskStats(note.text).total > 0;
+    if (key === 'done') {
+      if (!isComplete(note)) { if (tasks) note.text = setAllTasks(note.text, true); else note.done = true; }
+      note.col = 'done';
+    } else {
+      if (isComplete(note)) { if (tasks) note.text = setAllTasks(note.text, false); delete note.done; }
+      if (key === 'doing') note.col = 'doing'; else delete note.col;
+    }
+    delete note.ord;          // yeni sütununun en üstünde görünsün
+    note.t = now || Date.now();
+    return summary(note, tab);
+  },
+
+  // hatırlatıcı: zamanı gelince Sidenote Windows bildirimi gösterir (uygulama açık olmalı; kapalıysa açılınca)
+  set_reminder(data, { id, at }) {
+    const { tab, note } = needNote(data, id);
+    if (at === null || at === undefined || at === '' || at === false) { delete note.remind; return summary(note, tab); }
+    const t = typeof at === 'number' ? at : Date.parse(String(at));
+    if (!Number.isFinite(t)) fail(`Zaman anlaşılmadı: "${at}". ISO biçiminde ver (ör. 2026-12-16T09:00:00+03:00).`);
+    if (t < Date.now() - 60e3) fail('Hatırlatıcı geçmiş bir zamana kurulamaz.');
+    note.remind = Math.round(t);
+    return summary(note, tab);
+  },
+
   move_note(data, { id, tab }) {
     const found = needNote(data, id);
     const target = needTab(data, tab);
@@ -196,7 +277,7 @@ const ops = {
   }
 };
 
-const MUTATING = new Set(['add_note', 'update_note', 'set_task', 'move_note', 'delete_note', 'add_tab', 'update_tab']);
+const MUTATING = new Set(['add_note', 'update_note', 'set_task', 'set_column', 'set_reminder', 'move_note', 'delete_note', 'add_tab', 'update_tab']);
 
 // Değiştiren işlemlerin argümanlarını belirleyici hale getir (id + zaman bir kez üretilir)
 function prepare(name, args) {
@@ -213,4 +294,4 @@ function run(data, name, args) {
   return fn(data, args || {});
 }
 
-module.exports = { ops, run, prepare, MUTATING, findNote, taskStats, COLORS };
+module.exports = { ops, run, prepare, MUTATING, findNote, taskStats, tagsOf, columnOf, COLORS };

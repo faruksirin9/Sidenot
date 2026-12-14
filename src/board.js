@@ -54,6 +54,7 @@
     apply: (s, ops) => window.api.boardApply(s, ops),
     show: id => window.api.boardShow(id),
     sticky: id => window.api.boardSticky(id),
+    reminder: (id, at) => window.api.boardReminder(id, at),
     chrome: c => window.api.boardChrome(c),
     editing: (id, on) => window.api.stickyEditing(id, on),
     onDenied: cb => window.api.onBoardDenied(cb),
@@ -95,6 +96,7 @@
       },
       show: id => { P.shown = id; },
       sticky: id => { P.sticky = id; },
+      reminder: (id, at) => { P.reminderSet = [id, at]; P.data.reminders = { ...(P.data.reminders || {}) }; if (at) P.data.reminders[id] = at; else delete P.data.reminders[id]; setTimeout(() => P.push(), 0); },
       chrome: c => { P.chrome = c; },
       editing: (id, on) => { P.editing.push([id, on]); },
       onDenied: cb => { P.denied = cb; },
@@ -339,7 +341,8 @@
   }
 
   // ---------- kartlar ----------
-  const sigOf = n => JSON.stringify([n.text, n.bg || '', n.ink || '', n.font || '', n.images || [], team() ? n.by || '' : '', lockOf(n.id) || '', themeSig]);
+  const remOf = id => (st && st.reminders && st.reminders[id]) || 0;
+  const sigOf = n => JSON.stringify([n.text, n.bg || '', n.ink || '', n.font || '', n.images || [], team() ? n.by || '' : '', lockOf(n.id) || '', remOf(n.id), themeSig]);
 
   function coverEl(n) {
     const name = n.images[0];
@@ -360,6 +363,8 @@
       t.innerHTML = Icons.svg('check'); t.append(`${s.done}/${s.total}`); t.title = `${s.done}/${s.total} madde tamam`;
       c.foot.appendChild(t);
     }
+    const rem = remOf(n.id);
+    if (rem) { const r = document.createElement('span'); r.className = 'rem'; r.title = 'Hatırlatıcı'; r.innerHTML = Icons.svg('bell'); r.append(R.fmtReminder(rem)); c.foot.appendChild(r); }
     if (team() && n.by) { const b = document.createElement('span'); b.className = 'by'; b.textContent = n.by; b.title = 'Son yazan: ' + n.by; c.foot.appendChild(b); }
   }
   function setDoneBtn(b, on) {
@@ -384,6 +389,8 @@
       t.appendChild(b); return b;
     };
     c.doneBtn = mk('done', '', () => toggleDone(c.id), 'done-btn');
+    const bell = mk('bell', remOf(c.id) ? 'Hatırlatıcı: ' + R.fmtReminder(remOf(c.id)) : 'Hatırlatıcı kur', b => openRemMenu(c.id, b), 'bell' + (remOf(c.id) ? ' on' : ''));
+    bell.setAttribute('aria-haspopup', 'dialog');
     mk('sticky', 'Yapışkan not olarak ekrana al', () => { flushAll(); api.sticky(c.id); });
     mk('trash', 'Sil', b => askDelete(c.id, b), 'del');
     return t;
@@ -409,7 +416,8 @@
       onChange: (txt, kind) => edited(c, txt, kind),
       onBlur: () => endEdit(c),
       openLink: u => api.openLink(u),
-      copy
+      copy,
+      onTag: tag => toggleTag(tag)
     });
     bodyEl.appendChild(c.ed.el); el.appendChild(bodyEl); c.bodyEl = bodyEl;
     const foot = document.createElement('div'); foot.className = 'card-foot'; el.appendChild(foot); c.foot = foot;
@@ -591,13 +599,23 @@
     const groups = { todo: [], doing: [], done: [] };
     for (const n of tab.notes) { if (fixed && n.id === editingId) continue; groups[colKey(n)].push(n); }
     const live = new Set(), fresh = [];
+    const filtering = !!(filter.q || filter.tags.size);
     for (const c of COLS) {
       const list = colEls[c.key].list;
-      const els = sortNotes(groups[c.key], c.key).map(n => { live.add(n.id); return cardFor(n, fresh).el; });
-      if (c.key === fixedCol) { live.add(editingId); els.splice(anchorIndex(list, els, fixed), 0, fixed); }
+      let shown = 0;
+      const els = sortNotes(groups[c.key], c.key).map(n => {
+        live.add(n.id);
+        const card = cardFor(n, fresh), hide = filtering && !matches(n);
+        card.el.classList.toggle('filtered', hide);
+        if (!hide) shown++;
+        return card.el;
+      });
+      if (c.key === fixedCol) { live.add(editingId); els.splice(anchorIndex(list, els, fixed), 0, fixed); shown++; }
       placeCards(list, els, c.key === fixedCol ? fixed : null);
-      colEls[c.key].count.textContent = String(els.length);
+      colEls[c.key].count.textContent = filtering ? `${shown}/${els.length}` : String(els.length);
+      list.classList.toggle('none', filtering && !shown && els.length > 0);
     }
+    renderTagbar(tab);
     for (const [id, card] of [...cards]) if (!live.has(id)) { cards.delete(id); card.el.remove(); }
     if (fresh.length) requestAnimationFrame(() => clampCards(fresh));
   }
@@ -721,6 +739,112 @@
     moveCard(d.c.id, to, order);
   }
 
+  // ---------- arama ve etiket süzgeci ----------
+  const filter = { q: '', tags: new Set() };
+  const lowTr = s => String(s || '').toLocaleLowerCase('tr');
+  function matches(n) {
+    if (filter.q) { const t = lowTr(n.text); if (!filter.q.split(/\s+/).every(w => t.includes(w))) return false; }
+    if (filter.tags.size) { const ts = R.tagsOf(n.text); if (![...filter.tags].some(t => ts.includes(t))) return false; }
+    return true;
+  }
+  function toggleTag(tag) {
+    const k = R.tagKey(tag);
+    if (filter.tags.has(k)) filter.tags.delete(k); else filter.tags.add(k);
+    render();
+  }
+  function clearFilter() {
+    filter.q = ''; filter.tags.clear();
+    $('findInput').value = ''; $('find').classList.remove('has');
+    render();
+  }
+  let tagbarSig = '';
+  function renderTagbar(tab) {
+    const counts = new Map(), labels = new Map();
+    for (const n of tab.notes) for (const e of R.tagEntries(n.text)) { counts.set(e.key, (counts.get(e.key) || 0) + 1); if (!labels.has(e.key)) labels.set(e.key, e.label); }
+    for (const t of filter.tags) if (!counts.has(t)) counts.set(t, 0);   // seçili etiket kartlardan silinse de bırakılabilsin
+    const list = [...counts].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'tr'));
+    const sig = JSON.stringify([list, [...filter.tags], !!filter.q]);
+    if (sig === tagbarSig) return;
+    tagbarSig = sig;
+    const bar = $('tagbar');
+    bar.textContent = '';
+    if (!list.length) return;
+    const lb = document.createElement('span'); lb.className = 'lbl'; lb.textContent = 'Etiketler'; bar.appendChild(lb);
+    for (const [t, n] of list) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'chip' + (filter.tags.has(t) ? ' on' : '');
+      b.style.setProperty('--tag', R.tagColor(t));
+      b.setAttribute('aria-pressed', String(filter.tags.has(t)));
+      const label = '#' + (labels.get(t) || t);
+      b.title = filter.tags.has(t) ? 'Süzgeçten çıkar' : 'Yalnızca ' + label + ' etiketli kartları göster';
+      const dot = document.createElement('i'), cnt = document.createElement('span');
+      cnt.className = 'n'; cnt.textContent = String(n);
+      b.append(dot, label, cnt);
+      b.onclick = () => toggleTag(t);
+      bar.appendChild(b);
+    }
+    if (filter.tags.size || filter.q) {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'chip clear'; x.textContent = 'Süzgeci temizle';
+      x.onclick = clearFilter; bar.appendChild(x);
+    }
+  }
+  $('findInput').addEventListener('input', () => {
+    filter.q = lowTr($('findInput').value).trim();
+    $('find').classList.toggle('has', !!$('findInput').value);
+    render();
+  });
+  $('findInput').addEventListener('keydown', e => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if ($('findInput').value) { $('findInput').value = ''; filter.q = ''; $('find').classList.remove('has'); render(); } else $('findInput').blur(); }
+  });
+  $('findClear').onmousedown = e => e.preventDefault();
+  $('findClear').onclick = () => { $('findInput').value = ''; filter.q = ''; $('find').classList.remove('has'); render(); $('findInput').focus(); };
+
+  // ---------- hatırlatıcı ----------
+  let remFor = null;
+  function closeRemMenu() { $('remMenu').classList.remove('open'); remFor = null; }
+  function setRem(id, at) {
+    if (!st) return;
+    st.reminders = { ...(st.reminders || {}) };
+    if (at) st.reminders[id] = at; else delete st.reminders[id];
+    api.reminder(id, at || null);
+    render();
+    toast(at ? 'Hatırlatıcı kuruldu: ' + R.fmtReminder(at) : 'Hatırlatıcı kaldırıldı');
+  }
+  function openRemMenu(id, anchor) {
+    const m = $('remMenu');
+    if (m.classList.contains('open') && remFor === id) { closeRemMenu(); return; }
+    remFor = id;
+    m.textContent = '';
+    const cur = remOf(id);
+    const lb = document.createElement('div'); lb.className = 'lbl';
+    lb.textContent = cur ? 'Hatırlatıcı: ' + R.fmtReminder(cur) : 'Ne zaman hatırlatayım?';
+    m.appendChild(lb);
+    const item = (icon, label, fn, cls) => {
+      const b = document.createElement('button'); b.type = 'button'; if (cls) b.className = cls;
+      b.innerHTML = Icons.svg(icon); b.append(label);
+      b.onclick = () => { closeRemMenu(); fn(); };
+      m.appendChild(b);
+    };
+    const presets = R.reminderPresets();
+    presets.forEach(p => item('bell', p.label, () => setRem(id, p.at)));
+    const row = document.createElement('div'); row.className = 'row';
+    const inp = document.createElement('input'); inp.type = 'datetime-local'; inp.setAttribute('aria-label', 'Tarih ve saat');
+    inp.value = R.toLocalInput(cur || (presets.find(p => p.label.startsWith('Yarın')) || presets[0]).at);
+    const ok = document.createElement('button'); ok.type = 'button'; ok.textContent = 'Kur';
+    const set = () => {
+      const t = R.fromLocalInput(inp.value);
+      if (!t || t < Date.now() - 60e3) { toast('Geçmiş bir zaman seçilemez'); return; }
+      closeRemMenu(); setRem(id, t);
+    };
+    ok.onclick = set;
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); set(); } });
+    row.append(inp, ok); m.appendChild(row);
+    if (cur) { const sep = document.createElement('div'); sep.className = 'sep'; m.appendChild(sep); item('x', 'Hatırlatıcıyı kaldır', () => setRem(id, null), 'danger'); }
+    m.classList.add('open');
+    const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+    m.style.left = Math.round(Math.max(8, Math.min(innerWidth - w - 8, r.right - w))) + 'px';
+    m.style.top = Math.round(r.bottom + 6 + h > innerHeight - 8 ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
+  }
+
   // ---------- sekme seçimi ----------
   function closeTabMenu() { $('tabMenu').classList.remove('open'); $('tabPick').classList.remove('open'); }
   function openTabMenu() {
@@ -747,12 +871,17 @@
   buildColumns();
   $('tabPick').onclick = openTabMenu;
   $('addBtn').onclick = () => openComposer('todo');
-  document.addEventListener('mousedown', e => { if (!e.target.closest('#tabMenu') && !e.target.closest('#tabPick')) closeTabMenu(); }, true);
+  document.addEventListener('mousedown', e => {
+    if (!e.target.closest('#tabMenu') && !e.target.closest('#tabPick')) closeTabMenu();
+    if (!e.target.closest('#remMenu') && !e.target.closest('.tools .bell')) closeRemMenu();
+  }, true);
   window.addEventListener('keydown', e => {
     if (drag && e.key === 'Escape') { e.preventDefault(); endDrag(true); return; }
     if (e.key === 'Escape' && $('tabMenu').classList.contains('open')) { closeTabMenu(); return; }
     const mod = e.ctrlKey || e.metaKey;
     if (mod && !e.shiftKey && !e.altKey && (e.key === 'n' || e.key === 'N')) { e.preventDefault(); openComposer('todo'); }
+    if (mod && !e.shiftKey && !e.altKey && /^[fFkK]$/.test(e.key)) { e.preventDefault(); $('findInput').focus(); $('findInput').select(); }
+    if (e.key === 'Escape' && $('remMenu').classList.contains('open')) closeRemMenu();
   });
   // pencere arkaya geçti: yarım kalan sürüklemeyi bırak
   window.addEventListener('blur', () => {

@@ -194,7 +194,67 @@ window.KenarRender = (() => {
       return l.replace(/^(\s*)\[[ xX]\]/, '$1' + (on ? '[x]' : '[ ]'));
     }).join('\n');
   }
+  // ---------- etiketler: notta #etiket yazmak ----------
+  // Harfle başlar (#12 etiket değil), kod bloğu / `satır içi kod` / bağlantı içinde sayılmaz. Renk addan gelir (herkeste aynı).
+  const TAG_RE = /(^|[\s(\[{,;:!?])#(\p{L}[\p{L}\p{N}_-]{0,29})(?![\p{L}\p{N}_-])/gu;
+  // büyük/küçük harf ve ı/i farkı etiketi ayırmaz (#UI = #ui, #Işık = #ışık)
+  const tagKey = t => String(t || '').replace(/^#/, '').toLocaleLowerCase('tr').replace(/ı/g, 'i');
+  function tagColor(t) {
+    const k = tagKey(t);
+    let h = 0;
+    for (let i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) >>> 0;
+    return PALETTE[h % PALETTE.length];
+  }
+  // notun etiketleri: [{ key, label }] (label: ilk yazıldığı hâli)
+  function tagEntries(text) {
+    const out = [], seen = new Set();
+    let inCode = false;
+    for (const line of String(text || '').split('\n')) {
+      if (FENCE_RE.test(line)) { inCode = !inCode; continue; }
+      if (inCode) continue;
+      const plain = line.replace(/`[^`\n]+`/g, ' ').replace(/https?:\/\/[^\s<>"'`]+/g, ' ');
+      TAG_RE.lastIndex = 0;
+      let m;
+      while ((m = TAG_RE.exec(plain))) {
+        const k = tagKey(m[2]);
+        if (!seen.has(k)) { seen.add(k); out.push({ key: k, label: m[2] }); }
+        TAG_RE.lastIndex = m.index + m[0].length;
+      }
+    }
+    return out;
+  }
+  const tagsOf = text => tagEntries(text).map(e => e.key);
+
+  // ---------- hatırlatıcı: hazır seçenekler ve okunur zaman ----------
+  const DAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+  const MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+  const at = (d, h, m) => { const x = new Date(d); x.setHours(h, m, 0, 0); return x.getTime(); };
+  function reminderPresets(now = Date.now()) {
+    const d = new Date(now), out = [];
+    out.push({ label: '1 saat sonra', at: Math.ceil((now + 3600e3) / 60e3) * 60e3 });
+    if (now < at(d, 19, 30)) out.push({ label: 'Bu akşam 20:00', at: at(d, 20, 0) });
+    const tom = new Date(now); tom.setDate(tom.getDate() + 1);
+    out.push({ label: 'Yarın 09:00', at: at(tom, 9, 0) });
+    const mon = new Date(now); mon.setDate(mon.getDate() + (((8 - mon.getDay()) % 7) || 7));
+    out.push({ label: 'Pazartesi 09:00', at: at(mon, 9, 0) });
+    return out;
+  }
+  const hhmm = d => String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  function fmtReminder(t, now = Date.now()) {
+    const d = new Date(t), today = new Date(now);
+    const day0 = x => { const y = new Date(x); y.setHours(0, 0, 0, 0); return y.getTime(); };
+    const diff = Math.round((day0(d) - day0(today)) / 864e5);
+    if (diff === 0) return 'bugün ' + hhmm(d);
+    if (diff === 1) return 'yarın ' + hhmm(d);
+    if (diff > 1 && diff < 7) return DAYS[d.getDay()] + ' ' + hhmm(d);
+    return d.getDate() + ' ' + MONTHS[d.getMonth()] + (d.getFullYear() !== today.getFullYear() ? ' ' + d.getFullYear() : '') + ' ' + hhmm(d);
+  }
+  // <input type="datetime-local"> değeri ↔ zaman (yerel saat)
+  const toLocalInput = t => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${hhmm(d)}`; };
+  const fromLocalInput = v => { const t = new Date(v).getTime(); return Number.isFinite(t) ? t : null; };
+
   return { taskStats, isComplete, setAllTasks, TASK_RE, FONTS, FONT_DEFAULTS, applyFont, PALETTE, isDark, tone,
+    TAG_RE, tagKey, tagColor, tagsOf, tagEntries, reminderPresets, fmtReminder, toLocalInput, fromLocalInput,
     fontCss, fontLabel, isPreset, cleanFont, WINDOWS_FONTS, hex6, mix, contrast, inkFor, soften,
     noteVars, applyNoteVars, NOTE_VARS, themeVars, THEME_PRESETS };
 })();

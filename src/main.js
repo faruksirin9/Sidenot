@@ -1,7 +1,7 @@
 // Sidenote (eski adı Kenar Notları) — ana süreç
 const {
   app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu,
-  nativeImage, shell, dialog, protocol, net, clipboard, safeStorage, nativeTheme
+  nativeImage, shell, dialog, protocol, net, clipboard, safeStorage, nativeTheme, Notification
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -678,6 +678,85 @@ function start() {
   });
   ipcMain.on('sticky:close', e => { const w = BrowserWindow.fromWebContents(e.sender); if (w) w.close(); });
 
+  // ---------- hatırlatıcılar ----------
+  // Kişisel notta notun kendisinde (remind: zaman; Claude bağlantısı da kurabilir). Ekip notunda yalnızca bu
+  // bilgisayarda saklanır: senin hatırlatıcın, ekibin değil. Vakti gelince Windows bildirimi; tıklayınca not açılır.
+  const reminderPops = new Set();   // gösterilen bildirimler (tıklanana kadar silinip gitmesin)
+  const teamRem = () => {
+    if (!settings.teamReminders || typeof settings.teamReminders !== 'object' || Array.isArray(settings.teamReminders)) settings.teamReminders = {};
+    return settings.teamReminders;
+  };
+  const firstLine = t => (String(t || '').split('\n').map(l => l.replace(/^\s*\[[ xX]\]\s?/, '').trim()).find(Boolean) || 'Not').slice(0, 80);
+  function remindersFor(space) {
+    const out = {};
+    if (space === 'company') { for (const [id, r] of Object.entries(teamRem())) if (r && Number.isFinite(r.at)) out[id] = r.at; }
+    else for (const t of data.tabs) for (const n of t.notes || []) if (Number.isFinite(n.remind)) out[n.id] = n.remind;
+    return out;
+  }
+  function pushTeamReminders() { toDock('reminders', remindersFor('company')); pushBoards('company'); }
+  function setReminder(space, noteId, at) {
+    at = Number.isFinite(at) && at > 0 ? Math.round(at) : null;
+    if (space === 'company') {
+      const m = teamRem(), f = findTeamNote(noteId);
+      if (at) m[noteId] = { at, title: f ? firstLine(f.note.text) : ((m[noteId] && m[noteId].title) || ''), tab: f ? f.tab.name : ((m[noteId] && m[noteId].tab) || '') };
+      else delete m[noteId];
+      saveSettings();
+      pushTeamReminders();
+      return true;
+    }
+    if (!findNote(noteId)) return false;
+    mainChange(d => {
+      for (const t of d.tabs) { const n = (t.notes || []).find(x => x.id === noteId); if (n) { if (at) n.remind = at; else delete n.remind; return; } }
+    });
+    scheduleSave();
+    broadcast(null);
+    return true;
+  }
+  function revealNote(space, id) {
+    if (hidden) setVisible(true);
+    raiseDock();
+    toDock('dock:reveal', { space, id });
+  }
+  function notifyReminder(x) {
+    let shown = false;
+    try {
+      if (Notification && (!Notification.isSupported || Notification.isSupported())) {
+        const n = new Notification({ title: '⏰ ' + x.title, body: (x.tab ? x.tab + ' · ' : '') + 'Hatırlatıcı', icon: path.join(ASSETS, 'icon.png') });
+        reminderPops.add(n);
+        n.on('click', () => { reminderPops.delete(n); revealNote(x.space, x.id); });
+        n.on('close', () => reminderPops.delete(n));
+        n.show();
+        shown = true;
+      }
+    } catch (e) { console.error('Bildirim gösterilemedi:', e); }
+    dockToast('⏰ Hatırlatıcı: ' + x.title + (shown ? '' : ' (' + (x.tab || 'not') + ')'));
+  }
+  function checkReminders() {
+    const now = Date.now(), due = [];
+    for (const t of data.tabs) for (const n of t.notes || []) {
+      if (Number.isFinite(n.remind) && n.remind <= now) due.push({ space: 'personal', id: n.id, title: firstLine(n.text), tab: t.name });
+    }
+    const m = teamRem();
+    for (const [id, r] of Object.entries(m)) {
+      if (!r || !Number.isFinite(r.at) || r.at > now) continue;
+      const f = findTeamNote(id);
+      due.push({ space: 'company', id, title: f ? firstLine(f.note.text) : (r.title || 'Ekip notu'), tab: f ? f.tab.name : (r.tab || '') });
+    }
+    if (!due.length) return;
+    // önce kaldır (bir kez çalsın), sonra bildir
+    const mine = new Set(due.filter(x => x.space === 'personal').map(x => x.id));
+    if (mine.size) {
+      mainChange(d => { for (const t of d.tabs) for (const n of t.notes || []) if (mine.has(n.id)) delete n.remind; });
+      scheduleSave();
+      broadcast(null);
+    }
+    if (due.some(x => x.space === 'company')) { for (const x of due) if (x.space === 'company') delete m[x.id]; saveSettings(); pushTeamReminders(); }
+    due.slice(0, 5).forEach(notifyReminder);
+    if (due.length > 5) dockToast(`${due.length - 5} hatırlatıcı daha vardı`);
+  }
+  ipcMain.on('reminder:set', (e, space, noteId, at) => { if (typeof noteId === 'string') setReminder(space === 'company' ? 'company' : 'personal', noteId, at); });
+  ipcMain.handle('reminders:get', () => remindersFor('company'));
+
   // ---------- pano: bir sekmenin notları üç sütunda (Yapılacak / Yapılıyor / Bitti) ----------
   // Normal bir pencere: görev çubuğunda görünür, istenen monitöre taşınır, büyütülür.
   // Pano değişikliği önce kendi kopyasında gösterir ve sıra numarasıyla (seq) gönderir; ana süreç uygulayınca
@@ -696,7 +775,7 @@ function start() {
       space: w.space, tabId: w.tabId, ack: w.ackSeq || 0,
       tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, n: (t.notes || []).length })),
       tab: tabs.find(t => t.id === w.tabId) || null,
-      locks,
+      locks, reminders: remindersFor(w.space),
       team: team ? { online: company.status === 'online', ready: !!company.auth } : null
     };
   }
@@ -875,6 +954,7 @@ function start() {
     } catch (err) { console.error('Pano değişikliği uygulanamadı:', err); }
     sendBoard(w, null);   // değişmese de "ack" gitsin
   });
+  ipcMain.on('board:reminder', (e, noteId, at) => { const w = boardOf(e); if (w && typeof noteId === 'string') setReminder(w.space, noteId, at); });
   ipcMain.on('board:sticky', (e, noteId) => { const w = boardOf(e); if (w && typeof noteId === 'string') openSticky(noteId, null, w.space); });
   ipcMain.on('board:chrome', (e, c) => {
     const w = boardOf(e); if (!w || !c) return;
@@ -1738,6 +1818,9 @@ function start() {
     tray.on('click', () => { if (hidden) setVisible(true); else { raiseDock(); dock.webContents.send('dock:toggle'); } });
     rebuildTray();
     registerHotkeys();
+    // hatırlatıcılar: kapalıyken vakti gelenler de açılışta çalsın
+    setTimeout(checkReminders, 4000);
+    setInterval(checkReminders, 20e3);
 
     // İmleç konumunu dock'a bildir: fare durduğunda ya da pencereden çıktığında da
     // hover durumu doğru kalsın (yönlendirilen fare olaylarına güvenmiyoruz)
