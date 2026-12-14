@@ -158,5 +158,12 @@
   $('bigger').onclick = () => step(1);
 
   $('edit').onclick = () => edit();
+  // madde: yazarken imlecin olduğu satır maddeye döner; yazmıyorsa sona yeni madde eklenir
+  $('tasks').onmousedown = e => e.preventDefault();   // yazı kutusundan odak kaçmasın
+  $('tasks').onclick = () => {
+    if (!ed || lockBy) return;
+    if (ed.isFocused()) ed.toggleTasks();
+    else { ed.focus('end'); ed.addTask(); }
+  };
   $('close').onclick = () => api.stickyClose();
 })();

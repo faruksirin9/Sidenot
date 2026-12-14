@@ -269,6 +269,15 @@
       const s = getSelection(); s.removeAllRanges(); s.addRange(r);
       lastCaret = g;
     }
+    // a..b arasını seç (metindeki konumlar)
+    function setRange(a, b) {
+      const [n1, o1] = globalToPoint(root, Math.max(0, Math.min(a, text.length)));
+      const [n2, o2] = globalToPoint(root, Math.max(0, Math.min(b, text.length)));
+      const r = document.createRange();
+      try { r.setStart(n1, o1); r.setEnd(n2, o2); } catch { return; }
+      const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+      lastCaret = a;
+    }
     const trackCaret = known => { if (focused) { const s = selection(known); if (s) lastCaret = s.start; } };
     const emit = kind => { if (opts.onChange) opts.onChange(text, kind); };
 
@@ -327,6 +336,55 @@
         start += len + 1;
       }
       return null;
+    }
+
+    // İmlecin olduğu satırı (ya da seçili satırları) yapılacak maddesine çevir; hepsi zaten maddeyse
+    // düz satıra döndür. Satır başındaki "- " / "* " / "• " işareti madde olurken kalkar.
+    function toggleTasks() {
+      commitTyping();
+      const t = domText();
+      const sel = (focused && selection()) || { start: t.length, end: t.length };
+      const bl = parse(t);
+      let pos = 0;
+      const rng = bl.map((b, i) => { const len = serialOf(b).length; const r = { i, b, start: pos, len }; pos += len + 1; return r; });
+      const hit = rng.filter(r => r.b.type !== 'code' && r.start <= sel.end && sel.start <= r.start + r.len);
+      const at = blockAt(t, sel.start);
+      if (!hit.length) {                      // imleç kod bloğunda: bloğun ardına yeni madde
+        const end = at ? at.start + at.len : t.length;
+        apply(t.slice(0, end) + '\n[ ] ' + t.slice(end), end + 5);
+        return true;
+      }
+      const toPlain = hit.every(r => r.b.type === 'task');
+      const nb = bl.map(b => ({ ...b }));
+      let shift = 0;                          // imlecin olduğu satırda yazının kayması (kalkan "- " gibi)
+      for (const r of hit) {
+        if (toPlain) nb[r.i] = { type: 'line', text: r.b.text };
+        else if (r.b.type !== 'task') {
+          const m = r.b.text.match(/^\s*[-*•]\s+/);
+          if (m && r.i === at.i) shift = -Math.min(m[0].length, at.local);
+          nb[r.i] = { type: 'task', done: false, text: m ? r.b.text.slice(m[0].length) : r.b.text };
+        }
+      }
+      const nt = serialize(nb);
+      const startOf = idx => { let st = 0; for (let i = 0; i < idx; i++) st += serialOf(nb[i]).length + 1; return st; };
+      const local = Math.max(0, Math.min(nb[at.i].text.length, at.local + shift));
+      apply(nt, startOf(at.i) + preOf(nb[at.i]).length + local);
+      // birden çok satır seçiliydiyse seçim kalsın (tekrar basınca geri dönebilsin)
+      if (focused && sel.start !== sel.end) {
+        const f = hit[0].i, l = hit[hit.length - 1].i;
+        setRange(startOf(f) + preOf(nb[f]).length, startOf(l) + preOf(nb[l]).length + nb[l].text.length);
+      }
+      return true;
+    }
+    // notun sonuna boş bir madde ekle ve imleci içine koy (sondaki boş satır varsa o madde olur)
+    function addTask() {
+      commitTyping();
+      const t = domText();
+      const bl = parse(t), last = bl[bl.length - 1];
+      if (last.type === 'task' && !last.text) { setCaret(t.length); return true; }
+      const nt = last.type === 'line' && !last.text ? t + '[ ] ' : (t ? t + '\n' : '') + '[ ] ';
+      apply(nt, nt.length);
+      return true;
     }
 
     function enter(shift) {
@@ -457,6 +515,7 @@
       if (readOnly) return;
       const k = e.key, mod = e.ctrlKey || e.metaKey;
       if (mod && !e.altKey && (k === 'z' || k === 'Z')) { e.preventDefault(); e.stopPropagation(); e.shiftKey ? redo() : undo(); return; }
+      if (mod && e.shiftKey && !e.altKey && (k === 'l' || k === 'L')) { e.preventDefault(); e.stopPropagation(); if (!readOnly) toggleTasks(); return; }
       if (mod && !e.altKey && (k === 'y' || k === 'Y')) { e.preventDefault(); e.stopPropagation(); redo(); return; }
       if (mod && !e.altKey && /^[biu]$/i.test(k)) { e.preventDefault(); return; }   // kalın/italik yok
       if (k === 'Escape') {
@@ -551,6 +610,8 @@
         if (focused) setCaret(Math.min(lastCaret == null ? text.length : lastCaret, text.length));
         if (!keepHistory) { hist.stack = [{ text, caret: null }]; hist.idx = 0; hist.chars = text.length; if (key) histories.delete(key); }
       },
+      toggleTasks() { return readOnly ? false : toggleTasks(); },
+      addTask() { return readOnly ? false : addTask(); },
       // imlecin olduğu bloğun ardına boş bir kod bloğu ekle ve içine geç
       insertCodeBlock() {
         const t = domText();

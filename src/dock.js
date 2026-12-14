@@ -517,7 +517,7 @@
     if (editing) editing.finish();                            // başka not açık kalmışsa bitir
     if (lockedBy(note)) { ed.blur(); toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
     el.classList.add('editing');
-    const bar = makeStyleBar(noteStyleTarget(note, el));
+    const bar = makeStyleBar(noteStyleTarget(note, el), { onTasks: () => ed.toggleTasks() });
     ed.el.after(bar);
     const sp = space;
     const e = editing = { note, tab, el, ed, bar, sp, lockId: null, pending: null, denied: false };
@@ -701,6 +701,7 @@
       item('type', 'Yazı tipi…', () => openStyleFont(anchor, noteStyleTarget(note, el)));
       item('palette', 'Not rengi ve yazı rengi…', () => openStyleColor(anchor, noteStyleTarget(note, el)));
     }
+    if (!lockedBy(note)) item('check', 'Yapılacak maddesi ekle', () => addTaskToNote(note, tab, el));
     item('code', 'Kod bloğu ekle', () => addCodeBlock(note, tab, el));
     if (!lockedBy(note)) item('image', 'Panodaki resmi ekle', () => pasteFromClipboard(note, tab, el));
     const others = state.tabs.filter(t => t !== tab);
@@ -733,6 +734,12 @@
     toast('Not silindi', 'Geri al', () => { tab.notes.splice(idx, 0, note); save(); refreshNotes(); renderTabs(); });
   }
 
+  // notun sonuna yeni boş madde ekle, içine yazmaya başla
+  function addTaskToNote(note, tab, el) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    const ed = editorOf(el); if (!ed) return;
+    focusEl(ed.el).then(() => { ed.focus('end'); ed.addTask(); });
+  }
   function addCodeBlock(note, tab, el) {
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
     const ed = editorOf(el); if (!ed) return;
@@ -969,10 +976,12 @@
     });
   }
   // Yazarken görünen küçük çubuk: [Aa yazı tipi ▾] [● Renk ▾]
-  function makeStyleBar(target) {
+  function makeStyleBar(target, extra = {}) {
     const bar = document.createElement('div'); bar.className = 'style-bar';
     bar.innerHTML = `<button type="button" class="sb-btn sb-font" title="Bu notun yazı tipi">${Icons.svg('type')}<span class="nm"></span>${Icons.svg('chev', 'chev')}</button>` +
-      `<button type="button" class="sb-btn sb-color" title="Not rengi ve yazı rengi"><i class="dot"></i><span>Renk</span>${Icons.svg('chev', 'chev')}</button>`;
+      `<button type="button" class="sb-btn sb-color" title="Not rengi ve yazı rengi"><i class="dot"></i><span>Renk</span>${Icons.svg('chev', 'chev')}</button>` +
+      (extra.onTasks ? `<button type="button" class="sb-btn sb-tasks" title="Satırı yapılacak maddesine çevir · tekrar basınca düz yazı (Ctrl+Shift+L)">${Icons.svg('check')}<span>Madde</span></button>` : '');
+    if (extra.onTasks) bar.querySelector('.sb-tasks').onclick = () => extra.onTasks();
     bar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });   // yazı kutusundan odak kaçmasın
     bar.refresh = () => {
       const st = target.get(), nm = bar.querySelector('.nm'), dot = bar.querySelector('.dot');
