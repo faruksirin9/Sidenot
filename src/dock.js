@@ -8,11 +8,16 @@
   const uid = () => Math.random().toString(36).slice(2, 10);
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
   const TASK_RE = /^\s*\[([ xX])\]\s?(.*)$/;
+  // Pano penceresi aynı paneli açar (dock.html?board=1&space=…&tab=…): aynı not kartları, üç dikey sütunda
+  const BQ = new URLSearchParams(location.search);
+  const BOARD = BQ.get('board') === '1';
+  const BOARD_SPACE = BQ.get('space') === 'company' ? 'company' : 'personal';
+  let boardTab = BQ.get('tab') || null;
 
   // Tarayıcı önizlemesinde resimler bellekte tutulur
   const previewImgs = {};
   // Electron dışında (tarayıcıda önizleme) çalışabilmesi için yedek API
-  const api = window.api || (() => {
+  const rawApi = window.api || (() => {
     const K = 'kenar-preview';
     let d = null; try { d = JSON.parse(localStorage.getItem(K)); } catch {}
     const noop = () => {};
@@ -86,6 +91,19 @@
     };
   })();
 
+  // Pano penceresinde kenar paneline özgü işler (tıklama geçirgenliği, ray, odak, ayarlar) yapılmaz;
+  // kişisel notlardaki değişiklikler bütün hâliyle değil, yalnızca bu pencerede değişenler olarak gider.
+  const api = BOARD ? (() => {
+    const noop = () => {};
+    const over = {
+      setIgnore: noop, focus: async () => {}, release: noop, raise: noop, dragStart: noop, dragEnd: noop, action: noop,
+      getLayout: async () => null, onLayout: noop, onCursor: noop, onBlur: noop, onToggle: noop, onToast: noop, onReveal: noop,
+      onUpdateReady: noop, setSetting: noop, openBoard: noop, checkUpdates: noop, installUpdate: noop
+    };
+    if (window.api) over.saveData = () => boardSync();
+    return new Proxy(rawApi, { get: (t, k) => (k in over ? over[k] : t[k]) });
+  })() : rawApi;
+
   // ---------- durum ----------
   let state = { tabs: [], active: null };
   // İki sayfa: kişisel notlar (bu bilgisayarda) ve ekip notları (Firebase, herkeste ortak)
@@ -109,7 +127,7 @@
         tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), moreMenu = $('moreMenu'), noteMenu = $('noteMenu'),
         modalBg = $('modalBg'), modal = $('modal'), composer = $('composer'), searchInput = $('searchInput'),
         fontMenu = $('fontMenu'), colorMenu = $('colorMenu');
-  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu];
+  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu, $('bTabMenu')];
 
   const tabById = id => state.tabs.find(t => t.id === id);
   let saveT;
@@ -143,6 +161,7 @@
   }
 
   function position() {
+    if (BOARD) return;   // pano: panel bütün pencereyi kaplar (board.css)
     const W = innerWidth, H = innerHeight, maxH = layout.panelMaxH || 720;
     if (layout.mode === 'top') {
       // yatay ray tepede, panel altında; ikisi de rayın ortasına hizalı
@@ -343,9 +362,11 @@
     state.active = id; save();
     if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
-  function openPanel() { panelOpen = true; lastInside = Date.now(); disarm(); startHideCheck(); if (settings.stayBehind && api.raise) api.raise(); renderPanel(); renderTabs(); refreshLayout(); }
+  function openPanel() {
+    if (BOARD) { panelOpen = true; renderPanel(); applyClasses(); return; }
+    panelOpen = true; lastInside = Date.now(); disarm(); startHideCheck(); if (settings.stayBehind && api.raise) api.raise(); renderPanel(); renderTabs(); refreshLayout(); }
   function closePanel() {
-    if (!panelOpen) return;
+    if (BOARD || !panelOpen) return;
     const a = document.activeElement;
     if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable)) a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
     panelOpen = false; searching = false; searchInput.value = ''; view = 'notes';
@@ -382,6 +403,7 @@
     composer.placeholder = isCompany() ? 'Ekibe not yaz…' : 'Bir şey yaz…';
     const gated = isCompany() && !companyReady();
     body.classList.toggle('gated', gated);
+    if (BOARD) { renderBoard(gated); return; }
     if (gated) { renderCompanyGate(); return; }
     if (searching) { renderSearch(); return; }
     const title = $('pTitle');
@@ -476,6 +498,7 @@
       historyKey: (isCompany() ? 'c:' : 'p:') + note.id,
       placeholder: hasRefs(note) ? 'Açıklama ekle…' : 'Yazmak için tıkla…',
       readOnly: !!lockedBy(note),
+      preview: BOARD,   // panoda kart tutulup sürüklenebilsin; tıklayınca tıklanan yerde yazılır
       onFocus: () => startEditing(note, tab, el, ed),
       onBlur: () => finishEditing(note, tab, el, ed),
       onChange: (txt, kind) => noteChanged(note, tab, el, txt, kind),
@@ -483,7 +506,10 @@
       onEscape: () => { if (overlayOpen()) { hideMenus(); return true; } return false; },
       openLink: url => api.openLink(url),
       copy: txt => copyText(txt),
-      onTag: (tag, label) => { searchInput.value = label || '#' + tag; setSearch(searchInput.value); }   // etikete tıkla: o etiketi ara
+      onTag: (tag, label) => {   // etikete tıkla: panelde o etiketi ara, panoda o etikete göre süz
+        if (BOARD) { bToggleTag(tag); return; }
+        searchInput.value = label || '#' + tag; setSearch(searchInput.value);
+      }
     });
     ed.el._ed = ed;
     return ed.el;
@@ -562,6 +588,7 @@
     editing = null;
     el.classList.remove('editing');
     e.bar.remove();
+    if (BOARD) ed.setPreview(true);
     const waiting = e.sp === 'company' && !e.lockId && !e.denied;   // kilit yanıtı gelince kaydedilecek
     const empty = !e.denied && !waiting && !hasContent(note);   // hepsi silindiyse not da silinir
     if (empty) tab.notes = tab.notes.filter(n => n !== note);
@@ -570,6 +597,7 @@
     if (empty) { renderPanel(); renderTabs(); return; }
     renderTabs();
     const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
+    if (BOARD) { missedRedraw = false; boardRefreshSoon(); return; }   // kart sütun değiştirmiş olabilir
     if (missedRedraw) { missedRedraw = false; setTimeout(() => { if (!editing && panelOpen) refreshNotes(); }, 0); }
   }
   function noteChanged(note, tab, el, txt, kind) {
@@ -607,7 +635,7 @@
     const s = KenarRender.taskStats(note.text);
     if (s.total) meta.append(` · ${s.done}/${s.total} tamam`);
     // panoda "Yapılıyor" sütunundaysa
-    if (note.col === 'doing' && !isComplete(note)) { const d = document.createElement('span'); d.className = 'doing'; d.textContent = 'Yapılıyor'; meta.prepend(d, ' · '); }
+    if (!BOARD && note.col === 'doing' && !isComplete(note)) { const d = document.createElement('span'); d.className = 'doing'; d.textContent = 'Yapılıyor'; meta.prepend(d, ' · '); }
     const rem = remindOf(note);
     if (rem) { const r = document.createElement('span'); r.className = 'rem'; r.title = 'Hatırlatıcı'; r.innerHTML = Icons.svg('bell'); r.append(KenarRender.fmtReminder(rem)); meta.append(' · ', r); }
   }
@@ -730,6 +758,7 @@
     }
     updateTabCounts();
     if (!searching && view === 'notes' && tab && state.active === tab.id) $('pCount').textContent = noteCountText(tab);
+    if (BOARD && !editing) boardRefreshSoon();
   }
   function toggleComplete(note, tab, el) {
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
@@ -812,9 +841,10 @@
   }
 
 
-  function addNote(tab, text = '', edit = false, style = null) {
+  function addNote(tab, text = '', edit = false, style = null, extra = null) {
     const n = { id: uid(), text, pinned: false, t: Date.now() };
     if (style) patchStyle(n, style);
+    if (extra) Object.assign(n, extra);
     tab.notes.push(n); save();
     if (panelOpen && !searching && view === 'notes' && state.active === tab.id) {
       renderPanel();
@@ -1504,6 +1534,7 @@
     }
     // yalnız yazı rengi seçilmiş notlar temanın kart rengine göre ayarlanır
     if (hasStyle(composerStyle)) KenarRender.applyNoteVars(composerBox, composerStyle, themeCard());
+    if (BOARD) boardChrome();
     if (panelOpen && view === 'notes' && !editing) refreshNotes();
   }
   if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => { if (theme() === 'system') applyTheme(); });
@@ -1710,7 +1741,7 @@
     if (editing) editing.finish();   // düzenlenen not kaydedilsin, kilit bırakılsın
     hideMenus(); closeModal();
     space = sp; state = spaces[sp]; searching = false; searchInput.value = '';
-    try { localStorage.setItem('sidenote-space', sp); } catch {}
+    if (!BOARD) try { localStorage.setItem('sidenote-space', sp); } catch {}
     applySpaceUi(); renderTabs();
     if (panelOpen) renderPanel();
     else if (!silent && sp === 'company' && (!companyReady() || !state.tabs.length)) openPanel();
@@ -1994,10 +2025,11 @@
       else if (view === 'settings' && panelOpen) closeSettings();
       else closePanel();
     }
+    if (BOARD) { boardKeys(e); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   });
   document.addEventListener('mousedown', e => {
-    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('.note-actions')
+    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('#bTabPick') && !e.target.closest('.note-actions')
         && !e.target.closest('.style-bar') && !e.target.closest('[data-fontpick]')) hideMenus();
   });
 
@@ -2031,13 +2063,15 @@
       Object.assign(tab, t); tab.notes = notes;
       return tab;
     });
-    if (d.active !== undefined) target.active = d.active;
+    if (d.active !== undefined && !BOARD) target.active = d.active;   // panoda gösterilen sekme panelinkine göre değişmez
     if (d.rev !== undefined) target.rev = d.rev;   // ana süreçte yapılan değişikliklerden haberdarız
     if (d.ver !== undefined) target.ver = d.ver;   // şirket verisinin hangi sürümünü gördük
   }
   api.onData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
+    if (BOARD) boardSync();
     mergeState(d, spaces.personal);
+    if (BOARD) boardSynced = JSON.stringify(spaces.personal.tabs);
     if (space !== 'personal') return;
     renderTabsIfChanged();
     if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
@@ -2094,6 +2128,423 @@
     document.querySelectorAll('.stamp[data-t]').forEach(s => { s.textContent = fmt(Number(s.dataset.t)); });
   }, 60000);
 
+  // ---------- pano kipi: panelin not kartları üç dikey sütunda ----------
+  // Sütun: tamamlanan not Bitti'de; değilse panoda bırakıldığı sütun (Yapılıyor) ya da Yapılacak.
+  // Elle dizilen kartların sırası (ord) yalnızca bırakıldıkları sütunda geçerli; dizilmemişler sütunun üstünde
+  // panelin sırasıyla durur ve bu pencere açıkken yer değiştirmez.
+  const BCOLS = [
+    { key: 'todo', name: 'Yapılacak', empty: 'Kart yok', add: true },
+    { key: 'doing', name: 'Yapılıyor', empty: 'Üzerinde çalışılan kartı buraya sürükle', add: true },
+    { key: 'done', name: 'Bitti', empty: 'Biten kartlar burada görünür', add: false }
+  ];
+  const COLVAL = { todo: null, doing: 'doing', done: 'done' };
+  const COLV = v => (v === 'doing' || v === 'done' ? v : null);
+  const colKey = n => (isComplete(n) ? 'done' : n.col === 'doing' ? 'doing' : 'todo');
+  const hasOrd = n => typeof n.ord === 'number' && isFinite(n.ord);
+  const ordIn = (n, key) => hasOrd(n) && (COLV(n.col) || 'todo') === key;
+  const lowTr = s => String(s || '').toLocaleLowerCase('tr');
+  const bSeen = new Map(); let bRankTop = 0;
+  const bFilter = { q: '', tags: new Set() };
+  let boardSynced = null, bCols = null, bPressing = null, bDrag = null, bQueued = false, bRefreshT = null, bTagSig = '';
+
+  function boardRefreshSoon() {
+    clearTimeout(bRefreshT);
+    bRefreshT = setTimeout(() => { if (editing || bDrag || bPressing) { bQueued = true; return; } refreshNotes(); }, 0);
+  }
+  function bFlush() { if (bQueued && !editing && !bDrag && !bPressing) { bQueued = false; refreshNotes(); } }
+  function bRankNew(list, key) {
+    const fresh = list.filter(n => { const r = bSeen.get(n.id); return !r || r.col !== key; });
+    if (!fresh.length) return;
+    // panelin sırasının tersiyle numarala: panelde en üstteki en küçük numarayı (en üstü) alsın
+    fresh.sort((a, b) => (!!a.pinned - !!b.pinned) || ((a.t || 0) - (b.t || 0)) || (a.id < b.id ? 1 : -1));
+    for (const n of fresh) bSeen.set(n.id, { col: key, rank: --bRankTop });
+  }
+  function bSort(list, key) {
+    bRankNew(list.filter(n => !ordIn(n, key)), key);
+    return list.slice().sort((a, b) => {
+      const ao = ordIn(a, key), bo = ordIn(b, key);
+      if (ao !== bo) return ao ? 1 : -1;
+      if (ao) return (a.ord - b.ord) || (a.id < b.id ? -1 : 1);
+      return bSeen.get(a.id).rank - bSeen.get(b.id).rank;
+    });
+  }
+  function ensureBoardCols() {
+    if (bCols && bCols.todo.root.parentNode === notesEl) return;
+    notesEl.textContent = '';
+    bCols = {};
+    for (const c of BCOLS) {
+      const col = document.createElement('section'); col.className = 'bcol'; col.dataset.col = c.key; col.setAttribute('aria-label', c.name);
+      const head = document.createElement('div'); head.className = 'bcol-head';
+      const mark = document.createElement('span'); mark.className = 'mark';
+      const name = document.createElement('span'); name.textContent = c.name;
+      const count = document.createElement('span'); count.className = 'n'; count.textContent = '0';
+      head.append(mark, name, count);
+      const list = document.createElement('div'); list.className = 'blist'; list.dataset.empty = c.empty;
+      const foot = document.createElement('div'); foot.className = 'bcol-foot';
+      if (c.add) {
+        const add = document.createElement('button'); add.type = 'button'; add.className = 'badd';
+        add.innerHTML = Icons.svg('plus') + '<span>Kart ekle</span>';
+        add.onclick = () => bAddCard(c.key);
+        foot.appendChild(add);
+      }
+      col.append(head, list, foot);
+      notesEl.appendChild(col);
+      bCols[c.key] = { root: col, list, count };
+    }
+  }
+  function bPlace(list, els) {
+    const kids = list.children;
+    if (kids.length === els.length && els.every((el, i) => kids[i] === el)) return;
+    const want = new Set(els);
+    for (const k of [...kids]) if (!want.has(k)) k.remove();
+    for (const el of els) list.appendChild(el);
+  }
+  function renderBoardBar(tab) {
+    const name = tab ? tab.name : 'Pano';
+    $('bTabName').textContent = name;
+    $('bDot').style.background = tab ? tone(tab.color) : 'var(--muted)';
+    $('bSpace').textContent = isCompany() ? 'EKİP' : 'KİŞİSEL';
+    const all = tab ? tab.notes : [], done = all.filter(isComplete).length;
+    $('bProgBar').style.width = all.length ? (done / all.length * 100).toFixed(1) + '%' : '0';
+    $('bProgText').textContent = all.length ? `${done}/${all.length} tamamlandı` : '';
+    $('bProg').style.display = all.length ? '' : 'none';
+    $('bNet').textContent = isCompany() && company.user && company.status !== 'online'
+      ? (company.status === 'connecting' ? 'Bağlanıyor…' : 'Çevrimdışı · bağlanınca gönderilir') : '';
+    document.title = 'Pano · ' + name;
+  }
+  function renderBoard(gated) {
+    if (bDrag || bPressing) { bQueued = true; return; }
+    bQueued = false;
+    const tab = gated ? null : tabById(boardTab);
+    renderBoardBar(tab);
+    if (!tab) {
+      bCols = null; cardCache = new Map(); bTagSig = ''; $('bTags').textContent = '';
+      const e = document.createElement('div'); e.className = 'empty';
+      e.innerHTML = gated ? 'Ekip notlarına bağlı değilsin.<br>Paneldeki <b>Ekip</b> bölümünden bağlanabilirsin.'
+        : isCompany() && !state.tabs.length ? 'Ekip notları yükleniyor…' : 'Bu sekme artık yok.<br>Yukarıdaki sekme adına tıklayıp başka bir sekme seç.';
+      notesEl.replaceChildren(e);
+      return;
+    }
+    ensureBoardCols();
+    const next = new Map(), card = themeCard();
+    const groups = { todo: [], doing: [], done: [] };
+    for (const n of tab.notes) groups[colKey(n)].push(n);
+    const filtering = !!(bFilter.q || bFilter.tags.size);
+    for (const c of BCOLS) {
+      let shown = 0;
+      const els = bSort(groups[c.key], c.key).map(n => {
+        const el = cardFor(n, tab, false, next, card);
+        const hide = filtering && !bMatches(n);
+        el.classList.toggle('filtered', hide);
+        if (!hide) shown++;
+        return el;
+      });
+      bPlace(bCols[c.key].list, els);
+      bCols[c.key].count.textContent = filtering ? `${shown}/${els.length}` : String(els.length);
+      bCols[c.key].list.classList.toggle('none', filtering && !shown && els.length > 0);
+    }
+    cardCache = next;
+    bRenderTags(tab);
+  }
+
+  // ---------- pano: arama ve etiket süzgeci ----------
+  function bMatches(n) {
+    if (bFilter.q) { const t = lowTr(n.text); if (!bFilter.q.split(/\s+/).every(w => t.includes(w))) return false; }
+    if (bFilter.tags.size) { const ts = KenarRender.tagsOf(n.text); if (![...bFilter.tags].some(t => ts.includes(t))) return false; }
+    return true;
+  }
+  function bToggleTag(tag) {
+    const k = KenarRender.tagKey(tag);
+    if (bFilter.tags.has(k)) bFilter.tags.delete(k); else bFilter.tags.add(k);
+    refreshNotes();
+  }
+  function bClearFilter() {
+    bFilter.q = ''; bFilter.tags.clear();
+    $('bFindInput').value = ''; $('bFind').classList.remove('has');
+    refreshNotes();
+  }
+  function bRenderTags(tab) {
+    const counts = new Map(), labels = new Map();
+    for (const n of tab.notes) for (const e of KenarRender.tagEntries(n.text)) { counts.set(e.key, (counts.get(e.key) || 0) + 1); if (!labels.has(e.key)) labels.set(e.key, e.label); }
+    for (const t of bFilter.tags) if (!counts.has(t)) counts.set(t, 0);   // seçili etiket kartlardan silinse de bırakılabilsin
+    const list = [...counts].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'tr'));
+    const sig = JSON.stringify([list, [...labels], [...bFilter.tags], !!bFilter.q]);
+    if (sig === bTagSig) return;
+    bTagSig = sig;
+    const bar = $('bTags');
+    bar.textContent = '';
+    if (!list.length) return;
+    const lb = document.createElement('span'); lb.className = 'lbl'; lb.textContent = 'Etiketler'; bar.appendChild(lb);
+    for (const [t, n] of list) {
+      const on = bFilter.tags.has(t), label = '#' + (labels.get(t) || t);
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'chip' + (on ? ' on' : '');
+      b.style.setProperty('--tag', KenarRender.tagColor(t));
+      b.setAttribute('aria-pressed', yes(on));
+      b.title = on ? 'Süzgeçten çıkar' : 'Yalnızca ' + label + ' etiketli kartları göster';
+      const dot = document.createElement('i'), cnt = document.createElement('span');
+      cnt.className = 'n'; cnt.textContent = String(n);
+      b.append(dot, label, cnt);
+      b.onclick = () => bToggleTag(t);
+      bar.appendChild(b);
+    }
+    if (bFilter.tags.size || bFilter.q) {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'chip clear'; x.textContent = 'Süzgeci temizle';
+      x.onclick = bClearFilter; bar.appendChild(x);
+    }
+  }
+
+  // ---------- pano: kart ekle, tamamla, taşı ----------
+  function bAddCard(key) {
+    const tab = tabById(boardTab); if (!tab) return;
+    if (isCompany() && !companyReady()) return;
+    // yeni kart sütunun en altına; boş bırakılırsa panelde olduğu gibi silinir
+    const ord = tab.notes.filter(n => colKey(n) === key && ordIn(n, key)).reduce((m, n) => Math.max(m, n.ord), 0) + 1;
+    const n = addNote(tab, '', true, null, { ...(COLVAL[key] ? { col: COLVAL[key] } : {}), ord });
+    requestAnimationFrame(() => { const el = notesEl.querySelector(`.note[data-id="${CSS.escape(n.id)}"]`); if (el) el.scrollIntoView({ block: 'nearest' }); });
+  }
+  function bSetComplete(note, on) {
+    if (KenarRender.taskStats(note.text).total) {
+      if (on) { beforeDone.set(note.id, note.text); note.text = KenarRender.setAllTasks(note.text, true); }
+      else {
+        const prev = beforeDone.get(note.id);
+        note.text = prev && KenarRender.setAllTasks(prev, true) === note.text && prev !== note.text ? prev : KenarRender.setAllTasks(note.text, false);
+        beforeDone.delete(note.id);
+      }
+      delete note.done;
+    } else if (on) note.done = true; else delete note.done;
+  }
+  function bMoveCard(note, tab, to, order) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); refreshNotes(); return; }
+    const from = colKey(note);
+    if (to === 'done' && from !== 'done') bSetComplete(note, true);
+    else if (from === 'done' && to !== 'done') bSetComplete(note, false);
+    // hedef sütunu baştan numarala: bırakılan sıra kalıcı olsun
+    order.forEach((id, i) => {
+      const m = tab.notes.find(x => x.id === id); if (!m) return;
+      const cv = COLVAL[to];
+      if (COLV(m.col) !== cv) { if (cv) m.col = cv; else delete m.col; }
+      m.ord = i + 1;
+    });
+    saveNow();
+    refreshNotes(); renderTabs();
+  }
+
+  // ---------- pano: tıklama ve sürükleme ----------
+  notesEl.addEventListener('mousedown', e => {
+    if (!BOARD || e.button !== 0 || bDrag || bPressing) return;
+    const el = e.target.closest('.blist > .note');
+    if (!el || !el._note) return;
+    if (e.target.closest('.note-actions, .refs, .style-bar, button, input, textarea')) return;
+    const ed = editorOf(el);
+    const control = e.defaultPrevented;                // düzenleyici bir denetimi işledi (kutu, bağlantı, etiket, kopyala)
+    const inText = !!(ed && ed.el.contains(e.target));
+    if (ed && ed.isFocused() && inText) return;       // yazarken: yazı seçimi, imleç
+    if (!control) e.preventDefault();                 // yazı seçilmesin, kart sürüklenebilsin
+    bPressing = { el, note: el._note, tab: el._tab, x: e.clientX, y: e.clientY, control, inText };
+    addEventListener('mousemove', bOnMove);
+    addEventListener('mouseup', bOnUp);
+  });
+  function bStopPress() { removeEventListener('mousemove', bOnMove); removeEventListener('mouseup', bOnUp); }
+  function bOnMove(e) {
+    if (!bPressing) return;
+    if (!bDrag) {
+      if (Math.abs(e.clientX - bPressing.x) + Math.abs(e.clientY - bPressing.y) < 6) return;
+      if (bPressing.control || !bStartDrag(bPressing)) { bPressing = null; bStopPress(); bFlush(); return; }
+    }
+    bMoveDrag(e.clientX, e.clientY);
+  }
+  function bOnUp(e) {
+    bStopPress();
+    const p = bPressing; bPressing = null;
+    if (bDrag) { bEndDrag(false); return; }
+    bFlush();
+    if (!p || p.control || e.button !== 0) return;
+    // tıklama: tıklanan yerde yazmaya başla (kart bu arada yeniden çizildiyse yenisi)
+    const el = notesEl.querySelector(`.note[data-id="${CSS.escape(p.note.id)}"]`) || p.el;
+    if (lockedBy(p.note)) { toast(lockedBy(p.note) + ' bu notu düzenliyor'); return; }
+    const ed = editorOf(el);
+    if (!ed || !el.isConnected) return;
+    if (p.inText) ed.focusAt(e.clientX, e.clientY); else ed.focus('end');
+  }
+  function bStartDrag(p) {
+    if (!p.el.isConnected) return false;
+    if (lockedBy(p.note)) { toast(lockedBy(p.note) + ' bu notu düzenliyor'); return false; }
+    hideMenus();
+    const ae = document.activeElement;
+    if (ae && ae !== body && ae.blur) ae.blur();       // yazılan not bitsin
+    if (!p.el.isConnected || !p.tab.notes.includes(p.note)) return false;
+    const r = p.el.getBoundingClientRect();
+    const ghost = p.el.cloneNode(true);
+    ghost.classList.add('ghost'); ghost.classList.remove('editing');
+    ghost.style.width = r.width + 'px'; ghost.style.height = r.height + 'px';
+    body.appendChild(ghost);
+    const list = p.el.parentNode;
+    bDrag = { ...p, ghost, dx: p.x - r.left, dy: p.y - r.top, raf: 0, v: 0, list: null,
+      fromCol: p.el.closest('.bcol').dataset.col, fromOrder: [...list.children].map(x => x.dataset.id) };
+    p.el.classList.add('placeholder');
+    body.classList.add('bdragging');
+    return true;
+  }
+  function bColAt(x) {
+    let best = 'todo', dist = Infinity;
+    for (const c of BCOLS) {
+      const r = bCols[c.key].root.getBoundingClientRect();
+      const d = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      if (d < dist) { dist = d; best = c.key; }
+    }
+    return best;
+  }
+  function bCardBelow(list, y, skip) {
+    for (const el of list.children) {
+      if (el === skip || el.classList.contains('filtered')) continue;
+      const r = el.getBoundingClientRect();
+      if (y < r.top + r.height / 2) return el;
+    }
+    return null;
+  }
+  function bMoveDrag(x, y) {
+    const d = bDrag; if (!d || !bCols) return;
+    d.x = x; d.y = y;
+    d.ghost.style.transform = `translate(${Math.round(x - d.dx)}px, ${Math.round(y - d.dy)}px) rotate(2deg)`;
+    const key = bColAt(x);
+    for (const c of BCOLS) bCols[c.key].root.classList.toggle('over', c.key === key);
+    const list = bCols[key].list;
+    const next = bCardBelow(list, y, d.el);
+    if (next) { if (d.el.nextSibling !== next || d.el.parentNode !== list) list.insertBefore(d.el, next); }
+    else if (d.el.parentNode !== list || d.el.nextSibling) list.appendChild(d.el);
+    // listenin üst / alt kenarına gelince kendiliğinden kaydır
+    const r = list.getBoundingClientRect(), edge = 40;
+    const v = y < r.top + edge ? -(r.top + edge - y) / 3 : y > r.bottom - edge ? (y - r.bottom + edge) / 3 : 0;
+    d.v = Math.max(-24, Math.min(24, Math.round(v))); d.list = list;
+    if (d.v && !d.raf) d.raf = requestAnimationFrame(bStepScroll);
+  }
+  function bStepScroll() {
+    const d = bDrag; if (!d) return;
+    d.raf = 0;
+    if (!d.v || !d.list) return;
+    const before = d.list.scrollTop;
+    d.list.scrollTop += d.v;
+    if (d.list.scrollTop !== before) bMoveDrag(d.x, d.y);
+  }
+  function bEndDrag(cancel) {
+    const d = bDrag; if (!d) return;
+    bDrag = null;
+    if (d.raf) cancelAnimationFrame(d.raf);
+    d.ghost.remove();
+    d.el.classList.remove('placeholder');
+    body.classList.remove('bdragging');
+    if (bCols) for (const c of BCOLS) bCols[c.key].root.classList.remove('over');
+    const colEl = d.el.closest('.bcol');
+    if (cancel || !colEl || !d.tab.notes.includes(d.note)) { bQueued = false; refreshNotes(); return; }
+    const to = colEl.dataset.col;
+    const order = [...d.el.parentNode.children].map(x => x.dataset.id).filter(Boolean);
+    if (to === d.fromCol && order.length === d.fromOrder.length && order.every((id, i) => id === d.fromOrder[i])) { bQueued = false; refreshNotes(); return; }
+    bQueued = false;
+    bMoveCard(d.note, d.tab, to, order);
+  }
+
+  // ---------- pano: sekme seçimi, kısayollar ----------
+  function bOpenTabMenu() {
+    const m = $('bTabMenu');
+    if (m.classList.contains('show')) { hideMenus(); return; }
+    hideMenus();
+    m.textContent = '';
+    for (const t of state.tabs) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'item' + (t.id === boardTab ? ' on' : '');
+      const dot = document.createElement('i'); dot.style.background = tone(t.color);
+      const name = document.createElement('span'); name.className = 'name'; name.textContent = t.name;
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = t.notes.length + ' kart';
+      b.append(dot, name, n);
+      b.onclick = () => { hideMenus(); bShowTab(t.id); };
+      m.appendChild(b);
+    }
+    if (!m.children.length) return;
+    const r = $('bTabPick').getBoundingClientRect();
+    place(m, r.left, r.bottom + 6);
+  }
+  function bShowTab(id) {
+    if (id === boardTab) return;
+    if (editing) editing.finish();
+    boardTab = id; state.active = id;
+    bSeen.clear(); bFilter.tags.clear(); bTagSig = '';
+    if (rawApi.boardShow) rawApi.boardShow(id);   // yeniden açılınca bu sekmeyle gelsin
+    refreshNotes();
+  }
+  function boardKeys(e) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (bDrag && e.key === 'Escape') { e.preventDefault(); bEndDrag(true); return; }
+    if (mod && !e.shiftKey && !e.altKey && /^[fFkK]$/.test(e.key)) { e.preventDefault(); $('bFindInput').focus(); $('bFindInput').select(); }
+    else if (mod && !e.shiftKey && !e.altKey && /^[nN]$/.test(e.key)) { e.preventDefault(); bAddCard('todo'); }
+  }
+  // pencere düğmelerinin (Windows) rengi üst çubuğa uysun
+  function boardChrome() {
+    if (!rawApi.boardChrome) return;
+    const hex = c => { const m = String(c || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/); return m ? '#' + [m[1], m[2], m[3]].map(v => (+v).toString(16).padStart(2, '0')).join('') : null; };
+    const bar = getComputedStyle($('bBar'));
+    const c = { color: hex(bar.backgroundColor), symbol: hex(bar.color), bg: hex(getComputedStyle(body).backgroundColor) };
+    if (c.color && c.symbol) rawApi.boardChrome(c);
+  }
+
+  // ---------- pano: kişisel notlarda yalnızca bu pencerede değişenler gider ----------
+  // Panel bütün notları kaydeder; pano da öyle yapsaydı biri ötekinin az önceki değişikliğini ezebilirdi.
+  function boardDiff(before, after) {
+    const ops = [];
+    const bt = new Map(before.map(t => [t.id, t]));
+    for (const t of after) {
+      const o = bt.get(t.id);
+      if (o && (o.name !== t.name || o.color !== t.color)) ops.push({ tab: t.id, name: t.name, color: t.color });
+    }
+    const idx = tabs => { const m = new Map(); for (const t of tabs) for (const n of t.notes || []) m.set(n.id, { tab: t.id, n }); return m; };
+    const B = idx(before), A = idx(after);
+    for (const [id, a] of A) {
+      const b = B.get(id);
+      if (!b) { ops.push({ id, add: true, tab: a.tab, note: a.n }); continue; }
+      const set = {}, unset = [];
+      for (const k of Object.keys(a.n)) if (k !== 'id' && JSON.stringify(a.n[k]) !== JSON.stringify(b.n[k])) set[k] = a.n[k];
+      for (const k of Object.keys(b.n)) if (!(k in a.n)) unset.push(k);
+      const op = { id };
+      if (a.tab !== b.tab) op.moveTo = a.tab;
+      if (Object.keys(set).length) op.set = set;
+      if (unset.length) op.unset = unset;
+      if (Object.keys(op).length > 1) ops.push(op);
+    }
+    for (const id of B.keys()) if (!A.has(id)) ops.push({ id, del: true });
+    return ops;
+  }
+  function boardSync() {
+    if (!BOARD || BOARD_SPACE !== 'personal' || !window.api) return;
+    const now = JSON.stringify(spaces.personal.tabs);
+    if (boardSynced === null || now === boardSynced) { boardSynced = now; return; }
+    const ops = boardDiff(JSON.parse(boardSynced), JSON.parse(now));
+    boardSynced = now;
+    if (ops.length && rawApi.boardSync) rawApi.boardSync(ops);
+  }
+  function startBoard() {
+    body.classList.add('board-mode');
+    if (BOARD_SPACE === 'company') setSpace('company', true);
+    if (!boardTab && state.tabs[0]) boardTab = state.tabs[0].id;
+    state.active = boardTab;
+    boardSynced = JSON.stringify(spaces.personal.tabs);
+    $('bTabPick').onclick = bOpenTabMenu;
+    $('bAdd').onclick = () => bAddCard('todo');
+    const fi = $('bFindInput');
+    fi.addEventListener('input', () => { bFilter.q = lowTr(fi.value).trim(); $('bFind').classList.toggle('has', !!fi.value); refreshNotes(); });
+    fi.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); e.stopPropagation();
+      if (fi.value) { fi.value = ''; bFilter.q = ''; $('bFind').classList.remove('has'); refreshNotes(); } else fi.blur();
+    });
+    $('bFindClear').onmousedown = e => e.preventDefault();
+    $('bFindClear').onclick = () => { fi.value = ''; bFilter.q = ''; $('bFind').classList.remove('has'); refreshNotes(); fi.focus(); };
+    // pencere arkaya geçti: yarım kalan sürüklemeyi bırak; kapanırken yazılan kaydedilsin
+    addEventListener('blur', () => { if (bDrag) bEndDrag(true); if (bPressing) { bPressing = null; bStopPress(); bFlush(); } });
+    addEventListener('beforeunload', () => { if (editing) editing.finish(); boardSync(); });
+    applySpaceUi();
+    applyTheme();
+    KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
+    openPanel();
+  }
+
   // ---------- başlangıç ----------
   (async () => {
     const [d, s, l] = await Promise.all([api.getData(), api.getSettings(), api.getLayout()]);
@@ -2103,6 +2554,7 @@
     if (api.companyGet) { try { const st = await api.companyGet(); if (st && !st.error) company = st; } catch {} }
     settings = s || {}; layout = l || layout;
     pinned = settings.panelPinned !== false;
+    if (BOARD) { startBoard(); return; }
     let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
     if (last === 'company') setSpace('company', true);
     applySpaceUi();

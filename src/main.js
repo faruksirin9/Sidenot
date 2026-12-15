@@ -529,7 +529,7 @@ function start() {
       w.sentSig = sig;
       w.webContents.send('data:updated', data);
     }
-    pushBoards('personal');
+    for (const w of liveBoards()) if (w.space === 'personal' && w.webContents !== exceptWc) w.webContents.send('data:updated', data);
   }
 
   // ---------- yapışkan notlar ----------
@@ -622,7 +622,6 @@ function start() {
   // kilit alınamadı: pencereyi uyar ve sunucudaki hâli yeniden gönder (yazılanlar geri alınsın)
   function teamDenied(w, noteId, by) {
     if (!w || w.isDestroyed()) return;
-    if (w.isBoard) { w.webContents.send('board:denied', noteId, by || 'Biri'); sendBoard(w, null, true); return; }
     w.webContents.send('sticky:denied', by || 'Biri');
     const ui = company.uiState();
     w.sentSig = stickySig(noteId, 'company', ui);
@@ -636,7 +635,6 @@ function start() {
   ipcMain.on('sticky:editing', (e, noteId, on) => {
     const w = BrowserWindow.fromWebContents(e.sender);
     if (!w || w.space !== 'company' || typeof noteId !== 'string') return;
-    if (w.isBoard) { if (on) w.editingIds.add(noteId); else w.editingIds.delete(noteId); }   // pencere kapanırsa kilit bırakılsın
     if (on) {
       const s = { lock: 'pending', text: null };
       teamEdits.set(noteId, s);
@@ -693,7 +691,7 @@ function start() {
     else for (const t of data.tabs) for (const n of t.notes || []) if (Number.isFinite(n.remind)) out[n.id] = n.remind;
     return out;
   }
-  function pushTeamReminders() { toDock('reminders', remindersFor('company')); pushBoards('company'); }
+  function pushTeamReminders() { toDock('reminders', remindersFor('company')); }
   function setReminder(space, noteId, at) {
     at = Number.isFinite(at) && at > 0 ? Math.round(at) : null;
     if (space === 'company') {
@@ -765,31 +763,6 @@ function start() {
   let boardSaveT = null;
   const liveBoards = () => [...boardWins].filter(w => !w.isDestroyed());
   const boardOf = e => { const w = BrowserWindow.fromWebContents(e.sender); return w && w.isBoard && !w.isDestroyed() ? w : null; };
-  function boardPayload(w, ui) {
-    const team = w.space === 'company';
-    const src = team ? (ui || company.uiState()) : data;
-    const tabs = (src && src.tabs) || [];
-    const locks = {};
-    if (team) for (const [id, l] of Object.entries(company.activeLocks())) locks[id] = (l && l.name) || 'Biri';
-    return {
-      space: w.space, tabId: w.tabId, ack: w.ackSeq || 0,
-      tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, n: (t.notes || []).length })),
-      tab: tabs.find(t => t.id === w.tabId) || null,
-      locks, reminders: remindersFor(w.space),
-      team: team ? { online: company.status === 'online', ready: !!company.auth } : null
-    };
-  }
-  function sendBoard(w, ui, force) {
-    if (!w || w.isDestroyed()) return;
-    const p = boardPayload(w, ui);
-    const sig = JSON.stringify(p);
-    if (!force && sig === w.sentSig) return;
-    w.sentSig = sig;
-    w.webContents.send('board:data', p);
-  }
-  function pushBoards(space, ui) {
-    for (const w of liveBoards()) if (w.space === space) sendBoard(w, ui);
-  }
   const boardSnapshot = () => liveBoards().map(w => ({
     space: w.space, tabId: w.tabId, bounds: w.getNormalBounds ? w.getNormalBounds() : w.getBounds(),
     ...(w.isMaximized() ? { maximized: true } : {})
@@ -836,9 +809,9 @@ function start() {
       titleBarOverlay: { color: dark ? '#191C23' : '#F1ECE3', symbolColor: dark ? '#DCE1E8' : '#2B2925', height: BOARD_BAR },
       icon: path.join(ASSETS, 'icon.png'), webPreferences: webPrefs
     });
-    w.isBoard = true; w.space = space; w.tabId = tabId; w.ackSeq = 0; w.sentSig = null; w.editingIds = new Set();
+    w.isBoard = true; w.space = space; w.tabId = tabId; w.teamLocks = new Set();
     boardWins.add(w);
-    w.loadFile(path.join(__dirname, 'board.html'));
+    w.loadFile(path.join(__dirname, 'dock.html'), { query: { board: '1', space, tab: tabId } });
     w.once('ready-to-show', () => {
       if (opts.maximized) w.maximize();
       if (opts.inactive) w.showInactive(); else { w.show(); w.focus(); }
@@ -849,113 +822,67 @@ function start() {
     w.on('closed', () => {
       boardWins.delete(w);
       if (w.lastBounds) settings.boardLast = w.lastBounds;   // yeniden açınca aynı yerde
-      for (const id of w.editingIds) stopTeamEdit(id);   // yazarken kapatıldı: kilidi bırak
+      for (const id of w.teamLocks) company.unlock(id);   // yazarken kapatıldı: kilidi bırak
       persistBoards();
     });
     persistBoards();
     return w;
   }
 
-  // panodan gelen değişiklikler: { id, add } yeni kart, { id, del } sil, yoksa alan değişikliği (text, done, col, ord)
-  const BOARD_STYLE = ['bg', 'ink', 'font'];
-  function boardNewNote(op, t) {
-    const n = { id: op.id, text: typeof op.text === 'string' ? op.text.slice(0, 50000) : '', pinned: op.pinned === true, t: Number(op.t) || t };
-    if (op.done === true) n.done = true;
-    if (op.col === 'doing' || op.col === 'done') n.col = op.col;
-    if (typeof op.ord === 'number' && Number.isFinite(op.ord)) n.ord = op.ord;
-    if (Number.isInteger(op.size) && op.size >= 0 && op.size < 8) n.size = op.size;
-    for (const k of BOARD_STYLE) if (typeof op[k] === 'string' && op[k]) n[k] = op[k].slice(0, 80);
-    if (Array.isArray(op.images)) {
-      const im = op.images.filter(x => typeof x === 'string' && /^[\w.,-]{1,80}$/.test(x)).slice(0, 40);
-      if (im.length) n.images = im;
-    }
+  // Pano penceresi panelin kendisidir (dock.html?board=1). Kişisel notlarda bütün hâlini değil,
+  // yalnızca kendisinde değişenleri gönderir: panelin o an yaptığı başka bir değişikliği ezmesin.
+  const SYNC_KEYS = new Set(['text', 'pinned', 't', 'done', 'col', 'ord', 'size', 'font', 'bg', 'ink', 'images', 'remind']);
+  function syncNote(src) {
+    const n = { id: String(src.id) };
+    for (const [k, v] of Object.entries(src)) if (SYNC_KEYS.has(k)) n[k] = v;
+    if (typeof n.text !== 'string') n.text = '';
     return n;
   }
-  function boardPatch(n, op, t) {
-    let touched = false;
-    if (typeof op.text === 'string' && n.text !== op.text) { n.text = op.text.slice(0, 50000); touched = true; }
-    if ('done' in op) {
-      if (op.done === true) { if (!n.done) { n.done = true; touched = true; } }
-      else if (n.done) { delete n.done; touched = true; }
-    }
-    if ('col' in op) { if (op.col === 'doing' || op.col === 'done') n.col = op.col; else delete n.col; }
-    if ('ord' in op) { if (typeof op.ord === 'number' && Number.isFinite(op.ord)) n.ord = op.ord; else delete n.ord; }
-    if (touched) n.t = t;
-  }
-  function personalBoardOps(w, ops, sender) {
-    const t = Date.now(), tabId = w.tabId;
-    mainChange(d => {
-      for (const op of ops) {
-        if (op.add) {
-          const tab = d.tabs.find(x => x.id === (typeof op.tab === 'string' ? op.tab : tabId)) || d.tabs.find(x => x.id === tabId);
-          if (tab && !d.tabs.some(x => (x.notes || []).some(n => n.id === op.id))) (tab.notes = tab.notes || []).push(boardNewNote(op, t));
-          continue;
-        }
-        for (const tab of d.tabs) {
-          const i = (tab.notes || []).findIndex(n => n.id === op.id);
-          if (i < 0) continue;
-          if (op.del) tab.notes.splice(i, 1); else boardPatch(tab.notes[i], op, t);
-          break;
-        }
-      }
-    });
-    scheduleSave();
-    broadcast(sender);
-    closeOrphanStickies();
-  }
-  function teamBoardOps(w, ops) {
-    const ui = company.uiState(), locks = company.activeLocks(), t = Date.now();
-    let changed = false;
+  function applyBoardSync(d, ops) {
     for (const op of ops) {
-      if (op.add) {
-        const tab = ui.tabs.find(x => x.id === (typeof op.tab === 'string' ? op.tab : w.tabId)) || ui.tabs.find(x => x.id === w.tabId);
-        if (tab && !findTeamNote(op.id, ui)) { tab.notes.push(boardNewNote(op, t)); changed = true; }
+      if (!op.id && typeof op.tab === 'string') {   // sekme adı / rengi
+        const t = d.tabs.find(x => x.id === op.tab);
+        if (t) { if (typeof op.name === 'string' && op.name.trim()) t.name = op.name.slice(0, 40); if (typeof op.color === 'string') t.color = op.color.slice(0, 16); }
         continue;
       }
-      const f = findTeamNote(op.id, ui);
-      if (!f) continue;
-      const busy = !!locks[op.id];   // başkası yazıyor: yazısına ve işaretine dokunma (yeri değişebilir)
-      if (op.del) { if (!busy) { f.tab.notes = f.tab.notes.filter(n => n.id !== op.id); changed = true; } continue; }
-      const p = { ...op };
-      if (busy) { delete p.text; delete p.done; }
-      if (typeof p.text === 'string') {
-        const s = teamEdits.get(op.id);
-        if (s && s.lock === 'pending') { s.text = p.text; delete p.text; }   // kilit gelince yazılır
-        else if (s && s.lock === 'denied') delete p.text;
+      let cur = null;
+      for (const t of d.tabs) { const i = (t.notes || []).findIndex(n => n.id === op.id); if (i >= 0) { cur = { t, i }; break; } }
+      if (op.add) {
+        if (cur || !op.note || typeof op.note !== 'object') continue;
+        const t = d.tabs.find(x => x.id === op.tab);
+        if (t) (t.notes = t.notes || []).push(syncNote({ ...op.note, id: op.id }));
+        continue;
       }
-      const before = JSON.stringify(f.note);
-      boardPatch(f.note, p, t);
-      if (JSON.stringify(f.note) !== before) changed = true;
+      if (!cur) continue;
+      if (op.del) { cur.t.notes.splice(cur.i, 1); continue; }
+      const n = cur.t.notes[cur.i];
+      if (op.set && typeof op.set === 'object') for (const [k, v] of Object.entries(op.set)) if (SYNC_KEYS.has(k)) n[k] = v;
+      if (Array.isArray(op.unset)) for (const k of op.unset) if (SYNC_KEYS.has(k)) delete n[k];
+      if (typeof op.moveTo === 'string' && op.moveTo !== cur.t.id) {
+        const to = d.tabs.find(x => x.id === op.moveTo);
+        if (to) { cur.t.notes.splice(cur.i, 1); (to.notes = to.notes || []).push(n); }
+      }
     }
-    if (changed) { company.saveUi(ui); company.emitData(); }
   }
 
   ipcMain.on('board:open', (e, space, tabId) => openBoard(space, tabId));
-  ipcMain.handle('board:get', e => {
-    const w = boardOf(e); if (!w) return null;
-    const p = boardPayload(w);
-    w.sentSig = JSON.stringify(p);
-    return p;
-  });
   ipcMain.on('board:show', (e, tabId) => {
     const w = boardOf(e); if (!w || typeof tabId !== 'string') return;
     const other = liveBoards().find(x => x !== w && x.space === w.space && x.tabId === tabId);
     if (other) { if (other.isMinimized()) other.restore(); other.show(); other.focus(); return; }
     w.tabId = tabId;
-    sendBoard(w, null, true);
     persistBoards();
   });
-  ipcMain.on('board:apply', (e, seq, ops) => {
-    const w = boardOf(e); if (!w || !Array.isArray(ops)) return;
-    ops = ops.filter(o => o && typeof o === 'object' && typeof o.id === 'string' && o.id.length <= 64).slice(0, 500);
-    if (Number.isFinite(seq) && seq > w.ackSeq) w.ackSeq = seq;
-    try {
-      if (ops.length) { if (w.space === 'company') teamBoardOps(w, ops); else personalBoardOps(w, ops, e.sender); }
-    } catch (err) { console.error('Pano değişikliği uygulanamadı:', err); }
-    sendBoard(w, null);   // değişmese de "ack" gitsin
+  ipcMain.on('board:sync', (e, ops) => {
+    const w = boardOf(e); if (!w || w.space !== 'personal' || !Array.isArray(ops)) return;
+    ops = ops.filter(o => o && typeof o === 'object' && (typeof o.id === 'string' ? o.id.length <= 64 : typeof o.tab === 'string')).slice(0, 2000);
+    if (!ops.length) return;
+    try { mainChange(d => applyBoardSync(d, ops)); }
+    catch (err) { console.error('Pano değişikliği uygulanamadı:', err); return; }
+    scheduleSave();
+    broadcast(e.sender);
+    closeOrphanStickies();
   });
-  ipcMain.on('board:reminder', (e, noteId, at) => { const w = boardOf(e); if (w && typeof noteId === 'string') setReminder(w.space, noteId, at); });
-  ipcMain.on('board:sticky', (e, noteId) => { const w = boardOf(e); if (w && typeof noteId === 'string') openSticky(noteId, null, w.space); });
   ipcMain.on('board:chrome', (e, c) => {
     const w = boardOf(e); if (!w || !c) return;
     const ok = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
@@ -1146,14 +1073,18 @@ function start() {
     saveCache(c) { try { writeJSONAtomic(companyCacheFile, c); } catch {} }
   };
   const company = new CompanySync({ store: companyStore });
-  const toDock = (ch, ...a) => { if (dock && !dock.isDestroyed()) dock.webContents.send(ch, ...a); };
-  company.on('data', d => { toDock('company:data', d); teamStickiesData(d); fetchTeamImages(d); pushBoards('company', d); });
+  // panolar (panelin kendisi, pano kipinde) ekip ve hatırlatıcı olaylarını panelle birlikte alır
+  const BOARD_CHANNELS = new Set(['company:data', 'company:locks', 'company:status', 'company:presence', 'company:imgReady', 'reminders']);
+  const toDock = (ch, ...a) => {
+    if (dock && !dock.isDestroyed()) dock.webContents.send(ch, ...a);
+    if (BOARD_CHANNELS.has(ch)) for (const w of liveBoards()) if (w.space === 'company' || ch === 'company:status') w.webContents.send(ch, ...a);
+  };
+  company.on('data', d => { toDock('company:data', d); teamStickiesData(d); fetchTeamImages(d); });
   company.on('status', st => {
     toDock('company:status', companyPublic(st));
-    pushBoards('company');
     if (st === 'online') { retryTeamUploads(); fetchTeamImages(company.uiState()); cleanupTeamImages(); }
   });
-  company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); pushBoards('company'); });
+  company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); });
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
 
@@ -1223,7 +1154,6 @@ function start() {
         teamFetch.delete(name);
         toDock('company:imgReady', name);
         for (const w of stickyWins.values()) if (w && !w.isDestroyed() && w.space === 'company') w.webContents.send('sticky:imgReady', name);
-        for (const w of liveBoards()) if (w.space === 'company') w.webContents.send('sticky:imgReady', name);
       }).catch(() => { teamFetch.set(name, Date.now()); scheduleTeamRetry(); });
     }
   }
@@ -1312,8 +1242,14 @@ function start() {
   ipcMain.handle('company:retry', safe(async () => { company.retryNow(); return companyPublic(); }));
   ipcMain.handle('company:setName', safe(async name => { company.setName(name); return companyPublic(); }));
   ipcMain.on('company:save', (e, ui) => company.saveUi(ui));
-  ipcMain.handle('company:lock', safe(async id => company.lock(id)));
-  ipcMain.on('company:unlock', (e, id) => company.unlock(id));
+  const lockTeam = safe(async id => company.lock(id));
+  ipcMain.handle('company:lock', async (e, id) => {
+    const r = await lockTeam(e, id);
+    const w = boardOf(e);
+    if (w && r && r.ok) w.teamLocks.add(id);
+    return r;
+  });
+  ipcMain.on('company:unlock', (e, id) => { const w = boardOf(e); if (w) w.teamLocks.delete(id); company.unlock(id); });
   ipcMain.handle('company:members', safe(async () => company.members()));
   ipcMain.handle('company:addMember', safe(async email => company.addMember(email)));
   ipcMain.handle('company:removeMember', safe(async key => company.removeMember(key)));

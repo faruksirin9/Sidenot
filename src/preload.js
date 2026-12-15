@@ -50,16 +50,11 @@ contextBridge.exposeInMainWorld('api', {
   stickyClose: () => ipcRenderer.send('sticky:close'),
   copyText: text => ipcRenderer.invoke('clip:write', text),
 
-  // pano (Yapılacak / Yapılıyor / Bitti)
+  // pano (Yapılacak / Yapılıyor / Bitti): panelin kendisi pano kipinde
   openBoard: (space, tabId) => ipcRenderer.send('board:open', space, tabId),
-  boardGet: () => ipcRenderer.invoke('board:get'),
-  onBoardData: cb => on('board:data', cb),
-  boardApply: (seq, ops) => ipcRenderer.send('board:apply', seq, ops),
   boardShow: tabId => ipcRenderer.send('board:show', tabId),
-  boardSticky: noteId => ipcRenderer.send('board:sticky', noteId),
+  boardSync: ops => ipcRenderer.send('board:sync', ops),
   boardChrome: c => ipcRenderer.send('board:chrome', c),
-  onBoardDenied: cb => on('board:denied', cb),
-  boardReminder: (noteId, at) => ipcRenderer.send('board:reminder', noteId, at),
 
   // hatırlatıcı
   setReminder: (space, noteId, at) => ipcRenderer.send('reminder:set', space, noteId, at),
