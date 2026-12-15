@@ -101,7 +101,9 @@
       onUpdateReady: noop, setSetting: noop, openBoard: noop, checkUpdates: noop, installUpdate: noop
     };
     if (window.api) over.saveData = () => boardSync();
-    return new Proxy(rawApi, { get: (t, k) => (k in over ? over[k] : t[k]) });
+    // Electron'un verdiği api nesnesi dondurulmuştur: üstüne Proxy kurulamaz (değişmeyen özellik kuralı),
+    // o yüzden boş bir nesne üzerinden yönlendir
+    return new Proxy({}, { get: (_, k) => (k in over ? over[k] : rawApi[k]), has: (_, k) => k in over || k in rawApi });
   })() : rawApi;
 
   // ---------- durum ----------
