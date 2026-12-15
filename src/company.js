@@ -4,7 +4,8 @@
 //   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
 //   /team/members/{emailKey}    { email, name, addedAt }     sahibin eklediği üyeler (emailKey: küçük harf, '.' → ',')
 //   /team/board/tabs/{id}       { name, color, order }
-//   /team/board/notes/{id}      { tab, text, pinned, done, col, ord, size, font, bg, ink, images, t, by, byUid }
+//   /team/board/notes/{id}      { tab, text, pinned, done, col, ord, size, font, bg, ink, images, urgent, who, due, t, by, byUid }
+//   /team/board/trash/{id}      silinen not (30 gün): { ...not alanları, tab, tabName, at, delBy }
 //   /team/locks/{noteId}        { uid, name, at }            kart kilidi (biri düzenlerken)
 //
 // İki kullanım şekli:
@@ -89,6 +90,21 @@ function connectionCode({ apiKey, databaseURL, team }) {
 
 // nota özel görünüm (yazı tipi, not rengi, yazı rengi): yalnızca geçerli değerler gider/gelir
 const STYLE = ['font', 'bg', 'ink'];
+// ek alanlar: acil işareti, kim yapıyor (ad), son tarih (zaman). Yoksa null.
+const EXTRA = {
+  urgent: v => (v === true ? true : null),
+  who: v => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 40) : null),
+  due: v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v) : null)
+};
+const extraKeys = n => { const o = {}; for (const [k, f] of Object.entries(EXTRA)) o[k] = f(n && n[k]); return o; };
+const extraOf = n => { const o = {}; for (const [k, f] of Object.entries(EXTRA)) { const v = f(n && n[k]); if (v !== null) o[k] = v; } return o; };
+// çöp kutusu: silinen not 30 gün herkesin geri getirebileceği yerde durur
+const TRASH_DAYS = 30;
+const trashEntry = e => ({
+  id: String(e.id), text: String(e.text || ''), pinned: !!e.pinned, t: Number(e.t) || 0, ...(e.done === true ? { done: true } : {}),
+  ...(imagesOf(e.images).length ? { images: imagesOf(e.images) } : {}), ...styleOf(e), ...extraOf(e),
+  tab: String(e.tab || ''), tabName: String(e.tabName || '').slice(0, 40), at: Number(e.at) || Date.now(), delBy: String(e.delBy || '').slice(0, 40)
+});
 const cleanStyle = (k, v) => {
   if (typeof v !== 'string') return null;
   if (k === 'font') { const f = v.replace(/[\u0000-\u001f"'\\;{}<>]/g, '').trim().slice(0, 80); return f || null; }
@@ -564,16 +580,18 @@ class CompanySync extends EventEmitter {
         id, text: String(n.text || ''), pinned: !!n.pinned, t: Number(n.t) || 0, ...(n.done === true ? { done: true } : {}),
         ...(colOf(n.col) ? { col: colOf(n.col) } : {}), ...(ordOf(n.ord) !== null ? { ord: ordOf(n.ord) } : {}),
         by: n.by || '', byUid: n.byUid || '', ...(n.size !== undefined ? { size: n.size } : {}), ...styleOf(n),
-        ...(imagesOf(n.images).length ? { images: imagesOf(n.images) } : {})
+        ...(imagesOf(n.images).length ? { images: imagesOf(n.images) } : {}), ...extraOf(n)
       });
     }
+    const trash = Object.entries(board.trash || {}).filter(([, e]) => e && typeof e === 'object')
+      .map(([id, e]) => trashEntry({ ...e, id })).sort((a, b) => b.at - a.at);
     // yazılmayı bekleyen yerel değişiklikleri de göster (çevrimdışıyken kaybolmuş gibi görünmesin)
-    return { tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: byTab[t.id] || [] })), ver: this.ver };
+    return { tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: byTab[t.id] || [] })), trash, ver: this.ver };
   }
   // force: arayüz istedi (pencere yeniden yüklendi vb.), değişmemiş olsa da gönder
   emitData(force) {
     const ui = this.uiState();
-    const sig = JSON.stringify(ui.tabs);
+    const sig = JSON.stringify([ui.tabs, ui.trash]);
     if (!force && sig === this.lastDataSig) {   // pano aynı: yalnızca kilit / çevrimiçi değişmiş olabilir
       this.emitLocks();
       this.emitPresence();
@@ -583,11 +601,12 @@ class CompanySync extends EventEmitter {
     this.ver++;
     ui.ver = this.ver;
     // taban: arayüzün bu sürümde bildiği hal (değişiklik tespiti buna göre yapılır)
-    this.base = { tabs: {}, notes: {} };
+    this.base = { tabs: {}, notes: {}, trash: {} };
+    for (const e of ui.trash || []) this.base.trash[e.id] = JSON.stringify(e);
     ui.tabs.forEach((t, i) => {
       this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
       this.seen.tabs.add(t.id);
-      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, done: !!n.done, col: colOf(n.col), ord: ordOf(n.ord), size: n.size, images: imagesStr(n.images), ...styleKeys(n) }; this.seen.notes.add(n.id); });
+      t.notes.forEach(n => { this.base.notes[n.id] = { tab: t.id, text: n.text, pinned: n.pinned, done: !!n.done, col: colOf(n.col), ord: ordOf(n.ord), size: n.size, images: imagesStr(n.images), ...styleKeys(n), ...extraKeys(n) }; this.seen.notes.add(n.id); });
     });
     this.bases.set(this.ver, this.base);
     for (const v of this.bases.keys()) if (v < this.ver - 30) this.bases.delete(v);
@@ -622,12 +641,13 @@ class CompanySync extends EventEmitter {
       }
       (t.notes || []).forEach(n => {
         curNotes.add(n.id);
-        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, done: !!n.done, col: colOf(n.col), ord: ordOf(n.ord), size: n.size, images: imagesStr(n.images), ...styleKeys(n) };
+        const want2 = { tab: t.id, text: String(n.text || ''), pinned: !!n.pinned, done: !!n.done, col: colOf(n.col), ord: ordOf(n.ord), size: n.size, images: imagesStr(n.images), ...styleKeys(n), ...extraKeys(n) };
         const b2 = base.notes[n.id];
+        const extraChanged = !b2 || Object.keys(EXTRA).some(k => (b2[k] === undefined ? null : b2[k]) !== want2[k]);
         const styleChanged = !b2 || STYLE.some(k => (b2[k] || null) !== want2[k]);
         const imagesChanged = !b2 || (b2.images || null) !== want2.images;
         const boardChanged = !b2 || (b2.col || null) !== want2.col || (b2.ord === undefined ? null : b2.ord) !== want2.ord;
-        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || !!b2.done !== want2.done || b2.size !== want2.size || styleChanged || imagesChanged || boardChanged;
+        const changed = !b2 || b2.tab !== want2.tab || b2.text !== want2.text || b2.pinned !== want2.pinned || !!b2.done !== want2.done || b2.size !== want2.size || styleChanged || imagesChanged || boardChanged || extraChanged;
         if (!changed) return;
         const textChanged = !b2 || b2.text !== want2.text;
         // yalnızca yeri / işareti değişen not bu arada başkası tarafından silinmişse: silme kazansın (yarım not kalmasın)
@@ -640,6 +660,7 @@ class CompanySync extends EventEmitter {
         if (want2.size !== undefined) upd[p + '/size'] = want2.size;
         if (styleChanged) STYLE.forEach(k => { upd[p + '/' + k] = want2[k]; });   // null = sil
         if (imagesChanged) upd[p + '/images'] = want2.images;
+        if (extraChanged) for (const k of Object.keys(EXTRA)) upd[p + '/' + k] = want2[k];
         if (textChanged) { upd[p + '/t'] = now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         else if (!b2) { upd[p + '/t'] = n.t || now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         remember('notes', n.id, want2); this.seen.notes.add(n.id);
@@ -648,6 +669,23 @@ class CompanySync extends EventEmitter {
     // silinenler: sadece arayüzün bu sürümde gördüğü ve artık listede olmayanlar
     for (const id of Object.keys(base.notes)) {
       if (!curNotes.has(id) && this.seen.notes.has(id)) { upd[`board/notes/${id}`] = null; remember('notes', id, undefined); }
+    }
+    // çöp kutusu: yeni girenler yazılır, çıkanlar (geri getirilen, kalıcı silinen, süresi dolan) silinir
+    if (Array.isArray(ui.trash)) {
+      const bt = base.trash || {}, cur = new Set();
+      for (const raw of ui.trash) {
+        if (!raw || !raw.id) continue;
+        const e = trashEntry(raw);
+        if (e.at < now - TRASH_DAYS * 864e5) continue;
+        cur.add(e.id);
+        const sig = JSON.stringify(e);
+        if (bt[e.id] !== sig) {
+          const { id, ...rest } = e;
+          upd[`board/trash/${id}`] = { ...rest, images: imagesStr(rest.images) };
+          for (const b of [this.base, ...this.bases.values()]) (b.trash = b.trash || {})[id] = sig;
+        }
+      }
+      for (const id of Object.keys(bt)) if (!cur.has(id)) { upd[`board/trash/${id}`] = null; for (const b of [this.base, ...this.bases.values()]) if (b.trash) delete b.trash[id]; }
     }
     for (const id of Object.keys(base.tabs)) {
       if (!curTabs.has(id) && this.seen.tabs.has(id)) {

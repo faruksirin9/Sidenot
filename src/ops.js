@@ -114,6 +114,9 @@ function summary(note, tab) {
     tasks: st.total ? `${st.done}/${st.total}` : undefined,
     tags: tags.length ? tags : undefined,
     reminder: Number.isFinite(note.remind) ? new Date(note.remind).toISOString() : undefined,
+    urgent: note.urgent === true ? true : undefined,
+    who: typeof note.who === 'string' && note.who ? note.who : undefined,
+    due: Number.isFinite(note.due) ? new Date(note.due).toISOString() : undefined,
     updated: note.t ? new Date(note.t).toISOString() : undefined
   };
 }
@@ -256,7 +259,10 @@ const ops = {
     const f = findNote(data, id);
     if (!f) return { deleted: false, id, reason: 'zaten yok' };
     f.tab.notes = f.tab.notes.filter(n => n !== f.note);
-    return { deleted: true, id, tab: f.tab.name, text: f.note.text };
+    // çöp kutusuna: 30 gün içinde Sidenote'tan geri getirilebilir
+    data.trash = (Array.isArray(data.trash) ? data.trash : []).filter(e => e && e.id !== f.note.id);
+    data.trash.unshift({ ...f.note, tab: f.tab.id, tabName: f.tab.name, at: Date.now() });
+    return { deleted: true, id, tab: f.tab.name, text: f.note.text, trash: 'Çöp kutusuna taşındı (30 gün geri getirilebilir)' };
   },
 
   add_tab(data, { name, color, id }) {

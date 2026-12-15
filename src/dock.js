@@ -119,7 +119,8 @@
   let settings = {};
   let layout = { side: 'right', mode: 'left', barCenterY: 300 };
   let panelOpen = false, pinned = false, searching = false, dragging = false;
-  let view = 'notes', section = 'look';   // panelde notlar mı, ayarlar mı (ve hangi bölüm)
+  let view = 'notes', section = 'look';
+  let special = null;   // sol sütundaki özel sayfa: 'urgent' (Acil) ya da 'trash' (Çöp kutusu)   // panelde notlar mı, ayarlar mı (ve hangi bölüm)
   let inside = false, onRail = false, lastInside = 0, ignoring = null, menuTabId = null;
   let editing = null;   // { note, tab, el, ed, bar, lockId } — o an metni düzenlenen not
   let missedRedraw = false;   // düzenlerken gelen değişiklikler: bitince çizilir
@@ -323,8 +324,19 @@
       b.oncontextmenu = e => { e.preventDefault(); openTabMenu(tab.id, e.clientX, e.clientY); };
       railTabs.appendChild(b);
     });
-    // panelin sol sütunu: ad + sayı
+    // panelin sol sütunu: Acil, sekmeler (ad + sayı), Çöp kutusu
     tabsEl.innerHTML = '';
+    const specialRow = (key, icon, name, cnt, title) => {
+      const b = document.createElement('button');
+      b.className = 'side-row special ' + key + (!searching && view === 'notes' && special === key ? ' on' : '');
+      b.title = title;
+      b.innerHTML = Icons.svg(icon) + '<span class="name"></span><span class="cnt"></span>';
+      b.querySelector('.name').textContent = name;
+      b.querySelector('.cnt').textContent = cnt || '';
+      b.onclick = () => openSpecial(key);
+      tabsEl.appendChild(b);
+    };
+    if (!BOARD) specialRow('urgent', 'flag', 'Acil', urgentList().filter(([n]) => !isComplete(n)).length, 'Bütün sekmelerdeki acil işaretli notlar');
     state.tabs.forEach(tab => {
       const b = document.createElement('button');
       b.className = 'side-row' + (showActive && state.active === tab.id ? ' on' : '');
@@ -339,12 +351,14 @@
       tabDropHandlers(b, tab);
       tabsEl.appendChild(b);
     });
+    if (!BOARD) specialRow('trash', 'trash', 'Çöp kutusu', trashList().length, 'Silinen notlar 30 gün burada durur, geri getirilebilir');
     position();
   }
 
   // gelen veride: sekme listesi (ad, renk, sayı, seçili) değiştiyse yeniden kur
   let tabsSig = '';   // ekranda çizili sekme listesinin imzası (renderTabs her çizimde günceller)
-  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)])]);
+  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, special, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
+    urgentList().filter(([n]) => !isComplete(n)).length, trashList().length]);
   function renderTabsIfChanged() {
     if (curTabsSig() === tabsSig && railTabs.childElementCount === state.tabs.length) return;
     renderTabs();
@@ -360,7 +374,7 @@
     });
   }
   function openTab(id) {
-    searching = false; searchInput.value = ''; view = 'notes';
+    searching = false; searchInput.value = ''; view = 'notes'; special = null;
     state.active = id; save();
     if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
@@ -408,6 +422,7 @@
     if (BOARD) { renderBoard(gated); return; }
     if (gated) { renderCompanyGate(); return; }
     if (searching) { renderSearch(); return; }
+    if (special) { renderSpecial(); return; }
     const title = $('pTitle');
     let tab = tabById(state.active);
     if (!tab) { tab = state.tabs[0]; if (tab) state.active = tab.id; }
@@ -468,7 +483,7 @@
   let cardCache = new Map();
   function cardSig(note, tab, showCat, card) {
     return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, !!note.done, note.size,
-      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', remindOf(note), card]);
+      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', remindOf(note), !!note.urgent, card]);
   }
   function cardFor(note, tab, showCat, next, card) {
     const key = space + (showCat ? ':s:' : ':') + note.id;
@@ -708,9 +723,13 @@
       const h = document.createElement('div'); h.className = 'hit-cat';
       const d = document.createElement('i'); d.style.background = tone(tab.color);
       h.append(d, tab.name); el.appendChild(h);
-    } else if (note.pinned) {
-      const p = document.createElement('div'); p.className = 'pin-label'; p.innerHTML = Icons.svg('pin') + 'SABİT'; el.appendChild(p);
+    } else if (note.pinned || note.urgent) {
+      const p = document.createElement('div'); p.className = 'pin-label';
+      if (note.urgent) p.insertAdjacentHTML('beforeend', '<span class="urg">' + Icons.svg('flag') + 'ACİL</span>');
+      if (note.pinned) p.insertAdjacentHTML('beforeend', '<span>' + Icons.svg('pin') + 'SABİT</span>');
+      el.appendChild(p);
     }
+    if (note.urgent) el.classList.add('urgent');
     if (lockedBy(note)) {
       el.classList.add('locked');
       const lk = document.createElement('div'); lk.className = 'lock-badge'; lk.innerHTML = Icons.svg('pencil');
@@ -734,6 +753,7 @@
     };
     const doneBtn = mk('done', '', () => toggleComplete(note, tab, el), 'done-btn');
     setDoneBtn(doneBtn, note);
+    mk('flag', note.urgent ? 'Acil işaretini kaldır' : 'Acil olarak işaretle (Acil sayfasında da görünür)', () => toggleUrgent(note, tab, el), 'urgent-btn' + (note.urgent ? ' on' : ''));
     mk('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'En üste sabitle', () => { note.pinned = !note.pinned; save(); refreshNotes(); }, note.pinned ? 'on' : '');
     mk('copy', 'Metni kopyala', () => copyText(note.text));
     mk('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id, space); if (!window.api) toast('Not ayrı pencerede açılır'); });
@@ -811,7 +831,8 @@
       });
     }
     const sep = document.createElement('div'); sep.className = 'sep'; noteMenu.appendChild(sep);
-    item('trash', 'Notu sil', () => deleteNote(note, tab), 'danger');
+    item('flag', note.urgent ? 'Acil işaretini kaldır' : 'Acil olarak işaretle', () => toggleUrgent(note, tab, el));
+    item('trash', 'Notu sil (çöp kutusuna)', () => deleteNote(note, tab), 'danger');
     const acts = el.querySelector('.note-actions'); if (acts) acts.classList.add('keep');
     const r = anchor.getBoundingClientRect();
     place(noteMenu, r.right - 210, r.bottom + 4);
@@ -825,8 +846,138 @@
   function deleteNote(note, tab) {
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
     const idx = tab.notes.indexOf(note); if (idx < 0) return;
-    tab.notes.splice(idx, 1); save(); refreshNotes(); renderTabs();
-    toast('Not silindi', 'Geri al', () => { tab.notes.splice(idx, 0, note); save(); refreshNotes(); renderTabs(); });
+    tab.notes.splice(idx, 1);
+    if (hasContent(note)) addToTrash([note], tab);
+    save(); refreshNotes(); renderTabs();
+    toast('Not çöp kutusuna taşındı', 'Geri al', () => {
+      state.trash = (state.trash || []).filter(e => e.id !== note.id);
+      tab.notes.splice(Math.min(idx, tab.notes.length), 0, note); save(); refreshNotes(); renderTabs();
+    });
+  }
+
+  // ---------- acil ----------
+  // Acil işaretli not kendi sekmesinde kalır; sol sütundaki Acil sayfası bütün sekmelerden onları toplar.
+  // Orada yapılan düzeltme ve tamamlama notun kendisinde yapılır (aynı not).
+  function toggleUrgent(note, tab, el) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    if (note.urgent) delete note.urgent; else note.urgent = true;
+    touch(el); saveNow(); refreshNotes(); renderTabs();
+    toast(note.urgent ? 'Acil olarak işaretlendi · Acil sayfasında da görünür' : 'Acil işareti kaldırıldı');
+  }
+  function urgentList() {
+    const out = [];
+    for (const t of state.tabs) for (const n of t.notes) if (n.urgent) out.push([n, t]);
+    // açık olanlar önce, sonra en son değişen
+    return out.sort((a, b) => (isComplete(a[0]) - isComplete(b[0])) || (!!b[0].pinned - !!a[0].pinned) || ((b[0].t || 0) - (a[0].t || 0)));
+  }
+
+  // ---------- çöp kutusu ----------
+  // Silinen not 30 gün burada durur (ekipte herkes görür ve geri getirebilir), sonra tamamen silinir.
+  const TRASH_DAYS = 30;
+  const trashList = () => {
+    const cut = Date.now() - TRASH_DAYS * 864e5;
+    return (state.trash || []).filter(e => e && e.id && Number(e.at) > cut).sort((a, b) => b.at - a.at);
+  };
+  function addToTrash(notes, tab) {
+    if (!notes.length) return;
+    const ids = new Set(notes.map(n => n.id)), at = Date.now();
+    const by = isCompany() && company.user ? company.user.name || '' : '';
+    state.trash = [...notes.map(n => ({ ...n, tab: tab.id, tabName: tab.name, at, ...(by ? { delBy: by } : {}) })),
+      ...trashList().filter(e => !ids.has(e.id))];
+  }
+  function restoreTrash(e) {
+    const tab = tabById(e.tab) || tabById(state.active) || state.tabs[0];
+    if (!tab) { toast('Önce bir sekme oluştur, not oraya geri gelsin'); return; }
+    const { tab: _t, tabName, at, delBy, ...note } = e;
+    if (state.tabs.some(t => t.notes.some(n => n.id === note.id))) note.id = uid();
+    tab.notes.push(note);
+    state.trash = trashList().filter(x => x.id !== e.id);
+    saveNow(); renderTabs(); refreshNotes();
+    toast(tab.id === e.tab ? `“${tab.name}” sekmesine geri getirildi` : `Eski sekmesi yok; “${tab.name}” sekmesine geri getirildi`, 'Göster', () => openTab(tab.id));
+  }
+  function purgeTrashEntry(e) {
+    confirmBox('Bu not kalıcı olarak silinsin mi? Geri getirilemez.', () => {
+      state.trash = trashList().filter(x => x.id !== e.id);   // süresi dolanlar da gider
+      saveNow(); renderTabs(); refreshNotes();
+    }, { title: 'Kalıcı olarak sil', ok: 'Kalıcı sil' });
+  }
+  function emptyTrash() {
+    const n = trashList().length; if (!n) return;
+    confirmBox(`Çöp kutusundaki ${n} not kalıcı olarak silinsin mi? Geri getirilemez.`, () => {
+      state.trash = []; saveNow(); renderTabs(); refreshNotes();
+    }, { title: 'Çöp kutusunu boşalt', ok: 'Boşalt' });
+  }
+  const agoDays = t => { const d = Math.floor((Date.now() - t) / 864e5); return d <= 0 ? fmt(t) : d === 1 ? 'dün' : d + ' gün önce'; };
+
+  // ---------- özel sayfalar: Acil, Çöp kutusu ----------
+  function openSpecial(key) {
+    searching = false; searchInput.value = ''; view = 'notes'; special = key;
+    if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
+  }
+  function renderSpecial() {
+    const title = $('pTitle');
+    title.readOnly = true;
+    $('pTools').style.display = 'none'; $('pMenu').style.display = 'none'; $('pBoard').style.display = 'none';
+    if (special === 'urgent') {
+      title.value = 'Acil'; fitTitle();
+      $('pSwatch').style.background = 'var(--danger)';
+      const list = urgentList(), open = list.filter(([n]) => !isComplete(n)).length;
+      $('pCount').textContent = list.length ? `${open} açık · ${list.length} not` : '';
+      // eskiden "Acil" adlı bir sekme açılmışsa: notlarını tek tıkla acil işaretle (sekme yerinde kalır)
+      const old = state.tabs.find(t => /^acil$/i.test(t.name.trim()) && t.notes.some(n => !n.urgent));
+      let tip = null;
+      if (old) {
+        tip = document.createElement('div'); tip.className = 'trash-head urgent-tip';
+        const cnt = old.notes.filter(n => !n.urgent).length;
+        tip.innerHTML = `<span>“${old.name.replace(/[<>&]/g, '')}” sekmendeki ${cnt} not acil olarak işaretli değil. İşaretlersen burada da görünürler.</span>`;
+        const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = 'Hepsini işaretle';
+        b.onclick = () => { old.notes.forEach(n => { if (!lockedBy(n)) n.urgent = true; }); saveNow(); renderTabs(); refreshNotes(); toast(`${cnt} not acil olarak işaretlendi`); };
+        tip.appendChild(b);
+      }
+      if (!list.length) {
+        cardCache = new Map();
+        notesEl.innerHTML = '<div class="empty"><b>Acil işaretli not yok.</b><br>Herhangi bir sekmedeki notun bayrak düğmesiyle ya da <b>⋯</b> menüsünden işaretle; burada toplanır. Buraya yeni not eklenmez, notlar kendi sekmelerinde kalır.</div>';
+        if (tip) notesEl.prepend(tip);
+        return;
+      }
+      const next = new Map(), card = themeCard();
+      const els = list.map(([n, t]) => cardFor(n, t, true, next, card));
+      cardCache = next;
+      setNoteList(tip ? [tip, ...els] : els);
+      return;
+    }
+    // çöp kutusu
+    title.value = 'Çöp kutusu'; fitTitle();
+    $('pSwatch').style.background = 'var(--muted)';
+    const items = trashList();
+    $('pCount').textContent = items.length ? items.length + ' not' : '';
+    cardCache = new Map();
+    const head = document.createElement('div'); head.className = 'trash-head';
+    head.innerHTML = '<span>Silinen notlar ' + TRASH_DAYS + ' gün burada kalır, sonra tamamen silinir.' + (isCompany() ? ' Ekipte herkes görür ve geri getirebilir.' : '') + '</span>';
+    if (items.length) { const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = 'Boşalt'; b.onclick = emptyTrash; head.appendChild(b); }
+    const els = [head];
+    if (!items.length) {
+      const e = document.createElement('div'); e.className = 'empty'; e.innerHTML = '<b>Çöp kutusu boş.</b><br>Sildiğin notlar burada görünür.';
+      els.push(e);
+    }
+    for (const e of items) {
+      const row = document.createElement('div'); row.className = 'titem';
+      const txt = document.createElement('div'); txt.className = 'tt';
+      txt.textContent = e.text.trim() || (e.images && e.images.length ? `(${e.images.length} resim)` : '(boş)');
+      const meta = document.createElement('div'); meta.className = 'tm';
+      const left = Math.max(1, Math.ceil((e.at + TRASH_DAYS * 864e5 - Date.now()) / 864e5));
+      meta.textContent = [e.tabName || 'Sekme', (e.delBy ? e.delBy + ' sildi · ' : '') + agoDays(e.at), left + ' gün sonra tamamen silinir'].join(' · ');
+      const acts = document.createElement('div'); acts.className = 'ta';
+      const back = document.createElement('button'); back.className = 'btn primary'; back.type = 'button'; back.textContent = 'Geri getir';
+      back.onclick = () => restoreTrash(e);
+      const del = document.createElement('button'); del.className = 'icon-btn'; del.type = 'button'; del.innerHTML = Icons.svg('trash');
+      del.title = 'Kalıcı olarak sil'; del.setAttribute('aria-label', 'Kalıcı olarak sil');
+      del.onclick = () => purgeTrashEntry(e);
+      acts.append(back, del);
+      row.append(txt, meta, acts);
+      els.push(row);
+    }
+    notesEl.replaceChildren(...els);
   }
 
   // notun sonuna yeni boş madde ekle, içine yazmaya başla
@@ -1417,10 +1568,14 @@
   function deleteTab(tab) {
     const idx = state.tabs.indexOf(tab), wasActive = state.active === tab.id;
     state.tabs = state.tabs.filter(t => t !== tab);
+    const trashed = tab.notes.filter(hasContent);
+    addToTrash(trashed, tab);   // sekmedeki notlar da çöp kutusuna
     if (wasActive) state.active = state.tabs[0] ? state.tabs[0].id : null;
     save(); renderTabs();
     if (panelOpen && view === 'notes') renderPanel();
     toast(`“${tab.name}” silindi`, 'Geri al', () => {
+      const ids = new Set(trashed.map(n => n.id));
+      state.trash = (state.trash || []).filter(e => !ids.has(e.id));
       state.tabs.splice(Math.min(idx, state.tabs.length), 0, tab);
       if (wasActive) state.active = tab.id;
       save(); renderTabs();
@@ -2066,6 +2221,7 @@
       return tab;
     });
     if (d.active !== undefined && !BOARD) target.active = d.active;   // panoda gösterilen sekme panelinkine göre değişmez
+    if (d.trash !== undefined) target.trash = Array.isArray(d.trash) ? d.trash : [];
     if (d.rev !== undefined) target.rev = d.rev;   // ana süreçte yapılan değişikliklerden haberdarız
     if (d.ver !== undefined) target.ver = d.ver;   // şirket verisinin hangi sürümünü gördük
   }

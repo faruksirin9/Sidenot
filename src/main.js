@@ -201,7 +201,10 @@ function start() {
 
   function loadData() {
     const d = readJSON(notesFile(), null);
-    return d && Array.isArray(d.tabs) ? d : seedData();
+    if (!d || !Array.isArray(d.tabs)) return seedData();
+    // çöp kutusunda 30 günü dolanlar tamamen silinir
+    if (Array.isArray(d.trash)) { const cut = Date.now() - 30 * 864e5; d.trash = d.trash.filter(e => e && typeof e === 'object' && e.id && Number(e.at) > cut); }
+    return d;
   }
 
   let backupDay = null;
@@ -831,12 +834,17 @@ function start() {
 
   // Pano penceresi panelin kendisidir (dock.html?board=1). Kişisel notlarda bütün hâlini değil,
   // yalnızca kendisinde değişenleri gönderir: panelin o an yaptığı başka bir değişikliği ezmesin.
-  const SYNC_KEYS = new Set(['text', 'pinned', 't', 'done', 'col', 'ord', 'size', 'font', 'bg', 'ink', 'images', 'remind']);
+  const SYNC_KEYS = new Set(['text', 'pinned', 't', 'done', 'col', 'ord', 'size', 'font', 'bg', 'ink', 'images', 'remind', 'urgent', 'who', 'due']);
   function syncNote(src) {
     const n = { id: String(src.id) };
     for (const [k, v] of Object.entries(src)) if (SYNC_KEYS.has(k)) n[k] = v;
     if (typeof n.text !== 'string') n.text = '';
     return n;
+  }
+  // çöp kutusu (kişisel): silinen not 30 gün data.trash'te durur
+  function toTrash(d, note, tab) {
+    d.trash = (Array.isArray(d.trash) ? d.trash : []).filter(e => e && e.id !== note.id);
+    d.trash.unshift({ ...note, tab: tab.id, tabName: tab.name, at: Date.now() });
   }
   function applyBoardSync(d, ops) {
     for (const op of ops) {
@@ -854,7 +862,12 @@ function start() {
         continue;
       }
       if (!cur) continue;
-      if (op.del) { cur.t.notes.splice(cur.i, 1); continue; }
+      if (op.del) {
+        const [gone] = cur.t.notes.splice(cur.i, 1);
+        // içi dolu not çöp kutusuna (boş bırakılan yeni kart değil)
+        if (gone && (String(gone.text || '').trim() || (gone.images || []).length)) toTrash(d, gone, cur.t);
+        continue;
+      }
       const n = cur.t.notes[cur.i];
       if (op.set && typeof op.set === 'object') for (const [k, v] of Object.entries(op.set)) if (SYNC_KEYS.has(k)) n[k] = v;
       if (Array.isArray(op.unset)) for (const k of op.unset) if (SYNC_KEYS.has(k)) delete n[k];
@@ -1165,7 +1178,8 @@ function start() {
     try {
       const dir = teamImagesDir();
       if (!fs.existsSync(dir)) return;
-      const used = new Set(company.uiState().tabs.flatMap(t => t.notes.flatMap(n => n.images || [])));
+      const ui = company.uiState();
+      const used = new Set(ui.tabs.flatMap(t => t.notes.flatMap(n => n.images || [])).concat((ui.trash || []).flatMap(e => e.images || [])));
       (settings.refs || []).forEach(r => { const m = /^kref:\/\/img\/(.+)$/.exec(r.src || ''); if (m) used.add(decodeURIComponent(m[1])); });
       teamUploads.forEach(n => used.add(n));
       const old = Date.now() - 14 * 86400e3;
