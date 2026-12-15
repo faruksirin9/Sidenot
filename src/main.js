@@ -718,19 +718,34 @@ function start() {
     raiseDock();
     toDock('dock:reveal', { space, id });
   }
-  function notifyReminder(x) {
-    let shown = false;
+  // Windows bildirimi; tıklanınca onClick
+  function popNotify(title, body, onClick) {
     try {
       if (Notification && (!Notification.isSupported || Notification.isSupported())) {
-        const n = new Notification({ title: '⏰ ' + x.title, body: (x.tab ? x.tab + ' · ' : '') + 'Hatırlatıcı', icon: path.join(ASSETS, 'icon.png') });
+        const n = new Notification({ title, body, icon: path.join(ASSETS, 'icon.png') });
         reminderPops.add(n);
-        n.on('click', () => { reminderPops.delete(n); revealNote(x.space, x.id); });
+        n.on('click', () => { reminderPops.delete(n); if (onClick) onClick(); });
         n.on('close', () => reminderPops.delete(n));
         n.show();
-        shown = true;
+        return true;
       }
     } catch (e) { console.error('Bildirim gösterilemedi:', e); }
+    return false;
+  }
+  function notifyReminder(x) {
+    const shown = popNotify('⏰ ' + x.title, (x.tab ? x.tab + ' · ' : '') + 'Hatırlatıcı', () => revealNote(x.space, x.id));
     dockToast('⏰ Hatırlatıcı: ' + x.title + (shown ? '' : ' (' + (x.tab || 'not') + ')'));
+  }
+  // ekipten gelen: @bahsetme ya da ekrana gönderilen not
+  function handleInbox(m) {
+    if (!m || typeof m.note !== 'string') return;
+    const f = findTeamNote(m.note);
+    const from = String(m.from || 'Biri').slice(0, 40);
+    const title = m.type === 'sticky' ? `📌 ${from} sana bir not gönderdi` : `@ ${from} senden bahsetti`;
+    const body = (f ? firstLine(f.note.text) : (m.preview || 'Ekip notu')) + (f ? ' · ' + f.tab.name : '');
+    if (m.type === 'sticky' && !settings.gameMode) openSticky(m.note, null, 'company');   // oyun modunda ekrana açılmaz
+    popNotify(title, body, () => revealNote('company', m.note));
+    dockToast(title + ': ' + body);
   }
   function checkReminders() {
     const now = Date.now(), due = [];
@@ -848,6 +863,11 @@ function start() {
   }
   function applyBoardSync(d, ops) {
     for (const op of ops) {
+      if (Array.isArray(op.templates)) {   // şablonlar (kişisel)
+        d.templates = op.templates.filter(t => t && typeof t.id === 'string' && typeof t.text === 'string').slice(0, 200)
+          .map(t => ({ id: t.id, name: String(t.name || 'Şablon').slice(0, 40), text: t.text.slice(0, 20000), ...['font', 'bg', 'ink'].reduce((o, k) => (typeof t[k] === 'string' ? { ...o, [k]: t[k] } : o), {}) }));
+        continue;
+      }
       if (!op.id && typeof op.tab === 'string') {   // sekme adı / rengi
         const t = d.tabs.find(x => x.id === op.tab);
         if (t) { if (typeof op.name === 'string' && op.name.trim()) t.name = op.name.slice(0, 40); if (typeof op.color === 'string') t.color = op.color.slice(0, 16); }
@@ -888,7 +908,7 @@ function start() {
   });
   ipcMain.on('board:sync', (e, ops) => {
     const w = boardOf(e); if (!w || w.space !== 'personal' || !Array.isArray(ops)) return;
-    ops = ops.filter(o => o && typeof o === 'object' && (typeof o.id === 'string' ? o.id.length <= 64 : typeof o.tab === 'string')).slice(0, 2000);
+    ops = ops.filter(o => o && typeof o === 'object' && (typeof o.id === 'string' ? o.id.length <= 64 : typeof o.tab === 'string' || Array.isArray(o.templates))).slice(0, 2000);
     if (!ops.length) return;
     try { mainChange(d => applyBoardSync(d, ops)); }
     catch (err) { console.error('Pano değişikliği uygulanamadı:', err); return; }
@@ -1098,6 +1118,7 @@ function start() {
     if (st === 'online') { retryTeamUploads(); fetchTeamImages(company.uiState()); cleanupTeamImages(); }
   });
   company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); });
+  company.on('inbox', m => handleInbox(m));
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
 
@@ -1264,6 +1285,13 @@ function start() {
     return r;
   });
   ipcMain.on('company:unlock', (e, id) => { const w = boardOf(e); if (w) w.teamLocks.delete(id); company.unlock(id); });
+  ipcMain.handle('company:sendSticky', (e, uid, noteId) => {
+    if (typeof uid !== 'string' || typeof noteId !== 'string') return false;
+    const f = findTeamNote(noteId);
+    return company.sendInbox(uid, { type: 'sticky', note: noteId, preview: f ? firstLine(f.note.text) : '' });
+  });
+  ipcMain.handle('company:history', safe(async id => company.history(id)));
+  ipcMain.on('company:historyMark', (e, id) => { if (typeof id === 'string') company.markHistory(id); });
   ipcMain.handle('company:members', safe(async () => company.members()));
   ipcMain.handle('company:addMember', safe(async email => company.addMember(email)));
   ipcMain.handle('company:removeMember', safe(async key => company.removeMember(key)));

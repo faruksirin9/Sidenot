@@ -56,6 +56,7 @@
         <span class="net" id="bNet"></span>
         <span class="fill"></span>
         <label class="find" id="bFind" title="Kartlarda ara (Ctrl+F)"><span data-icon="search"></span><input id="bFindInput" placeholder="Kartlarda ara" spellcheck="false" aria-label="Kartlarda ara"><button id="bFindClear" type="button" title="Aramayı temizle" aria-label="Aramayı temizle" data-icon="x"></button></label>
+        <button class="tool" id="bTpl" type="button" title="Şablondan yeni kart" aria-label="Şablondan yeni kart" aria-haspopup="menu" data-icon="template"></button>
         <button class="tool" id="bAdd" type="button" title="Yeni kart (Ctrl+N)" aria-label="Yeni kart" data-icon="plus"></button>
       </div>
       <div class="tagbar" id="bTags" role="toolbar" aria-label="Etikete göre süz"></div>
@@ -79,6 +80,7 @@
       <div class="composer" id="pTools">
         <textarea id="composer" rows="1" placeholder="Bir şey yaz…" spellcheck="false" aria-label="Yeni not"></textarea>
         <button class="icon-btn" id="newTask" title="Yapılacak listesi başlat" aria-label="Yapılacak listesi başlat" data-icon="list"></button>
+        <button class="icon-btn" id="newTpl" title="Şablondan yeni not" aria-label="Şablondan yeni not" aria-haspopup="menu" data-icon="template"></button>
         <button class="icon-btn" id="newImage" title="Panodaki resmi ekle (ya da resmi buraya sürükle)" aria-label="Panodaki resmi ekle" data-icon="image"></button>
       </div>
       <div class="notes" id="notes"></div>
@@ -104,6 +106,7 @@
 </div>
 <div class="menu hit" id="moreMenu"></div>
 <div class="menu hit" id="bTabMenu" role="menu"></div>
+<div class="menu hit tpl-menu" id="tplMenu" role="menu"></div>
 <div class="menu hit" id="noteMenu"></div>
 <div class="menu hit font-menu" id="fontMenu" role="dialog" aria-label="Yazı tipi seç"></div>
 <div class="menu hit color-menu" id="colorMenu" role="dialog" aria-label="Renk seç"></div>

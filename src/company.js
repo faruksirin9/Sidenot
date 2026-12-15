@@ -98,6 +98,32 @@ const EXTRA = {
 };
 const extraKeys = n => { const o = {}; for (const [k, f] of Object.entries(EXTRA)) o[k] = f(n && n[k]); return o; };
 const extraOf = n => { const o = {}; for (const [k, f] of Object.entries(EXTRA)) { const v = f(n && n[k]); if (v !== null) o[k] = v; } return o; };
+// şablon: hazır maddeli not (ekipte ortak)
+const tplEntry = e => ({ id: String(e.id), name: String(e.name || 'Şablon').slice(0, 40), text: String(e.text || '').slice(0, 20000), ...styleOf(e) });
+// @bahsetme: ekip listesindeki ad (tamamı ya da tek ise ilk kelimesi) "@" ile yazılmışsa
+const normName = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').trim();
+function mentionsIn(text, roster) {
+  const t = normName(text);
+  if (t.indexOf('@') < 0) return [];
+  const firsts = {};
+  for (const m of roster) { const f = normName(m.name).split(/\s+/)[0]; if (f) firsts[f] = (firsts[f] || 0) + 1; }
+  const hit = name => {
+    if (!name) return false;
+    let i = -1;
+    while ((i = t.indexOf('@' + name, i + 1)) >= 0) {
+      const before = i ? t[i - 1] : ' ', after = t[i + 1 + name.length] || ' ';
+      if (/[\s(\[{,;:!?]/.test(before) && !/[\p{L}\p{N}_]/u.test(after)) return true;
+    }
+    return false;
+  };
+  const out = [];
+  for (const m of roster) {
+    const full = normName(m.name), first = full.split(/\s+/)[0];
+    if (hit(full) || (first && firsts[first] === 1 && hit(first))) out.push(m.uid);
+  }
+  return out;
+}
+const firstLineOf = t => (String(t || '').split('\n').map(l => l.replace(/^\s*\[[ xX]\]\s?/, '').trim()).find(Boolean) || 'Not').slice(0, 80);
 // çöp kutusu: silinen not 30 gün herkesin geri getirebileceği yerde durur
 const TRASH_DAYS = 30;
 const trashEntry = e => ({
@@ -131,6 +157,9 @@ class CompanySync extends EventEmitter {
     this.deniedRetryMs = deniedRetryMs;
     this.presenceEvery = presenceEveryMs; this.presenceTtl = presenceTtlMs;
     this.presenceSeen = {};   // "uid:at" → yerelde ilk görüldüğü an (bilgisayar saatleri farklı olabilir)
+    this.inboxSeen = new Set();   // işlenen gelen kutusu mesajları
+    this.mentionQ = new Map();    // not id → { before, timer }: yazma bitince bahsedilenlere haber ver
+    this.histAt = new Map();      // not id → son geçmiş kaydı (çok sık kaydedilmesin)
     this.presenceT = null; this.presenceTick = null; this.lastPresenceSig = '';
     this.store = store;
     this.fetch = fetchImpl || ((...a) => fetch(...a));
@@ -309,6 +338,95 @@ class CompanySync extends EventEmitter {
   // Resimler panonun dışında, ayrı bir yolda durur (teams/{kod}_img): canlı akış onları taşımasın,
   // her açılışta hepsi inmesin. Her kişi bir resmi yalnızca bir kez indirir (yerelde saklanır).
   canImages() { return !!(this.cfg && this.keyMode() && this.auth); }
+  // ---------- ekip listesi, gelen kutusu (@bahsetme, ekrana yapışkan not), geçmiş ----------
+  // roster/{uid} = { name, seen }: ekipte kimler var (çevrimiçi olmasalar da)
+  joinRoster() {
+    if (!this.auth || !this.auth.uid) return;
+    this.rest('PUT', `roster/${this.auth.uid}`, { name: this.auth.name || 'Biri', seen: { '.sv': 'timestamp' } }).catch(() => {});
+  }
+  roster() {
+    const r = this.mirror.roster || {}, out = [], me = this.auth && this.auth.uid;
+    for (const [uid, m] of Object.entries(r)) if (m && typeof m === 'object') out.push({ uid, name: String(m.name || 'Biri').slice(0, 40), me: uid === me });
+    if (me && !out.some(x => x.me)) out.push({ uid: me, name: this.auth.name || 'Ben', me: true });
+    return out.sort((a, b) => (b.me - a.me) || a.name.localeCompare(b.name, 'tr'));
+  }
+  // inbox/{uid}/{id} = { type: 'mention' | 'sticky', note, preview, from, fromUid, at }
+  sendInbox(uid, msg) {
+    if (!this.auth || !uid || uid === this.auth.uid) return false;
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    const path = `inbox/${uid}/${id}`;
+    const v = { ...msg, from: this.auth.name || 'Biri', fromUid: this.auth.uid, at: Date.now() };
+    this.pending[path] = v;   // çevrimdışıysa bağlanınca gider
+    this.saveCacheSoon();
+    this.flushSoon(100);
+    return true;
+  }
+  checkInbox() {
+    if (!this.auth) return;
+    const box = ((this.mirror.inbox || {})[this.auth.uid]) || {};
+    for (const [id, m] of Object.entries(box)) {
+      if (!m || typeof m !== 'object' || this.inboxSeen.has(id)) continue;
+      this.inboxSeen.add(id);
+      if (!(Number(m.at) < Date.now() - 7 * 864e5)) this.emit('inbox', { id, ...m });   // bir haftadan eskiyse sessizce at
+      this.pending[`inbox/${this.auth.uid}/${id}`] = null;
+      this.flushSoon(300);
+    }
+  }
+  queueMentions(noteId, before) {
+    const q = this.mentionQ.get(noteId) || { before };
+    clearTimeout(q.timer);
+    q.timer = setTimeout(() => this.flushMentions(noteId), 4000);   // yazma bitsin ("@Al" yazarken Ali'ye gitmesin)
+    this.mentionQ.set(noteId, q);
+  }
+  flushMentions(noteId) {
+    const q = this.mentionQ.get(noteId);
+    this.mentionQ.delete(noteId);
+    if (q) clearTimeout(q.timer);
+    const n = ((this.mirror.board || {}).notes || {})[noteId];
+    if (!q || !n || !this.auth) return;
+    const roster = this.roster(), old = mentionsIn(q.before, roster);
+    for (const uid of mentionsIn(n.text, roster)) {
+      if (uid !== this.auth.uid && !old.includes(uid)) this.sendInbox(uid, { type: 'mention', note: noteId, preview: firstLineOf(n.text) });
+    }
+  }
+  // ekip notu geçmişi: teams/{kod}_hist/{not}/{kayıt} = { text, by, at } (canlı akışta değil, açınca okunur)
+  histUrl(sub, tok) {
+    const root = this.keyMode() ? `teams/${this.cfg.team}_hist` : 'team_hist';
+    return `${this.cfg.databaseURL}/${root}/${sub}.json${tok ? '?auth=' + encodeURIComponent(tok) : ''}`;
+  }
+  async histRest(method, sub, body) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const tok = await this.token();
+      const res = await this.fetch(this.histUrl(sub, tok), { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      if (res.status === 401 && attempt === 0) { this.auth.expiresAt = 0; continue; }
+      const text = await res.text();
+      let json = null; try { json = text ? JSON.parse(text) : null; } catch {}
+      return { ok: res.ok, json };
+    }
+    return { ok: false };
+  }
+  // önceki hâli sakla: 10 dakikada bir (aynı kişi yazıyorsa) ya da başkasının yazdığının üstüne yazılırken
+  snapshot(noteId, prev, now) {
+    if (!this.auth || typeof prev.text !== 'string' || !prev.text.trim()) return;
+    const last = this.histAt.get(noteId) || 0;
+    const other = prev.byUid && prev.byUid !== this.auth.uid;
+    if (!other && now - last < 10 * 60e3) return;
+    this.histAt.set(noteId, now);
+    const key = now.toString(36) + Math.random().toString(36).slice(2, 6);
+    this.histRest('PUT', `${noteId}/${key}`, { text: prev.text, by: String(prev.by || ''), at: Number(prev.t) || now }).catch(() => {});
+  }
+  markHistory(noteId) { this.histAt.delete(noteId); }   // geri dönmeden önce: şimdiki hâl de kaydedilsin
+  async history(noteId) {
+    if (!this.auth || !/^[\w-]{1,64}$/.test(String(noteId))) return { error: 'Geçmiş okunamadı' };
+    const r = await this.histRest('GET', noteId);
+    if (!r.ok) return { error: 'Geçmiş okunamadı (bağlantı yok olabilir)' };
+    const list = Object.entries(r.json || {}).filter(([, v]) => v && typeof v.text === 'string')
+      .map(([id, v]) => ({ id, text: v.text, by: String(v.by || ''), at: Number(v.at) || 0 })).sort((a, b) => b.at - a.at);
+    // en fazla 30 kayıt tutulur
+    for (const old of list.slice(30)) this.histRest('DELETE', `${noteId}/${old.id}`).catch(() => {});
+    return { list: list.slice(0, 30) };
+  }
+
   imageUrl(name, tok) {
     const q = tok ? '?auth=' + encodeURIComponent(tok) : '';
     return `${this.cfg.databaseURL}/teams/${this.cfg.team}_img/${String(name).replace(/\./g, ',')}.json${q}`;
@@ -357,6 +475,7 @@ class CompanySync extends EventEmitter {
 
   // ---------- canlı akış ----------
   stop() {
+    for (const id of [...this.mentionQ.keys()]) this.flushMentions(id);   // kapanırken bekleyen bahsetmeler gitsin
     this.stopPresence();
     this.gen++;
     if (this.stream) { try { this.stream.abort(); } catch {} this.stream = null; }
@@ -487,6 +606,7 @@ class CompanySync extends EventEmitter {
     }
     // henüz gönderilmemiş yerel değişiklikleri sunucudan gelen verinin üstüne tekrar uygula
     for (const [p, v] of Object.entries(this.pending)) this.mirror = CompanySync.setAt(this.mirror, p, clone(v));
+    this.checkInbox();
     // kilitlerin görülme zamanı (yerel saatle; bilgisayar saatleri farklı olabilir).
     // Yalnızca şu an var olan kilitler tutulur: her yenilemede yeni kayıt birikmesin.
     const locks = (this.mirror.locks) || {};
@@ -554,6 +674,7 @@ class CompanySync extends EventEmitter {
   }
   startPresence() {
     this.stopPresence();
+    this.joinRoster();
     if (!this.keyMode()) return;
     this.beat();
     this.presenceT = setInterval(() => this.beat(), this.presenceEvery);
@@ -586,12 +707,14 @@ class CompanySync extends EventEmitter {
     const trash = Object.entries(board.trash || {}).filter(([, e]) => e && typeof e === 'object')
       .map(([id, e]) => trashEntry({ ...e, id })).sort((a, b) => b.at - a.at);
     // yazılmayı bekleyen yerel değişiklikleri de göster (çevrimdışıyken kaybolmuş gibi görünmesin)
-    return { tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: byTab[t.id] || [] })), trash, ver: this.ver };
+    const templates = Object.entries(board.templates || {}).filter(([, e]) => e && typeof e === 'object')
+      .map(([id, e]) => tplEntry({ ...e, id })).sort((a, b) => a.name.localeCompare(b.name, 'tr'));
+    return { tabs: tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: byTab[t.id] || [] })), trash, templates, roster: this.roster(), ver: this.ver };
   }
   // force: arayüz istedi (pencere yeniden yüklendi vb.), değişmemiş olsa da gönder
   emitData(force) {
     const ui = this.uiState();
-    const sig = JSON.stringify([ui.tabs, ui.trash]);
+    const sig = JSON.stringify([ui.tabs, ui.trash, ui.templates, ui.roster]);
     if (!force && sig === this.lastDataSig) {   // pano aynı: yalnızca kilit / çevrimiçi değişmiş olabilir
       this.emitLocks();
       this.emitPresence();
@@ -601,8 +724,9 @@ class CompanySync extends EventEmitter {
     this.ver++;
     ui.ver = this.ver;
     // taban: arayüzün bu sürümde bildiği hal (değişiklik tespiti buna göre yapılır)
-    this.base = { tabs: {}, notes: {}, trash: {} };
+    this.base = { tabs: {}, notes: {}, trash: {}, templates: {} };
     for (const e of ui.trash || []) this.base.trash[e.id] = JSON.stringify(e);
+    for (const e of ui.templates || []) this.base.templates[e.id] = JSON.stringify(e);
     ui.tabs.forEach((t, i) => {
       this.base.tabs[t.id] = { name: t.name, color: t.color, order: i };
       this.seen.tabs.add(t.id);
@@ -661,7 +785,12 @@ class CompanySync extends EventEmitter {
         if (styleChanged) STYLE.forEach(k => { upd[p + '/' + k] = want2[k]; });   // null = sil
         if (imagesChanged) upd[p + '/images'] = want2.images;
         if (extraChanged) for (const k of Object.keys(EXTRA)) upd[p + '/' + k] = want2[k];
-        if (textChanged) { upd[p + '/t'] = now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
+        if (textChanged) {
+          upd[p + '/t'] = now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid;
+          const prev = ((this.mirror.board || {}).notes || {})[n.id];
+          if (b2 && prev) this.snapshot(n.id, prev, now);
+          this.queueMentions(n.id, b2 ? b2.text : '');
+        }
         else if (!b2) { upd[p + '/t'] = n.t || now; upd[p + '/by'] = this.auth.name; upd[p + '/byUid'] = this.auth.uid; }
         remember('notes', n.id, want2); this.seen.notes.add(n.id);
       });
@@ -686,6 +815,20 @@ class CompanySync extends EventEmitter {
         }
       }
       for (const id of Object.keys(bt)) if (!cur.has(id)) { upd[`board/trash/${id}`] = null; for (const b of [this.base, ...this.bases.values()]) if (b.trash) delete b.trash[id]; }
+    }
+    if (Array.isArray(ui.templates)) {
+      const bt = base.templates || {}, cur = new Set();
+      for (const raw of ui.templates) {
+        if (!raw || !raw.id) continue;
+        const e = tplEntry(raw); cur.add(e.id);
+        const sig = JSON.stringify(e);
+        if (bt[e.id] !== sig) {
+          const { id, ...rest } = e;
+          upd[`board/templates/${id}`] = rest;
+          for (const b of [this.base, ...this.bases.values()]) (b.templates = b.templates || {})[id] = sig;
+        }
+      }
+      for (const id of Object.keys(bt)) if (!cur.has(id)) { upd[`board/templates/${id}`] = null; for (const b of [this.base, ...this.bases.values()]) if (b.templates) delete b.templates[id]; }
     }
     for (const id of Object.keys(base.tabs)) {
       if (!curTabs.has(id) && this.seen.tabs.has(id)) {

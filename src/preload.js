@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('api', {
   boardSync: ops => ipcRenderer.send('board:sync', ops),
   boardChrome: c => ipcRenderer.send('board:chrome', c),
 
+  // ekip: ekrana yapışkan not, not geçmişi
+  companySendSticky: (uid, noteId) => ipcRenderer.invoke('company:sendSticky', uid, noteId),
+  companyHistory: noteId => ipcRenderer.invoke('company:history', noteId),
+  companyHistoryMark: noteId => ipcRenderer.send('company:historyMark', noteId),
+
   // hatırlatıcı
   setReminder: (space, noteId, at) => ipcRenderer.send('reminder:set', space, noteId, at),
   getReminders: () => ipcRenderer.invoke('reminders:get'),

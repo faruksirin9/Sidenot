@@ -40,3 +40,4 @@
   background:color-mix(in srgb,var(--tag,#9AA6B8) 30%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--tag,#9AA6B8) 55%,transparent)}
 .note-body.ed[data-tags="1"]:not(:focus) span.tag{cursor:pointer}
 .note-body.ed[data-tags="1"]:not(:focus) span.tag:hover{background:color-mix(in srgb,var(--tag,#9AA6B8) 50%,transparent)}
+.note-body.ed span.mention{color:var(--team-text,#2C8F7E);font-weight:650}

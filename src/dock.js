@@ -130,7 +130,7 @@
         tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), moreMenu = $('moreMenu'), noteMenu = $('noteMenu'),
         modalBg = $('modalBg'), modal = $('modal'), composer = $('composer'), searchInput = $('searchInput'),
         fontMenu = $('fontMenu'), colorMenu = $('colorMenu');
-  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu, $('bTabMenu')];
+  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu, $('bTabMenu'), $('tplMenu')];
 
   const tabById = id => state.tabs.find(t => t.id === id);
   let saveT;
@@ -483,7 +483,7 @@
   let cardCache = new Map();
   function cardSig(note, tab, showCat, card) {
     return JSON.stringify([space, showCat ? 1 : 0, tab.id, tab.name, tab.color, note.text, !!note.pinned, !!note.done, note.size,
-      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', remindOf(note), !!note.urgent, card]);
+      note.font || '', note.bg || '', note.ink || '', note.by || '', note.t, note.images || [], lockedBy(note) || '', note.col || '', remindOf(note), !!note.urgent, note.who || '', note.due || 0, isLate(note), card]);
   }
   function cardFor(note, tab, showCat, next, card) {
     const key = space + (showCat ? ':s:' : ':') + note.id;
@@ -653,6 +653,19 @@
     if (s.total) meta.append(` · ${s.done}/${s.total} tamam`);
     // panoda "Yapılıyor" sütunundaysa
     if (!BOARD && note.col === 'doing' && !isComplete(note)) { const d = document.createElement('span'); d.className = 'doing'; d.textContent = 'Yapılıyor'; meta.prepend(d, ' · '); }
+    if (note.who) {
+      const w = document.createElement('span'); w.className = 'who'; w.title = 'Yapan: ' + note.who;
+      const [bg, fg] = avatarColors(note.who);
+      const i = document.createElement('i'); i.textContent = initials(note.who); i.style.background = bg; i.style.color = fg;
+      w.append(i, note.who);
+      meta.prepend(w, ' · ');
+    }
+    if (note.due) {
+      const d = document.createElement('span'); d.className = 'due' + (isLate(note) ? ' late' : '');
+      d.title = 'Son tarih';
+      d.innerHTML = Icons.svg('clock'); d.append(isLate(note) ? 'gecikti · ' + KenarRender.fmtReminder(note.due) : KenarRender.fmtReminder(note.due));
+      meta.append(' · ', d);
+    }
     const rem = remindOf(note);
     if (rem) { const r = document.createElement('span'); r.className = 'rem'; r.title = 'Hatırlatıcı'; r.innerHTML = Icons.svg('bell'); r.append(KenarRender.fmtReminder(rem)); meta.append(' · ', r); }
   }
@@ -730,6 +743,7 @@
       el.appendChild(p);
     }
     if (note.urgent) el.classList.add('urgent');
+    if (isLate(note)) el.classList.add('overdue');
     if (lockedBy(note)) {
       el.classList.add('locked');
       const lk = document.createElement('div'); lk.className = 'lock-badge'; lk.innerHTML = Icons.svg('pencil');
@@ -832,6 +846,12 @@
     }
     const sep = document.createElement('div'); sep.className = 'sep'; noteMenu.appendChild(sep);
     item('flag', note.urgent ? 'Acil işaretini kaldır' : 'Acil olarak işaretle', () => toggleUrgent(note, tab, el));
+    item('user', note.who || note.due ? 'Kişi ve son tarih: ' + [note.who, note.due && KenarRender.fmtReminder(note.due)].filter(Boolean).join(' · ') : 'Kişi ve son tarih…', () => openAssignMenu(note, tab, el, anchor));
+    if (!(BOARD && !isCompany())) item('template', 'Şablon olarak kaydet', () => saveTemplate(note));
+    if (isCompany()) {
+      item('history', 'Geçmiş (eski hâller)…', () => openHistory(note, tab));
+      item('send', 'Ekip arkadaşının ekranına gönder…', () => openSendMenu(note, el, anchor));
+    }
     item('trash', 'Notu sil (çöp kutusuna)', () => deleteNote(note, tab), 'danger');
     const acts = el.querySelector('.note-actions'); if (acts) acts.classList.add('keep');
     const r = anchor.getBoundingClientRect();
@@ -853,6 +873,202 @@
       state.trash = (state.trash || []).filter(e => e.id !== note.id);
       tab.notes.splice(Math.min(idx, tab.notes.length), 0, note); save(); refreshNotes(); renderTabs();
     });
+  }
+
+  // ---------- kişi ve son tarih ----------
+  // who: kim yapıyor (ad), due: son tarih. Geciken (tamamlanmamış) kart kırmızı çerçeveli.
+  const isLate = n => !!(n.due && n.due < Date.now() && !isComplete(n));
+  const myName = () => (isCompany() && company.user ? company.user.name || '' : '');
+  const normName = v => String(v || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').trim();
+  function duePresets(now = Date.now()) {
+    const at = (d, h) => { const x = new Date(d); x.setHours(h, 0, 0, 0); return x.getTime(); };
+    const day = n => { const d = new Date(now); d.setDate(d.getDate() + n); return d; };
+    const out = [];
+    if (now < at(now, 17)) out.push({ label: 'Bugün 18:00', at: at(now, 18) });
+    out.push({ label: 'Yarın 18:00', at: at(day(1), 18) });
+    const fri = (5 - new Date(now).getDay() + 7) % 7 || 7;
+    out.push({ label: 'Cuma 18:00', at: at(day(fri), 18) });
+    const mon = (8 - new Date(now).getDay()) % 7 || 7;
+    out.push({ label: 'Gelecek hafta (Pzt 18:00)', at: at(day(mon), 18) });
+    return out;
+  }
+  function setAssign(note, tab, el, patch, msg) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+    for (const [k, v] of Object.entries(patch)) { if (v === null || v === undefined || v === '') delete note[k]; else note[k] = v; }
+    touch(el); saveNow(); refreshNotes(); renderTabs();
+    if (msg) toast(msg);
+  }
+  function openAssignMenu(note, tab, el, anchor) {
+    hideMenus();
+    noteMenu.innerHTML = '';
+    const item = (icon, label, fn, cls = '') => {
+      const b = document.createElement('button'); b.className = 'item' + (cls ? ' ' + cls : ''); b.type = 'button';
+      if (icon) b.innerHTML = Icons.svg(icon); b.append(label);
+      b.onclick = () => { hideMenus(); fn(); };
+      noteMenu.appendChild(b); return b;
+    };
+    const label = t => { const l = document.createElement('div'); l.className = 'label'; l.textContent = t; noteMenu.appendChild(l); };
+    label(note.who ? 'Kim yapıyor: ' + note.who : 'Kim yapıyor?');
+    const people = isCompany() ? (spaces.company.roster || []) : [];
+    for (const m of people) {
+      const b = item(null, m.me ? m.name + ' (ben)' : m.name, () => setAssign(note, tab, el, { who: m.name }, m.name + ' yapacak'), normName(m.name) === normName(note.who) ? 'on' : '');
+      const [bg, fg] = avatarColors(m.name);
+      const i = document.createElement('i'); i.className = 'av'; i.textContent = initials(m.name); i.style.background = bg; i.style.color = fg;
+      b.prepend(i);
+    }
+    const row = document.createElement('div'); row.className = 'rem-row';
+    const inp = document.createElement('input'); inp.placeholder = people.length ? 'Başka bir ad yaz' : 'Ad yaz'; inp.maxLength = 40; inp.value = people.some(m => normName(m.name) === normName(note.who)) ? '' : (note.who || '');
+    const ok = document.createElement('button'); ok.className = 'btn'; ok.type = 'button'; ok.textContent = 'Ata';
+    const assign = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } hideMenus(); setAssign(note, tab, el, { who: v }, v + ' yapacak'); };
+    ok.onclick = assign; inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); assign(); } });
+    row.append(inp, ok); noteMenu.appendChild(row);
+    if (note.who) item('x', 'Kişiyi kaldır', () => setAssign(note, tab, el, { who: null }, 'Kişi kaldırıldı'), 'danger');
+    const sep = document.createElement('div'); sep.className = 'sep'; noteMenu.appendChild(sep);
+    label(note.due ? 'Son tarih: ' + KenarRender.fmtReminder(note.due) : 'Son tarih');
+    const remind = document.createElement('label'); remind.className = 'rem-check';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
+    remind.append(cb, 'Son tarihte bana hatırlat');
+    const setDue = t => {
+      const rem = cb.checked && t > Date.now();
+      if (rem) { if (window.api && api.setReminder) api.setReminder(space, note.id, t); else note.remind = t; }
+      setAssign(note, tab, el, { due: t }, 'Son tarih: ' + KenarRender.fmtReminder(t) + (rem ? ' · hatırlatıcı kuruldu' : ''));
+    };
+    for (const pr of duePresets()) item('clock', pr.label, () => setDue(pr.at));
+    const row2 = document.createElement('div'); row2.className = 'rem-row';
+    const din = document.createElement('input'); din.type = 'datetime-local'; din.setAttribute('aria-label', 'Son tarih');
+    din.value = KenarRender.toLocalInput(note.due || duePresets()[0].at);
+    const ok2 = document.createElement('button'); ok2.className = 'btn'; ok2.type = 'button'; ok2.textContent = 'Kur';
+    ok2.onclick = () => { const t = KenarRender.fromLocalInput(din.value); if (!t) return; hideMenus(); setDue(t); };
+    row2.append(din, ok2); noteMenu.appendChild(row2);
+    noteMenu.appendChild(remind);
+    if (note.due) item('x', 'Son tarihi kaldır', () => {
+      if (remindOf(note) === note.due) { if (window.api && api.setReminder) api.setReminder(space, note.id, null); else delete note.remind; }
+      setAssign(note, tab, el, { due: null }, 'Son tarih kaldırıldı');
+    }, 'danger');
+    const acts = el && el.querySelector('.note-actions'); if (acts) acts.classList.add('keep');
+    const r = anchor.getBoundingClientRect();
+    place(noteMenu, r.right - 250, r.bottom + 4);
+    if (noteMenu.getBoundingClientRect().bottom > innerHeight - 8) place(noteMenu, r.right - 250, r.top - noteMenu.offsetHeight - 4);
+  }
+
+  // ---------- ekip arkadaşının ekranına gönder ----------
+  function openSendMenu(note, el, anchor) {
+    hideMenus();
+    noteMenu.innerHTML = '';
+    const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Kimin ekranına açılsın?'; noteMenu.appendChild(lb);
+    const online = new Set((presence || []).map(p => p.uid));
+    const others = (spaces.company.roster || []).filter(m => !m.me).sort((a, b) => online.has(b.uid) - online.has(a.uid) || a.name.localeCompare(b.name, 'tr'));
+    if (!others.length) {
+      const e = document.createElement('div'); e.className = 'label'; e.style.fontWeight = '400';
+      e.textContent = 'Ekipte henüz başka kimse görünmüyor. Arkadaşın Sidenote\'u açıp ekibe bağlanınca burada çıkar.';
+      noteMenu.appendChild(e);
+    }
+    for (const m of others) {
+      const b = document.createElement('button'); b.className = 'item'; b.type = 'button';
+      const [bg, fg] = avatarColors(m.name);
+      const i = document.createElement('i'); i.className = 'av'; i.textContent = initials(m.name); i.style.background = bg; i.style.color = fg;
+      b.append(i, m.name + (online.has(m.uid) ? '' : ' · çevrimdışı'));
+      b.onclick = async () => {
+        hideMenus();
+        saveNow();
+        const ok = window.api && api.companySendSticky ? await api.companySendSticky(m.uid, note.id) : (window.__sent = [m.uid, note.id], true);
+        toast(ok ? (online.has(m.uid) ? m.name + '\'nin ekranında açılıyor' : m.name + ' bağlanınca ekranında açılacak') : 'Gönderilemedi');
+      };
+      noteMenu.appendChild(b);
+    }
+    const acts = el && el.querySelector('.note-actions'); if (acts) acts.classList.add('keep');
+    const r = anchor.getBoundingClientRect();
+    place(noteMenu, r.right - 230, r.bottom + 4);
+    if (noteMenu.getBoundingClientRect().bottom > innerHeight - 8) place(noteMenu, r.right - 230, r.top - noteMenu.offsetHeight - 4);
+  }
+
+  // ---------- ekip notu geçmişi ----------
+  async function openHistory(note, tab) {
+    modal.innerHTML = '<h3>Notun geçmişi</h3><p class="hist-wait">Yükleniyor…</p>';
+    showModal();
+    const r = window.api && api.companyHistory ? await api.companyHistory(note.id) : { list: window.__hist || [] };
+    if (!modalBg.classList.contains('show')) return;
+    modal.innerHTML = '<h3>Notun geçmişi</h3>';
+    const box = document.createElement('div'); box.className = 'hist';
+    if (!r || r.error) { const p = document.createElement('p'); p.textContent = (r && r.error) || 'Geçmiş okunamadı'; box.appendChild(p); }
+    const versions = [{ text: note.text, by: note.by || '', at: note.t || 0, now: true }, ...((r && r.list) || [])];
+    if (versions.length === 1) { const p = document.createElement('p'); p.className = 'hint'; p.textContent = 'Henüz eski hâl yok. Not değiştikçe önceki hâller burada birikir (en fazla 30).'; box.appendChild(p); }
+    for (const v of versions) {
+      const it = document.createElement('div'); it.className = 'hv' + (v.now ? ' now' : '');
+      const h = document.createElement('div'); h.className = 'hh';
+      h.textContent = (v.now ? 'Şimdiki hâli' : (v.by || 'Biri')) + (v.at ? ' · ' + fmt(v.at) : '') + (v.now && v.by ? ' · son yazan ' + v.by : '');
+      const t = document.createElement('div'); t.className = 'ht'; t.textContent = v.text;
+      it.append(h, t);
+      if (!v.now && v.text !== note.text) {
+        const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.textContent = 'Bu hâle döndür';
+        b.onclick = () => {
+          if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
+          const before = note.text;
+          if (api.companyHistoryMark) api.companyHistoryMark(note.id);   // şimdiki hâl de geçmişe yazılsın
+          note.text = v.text; note.t = Date.now();
+          saveNow(); closeModal(); refreshNotes(); renderTabs();
+          toast('Not eski hâline döndü', 'Geri al', () => { note.text = before; note.t = Date.now(); saveNow(); refreshNotes(); });
+        };
+        it.appendChild(b);
+      }
+      box.appendChild(it);
+    }
+    const row = document.createElement('div'); row.className = 'row';
+    const x = document.createElement('button'); x.className = 'btn'; x.type = 'button'; x.textContent = 'Kapat'; x.onclick = closeModal;
+    row.appendChild(x);
+    modal.append(box, row);
+  }
+
+  // ---------- şablonlar ----------
+  const BUILTIN_TEMPLATES = [
+    { id: 'b-build', name: 'Build kontrol listesi', text: 'Build kontrol listesi\n[ ] Sürüm numarası güncellendi\n[ ] Shader derlemesi temiz\n[ ] Shipping paketi alındı\n[ ] Kurulum temiz bilgisayarda denendi\n[ ] Değişiklik notları yazıldı', builtin: true },
+    { id: 'b-release', name: 'Sürüm çıkışı', text: 'Sürüm çıkışı\n[ ] Build yüklendi\n[ ] Mağaza sayfası güncellendi\n[ ] Discord duyurusu hazır\n[ ] Hata bildirme kanalı açık\n[ ] Geri dönüş planı hazır', builtin: true },
+    { id: 'b-bug', name: 'Hata kaydı', text: 'Hata: \nNasıl oluyor: \n[ ] Tekrarlandı\n[ ] Düzeltildi\n[ ] Test edildi #bug', builtin: true }
+  ];
+  const templatesOf = () => [...(state.templates || []), ...BUILTIN_TEMPLATES];
+  function saveTemplate(note) {
+    askName('Şablon olarak kaydet', KenarRender && note.text.split('\n')[0].replace(/^\s*\[[ xX]\]\s?/, '').slice(0, 24) || 'Şablon', name => {
+      const st = {}; for (const k of ['font', 'bg', 'ink']) if (note[k]) st[k] = note[k];
+      state.templates = [...(state.templates || []), { id: uid(), name: name.slice(0, 40), text: note.text, ...st }];
+      saveNow();
+      toast(`“${name}” şablonu kaydedildi${isCompany() ? ' · ekipte herkes kullanabilir' : ''}`);
+    });
+    const inp = modal.querySelector('input'); if (inp) { inp.placeholder = 'Şablon adı'; inp.maxLength = 40; }
+  }
+  function useTemplate(t) {
+    const tab = tabById(BOARD ? boardTab : state.active);
+    if (!tab) { toast('Önce bir sekme seç'); return; }
+    if (isCompany() && !companyReady()) return;
+    const st = {}; for (const k of ['font', 'bg', 'ink']) if (t[k]) st[k] = t[k];
+    if (BOARD) {
+      bClearFilter(true);
+      const ord = tab.notes.filter(n => colKey(n) === 'todo' && ordIn(n, 'todo')).reduce((m, n) => Math.max(m, n.ord), 0) + 1;
+      addNote(tab, t.text, true, st, { ord });
+    } else addNote(tab, t.text, true, st);
+  }
+  function openTemplateMenu(anchor) {
+    const m = $('tplMenu');
+    if (m.classList.contains('show')) { hideMenus(); return; }
+    hideMenus();
+    m.innerHTML = '';
+    const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Şablondan yeni not'; m.appendChild(lb);
+    const own = state.templates || [];
+    for (const t of templatesOf()) {
+      const b = document.createElement('div'); b.className = 'item tpl';
+      b.innerHTML = Icons.svg('template'); b.append(t.name);
+      b.onclick = () => { hideMenus(); useTemplate(t); };
+      if (!t.builtin) {
+        const x = document.createElement('button'); x.className = 'mini'; x.type = 'button'; x.title = 'Şablonu sil'; x.setAttribute('aria-label', 'Şablonu sil'); x.innerHTML = Icons.svg('x');
+        x.onclick = e => { e.stopPropagation(); hideMenus(); confirmBox(`“${t.name}” şablonu silinsin mi?`, () => { state.templates = own.filter(o => o.id !== t.id); saveNow(); }, { title: 'Şablonu sil' }); };
+        b.appendChild(x);
+      }
+      m.appendChild(b);
+    }
+    const hint = document.createElement('div'); hint.className = 'label hint';
+    hint.textContent = 'Kendi şablonun için: bir notun ⋯ menüsü › Şablon olarak kaydet';
+    m.appendChild(hint);
+    const r = anchor.getBoundingClientRect();
+    place(m, r.right - 240, r.bottom + 4);
   }
 
   // ---------- acil ----------
@@ -2186,7 +2402,7 @@
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   });
   document.addEventListener('mousedown', e => {
-    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('#bTabPick') && !e.target.closest('.note-actions')
+    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('#bTabPick') && !e.target.closest('#newTpl') && !e.target.closest('#bTpl') && !e.target.closest('.note-actions')
         && !e.target.closest('.style-bar') && !e.target.closest('[data-fontpick]')) hideMenus();
   });
 
@@ -2222,6 +2438,8 @@
     });
     if (d.active !== undefined && !BOARD) target.active = d.active;   // panoda gösterilen sekme panelinkine göre değişmez
     if (d.trash !== undefined) target.trash = Array.isArray(d.trash) ? d.trash : [];
+    if (d.templates !== undefined) target.templates = Array.isArray(d.templates) ? d.templates : [];
+    if (Array.isArray(d.roster)) target.roster = d.roster;
     if (d.rev !== undefined) target.rev = d.rev;   // ana süreçte yapılan değişikliklerden haberdarız
     if (d.ver !== undefined) target.ver = d.ver;   // şirket verisinin hangi sürümünü gördük
   }
@@ -2229,7 +2447,7 @@
     if (!d || !Array.isArray(d.tabs)) return;
     if (BOARD) boardSync();
     mergeState(d, spaces.personal);
-    if (BOARD) boardSynced = JSON.stringify(spaces.personal.tabs);
+    if (BOARD) { boardSynced = JSON.stringify(spaces.personal.tabs); boardTplSynced = JSON.stringify(spaces.personal.templates || []); }
     if (space !== 'personal') return;
     renderTabsIfChanged();
     if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
@@ -2302,8 +2520,8 @@
   const ordIn = (n, key) => hasOrd(n) && (COLV(n.col) || 'todo') === key;
   const lowTr = s => String(s || '').toLocaleLowerCase('tr');
   const bSeen = new Map(); let bRankTop = 0;
-  const bFilter = { q: '', tags: new Set() };
-  let boardSynced = null, bCols = null, bPressing = null, bDrag = null, bQueued = false, bRefreshT = null, bTagSig = '';
+  const bFilter = { q: '', tags: new Set(), mine: false };
+  let boardSynced = null, boardTplSynced = null, bCols = null, bPressing = null, bDrag = null, bQueued = false, bRefreshT = null, bTagSig = '';
 
   function boardRefreshSoon() {
     clearTimeout(bRefreshT);
@@ -2387,7 +2605,7 @@
     const next = new Map(), card = themeCard();
     const groups = { todo: [], doing: [], done: [] };
     for (const n of tab.notes) groups[colKey(n)].push(n);
-    const filtering = !!(bFilter.q || bFilter.tags.size);
+    const filtering = !!(bFilter.q || bFilter.tags.size || bFilter.mine);
     for (const c of BCOLS) {
       let shown = 0;
       const els = bSort(groups[c.key], c.key).map(n => {
@@ -2407,6 +2625,7 @@
 
   // ---------- pano: arama ve etiket süzgeci ----------
   function bMatches(n) {
+    if (bFilter.mine && normName(n.who) !== normName(myName())) return false;
     if (bFilter.q) { const t = lowTr(n.text); if (!bFilter.q.split(/\s+/).every(w => t.includes(w))) return false; }
     if (bFilter.tags.size) { const ts = KenarRender.tagsOf(n.text); if (![...bFilter.tags].some(t => ts.includes(t))) return false; }
     return true;
@@ -2416,22 +2635,30 @@
     if (bFilter.tags.has(k)) bFilter.tags.delete(k); else bFilter.tags.add(k);
     refreshNotes();
   }
-  function bClearFilter() {
-    bFilter.q = ''; bFilter.tags.clear();
+  function bClearFilter(silent) {
+    bFilter.q = ''; bFilter.tags.clear(); bFilter.mine = false;
     $('bFindInput').value = ''; $('bFind').classList.remove('has');
-    refreshNotes();
+    if (silent !== true) refreshNotes();
   }
   function bRenderTags(tab) {
     const counts = new Map(), labels = new Map();
     for (const n of tab.notes) for (const e of KenarRender.tagEntries(n.text)) { counts.set(e.key, (counts.get(e.key) || 0) + 1); if (!labels.has(e.key)) labels.set(e.key, e.label); }
     for (const t of bFilter.tags) if (!counts.has(t)) counts.set(t, 0);   // seçili etiket kartlardan silinse de bırakılabilsin
     const list = [...counts].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'tr'));
-    const sig = JSON.stringify([list, [...labels], [...bFilter.tags], !!bFilter.q]);
+    const mineOn = isCompany() && !!myName() && tab.notes.some(n => n.who);
+    const sig = JSON.stringify([list, [...labels], [...bFilter.tags], !!bFilter.q, bFilter.mine, mineOn]);
     if (sig === bTagSig) return;
     bTagSig = sig;
     const bar = $('bTags');
     bar.textContent = '';
-    if (!list.length) return;
+    if (mineOn) {
+      const me = document.createElement('button'); me.type = 'button'; me.className = 'chip mine' + (bFilter.mine ? ' on' : '');
+      me.innerHTML = Icons.svg('user'); me.append('Bana atananlar');
+      me.setAttribute('aria-pressed', yes(bFilter.mine));
+      me.onclick = () => { bFilter.mine = !bFilter.mine; refreshNotes(); };
+      bar.appendChild(me);
+    }
+    if (!list.length) { if (bFilter.mine) { const x = document.createElement('button'); x.type = 'button'; x.className = 'chip clear'; x.textContent = 'Süzgeci temizle'; x.onclick = bClearFilter; bar.appendChild(x); } return; }
     const lb = document.createElement('span'); lb.className = 'lbl'; lb.textContent = 'Etiketler'; bar.appendChild(lb);
     for (const [t, n] of list) {
       const on = bFilter.tags.has(t), label = '#' + (labels.get(t) || t);
@@ -2445,7 +2672,7 @@
       b.onclick = () => bToggleTag(t);
       bar.appendChild(b);
     }
-    if (bFilter.tags.size || bFilter.q) {
+    if (bFilter.tags.size || bFilter.q || bFilter.mine) {
       const x = document.createElement('button'); x.type = 'button'; x.className = 'chip clear'; x.textContent = 'Süzgeci temizle';
       x.onclick = bClearFilter; bar.appendChild(x);
     }
@@ -2455,6 +2682,7 @@
   function bAddCard(key) {
     const tab = tabById(boardTab); if (!tab) return;
     if (isCompany() && !companyReady()) return;
+    bClearFilter(true);   // süzgeç açıkken yeni kart gizli kalmasın
     // yeni kart sütunun en altına; boş bırakılırsa panelde olduğu gibi silinir
     const ord = tab.notes.filter(n => colKey(n) === key && ordIn(n, key)).reduce((m, n) => Math.max(m, n.ord), 0) + 1;
     const n = addNote(tab, '', true, null, { ...(COLVAL[key] ? { col: COLVAL[key] } : {}), ord });
@@ -2672,9 +2900,12 @@
   function boardSync() {
     if (!BOARD || BOARD_SPACE !== 'personal' || !window.api) return;
     const now = JSON.stringify(spaces.personal.tabs);
-    if (boardSynced === null || now === boardSynced) { boardSynced = now; return; }
+    if (boardSynced === null || (now === boardSynced && JSON.stringify(spaces.personal.templates || []) === boardTplSynced)) { boardSynced = now; if (boardTplSynced === null) boardTplSynced = JSON.stringify(spaces.personal.templates || []); return; }
     const ops = boardDiff(JSON.parse(boardSynced), JSON.parse(now));
     boardSynced = now;
+    const tpl = JSON.stringify(spaces.personal.templates || []);
+    if (boardTplSynced !== null && tpl !== boardTplSynced) ops.push({ templates: spaces.personal.templates || [] });
+    boardTplSynced = tpl;
     if (ops.length && rawApi.boardSync) rawApi.boardSync(ops);
   }
   function startBoard() {
@@ -2683,7 +2914,9 @@
     if (!boardTab && state.tabs[0]) boardTab = state.tabs[0].id;
     state.active = boardTab;
     boardSynced = JSON.stringify(spaces.personal.tabs);
+    boardTplSynced = JSON.stringify(spaces.personal.templates || []);
     $('bTabPick').onclick = bOpenTabMenu;
+    $('bTpl').onclick = e => openTemplateMenu(e.currentTarget);
     $('bAdd').onclick = () => bAddCard('todo');
     const fi = $('bFindInput');
     fi.addEventListener('input', () => { bFilter.q = lowTr(fi.value).trim(); $('bFind').classList.toggle('has', !!fi.value); refreshNotes(); });
@@ -2702,6 +2935,15 @@
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     openPanel();
   }
+
+  $('newTpl').onclick = e => openTemplateMenu(e.currentTarget);
+  // son tarihi geçen kart kırmızıya dönsün (dakikada bir)
+  let lateSig = '';
+  setInterval(() => {
+    if (!panelOpen || editing || view !== 'notes') return;
+    const sig = state.tabs.map(t => t.notes.filter(isLate).map(n => n.id).join()).join('|');
+    if (sig !== lateSig) { const first = !lateSig && !sig; lateSig = sig; if (!first) refreshNotes(); }
+  }, 60000);
 
   // ---------- başlangıç ----------
   (async () => {

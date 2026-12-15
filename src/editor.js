@@ -43,19 +43,23 @@
   const mk = (tag, cls) => { const e = document.createElement(tag); if (cls) e.className = cls; return e; };
   const uiBr = () => { const b = document.createElement('br'); b.dataset.ui = '1'; return b; };
   // #etiket renkli görünür (metin aynen kalır)
+  // #etiket ve @kişi (ekip arkadaşına bahsetme) renkli görünür
+  const TOKEN_RE = /(^|[\s(\[{,;:!?])([#@])(\p{L}[\p{L}\p{N}_-]{0,29})(?![\p{L}\p{N}_-])/gu;
   function tagText(parent, s) {
     const R = global.KenarRender;
-    if (!R || !R.TAG_RE || s.indexOf('#') < 0) { parent.appendChild(document.createTextNode(s)); return; }
-    const re = R.TAG_RE;
+    if (!R || !R.TAG_RE || (s.indexOf('#') < 0 && s.indexOf('@') < 0)) { parent.appendChild(document.createTextNode(s)); return; }
+    const re = TOKEN_RE;
     let last = 0, m;
     re.lastIndex = 0;
     while ((m = re.exec(s))) {
       const start = m.index + m[1].length;
       if (start > last) parent.appendChild(document.createTextNode(s.slice(last, start)));
-      const t = mk('span', 'tag'); t.textContent = '#' + m[2];
-      t.dataset.tag = R.tagKey(m[2]); t.style.setProperty('--tag', R.tagColor(m[2]));
+      let t;
+      if (m[2] === '#') { t = mk('span', 'tag'); t.dataset.tag = R.tagKey(m[3]); t.style.setProperty('--tag', R.tagColor(m[3])); }
+      else { t = mk('span', 'mention'); t.dataset.tag = '@' + R.tagKey(m[3]); }
+      t.textContent = m[2] + m[3];
       parent.appendChild(t);
-      last = start + 1 + m[2].length;
+      last = start + 1 + m[3].length;
       re.lastIndex = last;
     }
     if (last < s.length) parent.appendChild(document.createTextNode(s.slice(last)));
