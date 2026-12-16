@@ -1,0 +1,603 @@
+// İkon sayfası: oyunun ikonları ve ikon sanatçısıyla çalışma.
+// Liste (önizleme, ad, durum, son hareket) → satıra tıklayınca o ikonun sayfası
+// (durum adımları, resimler, final dosyalar ve sürümleri, yazışma, bilgiler).
+// Veri ekipte ortak; dosyalar ana süreçte seçilen klasöre kendiliğinden kaydedilir.
+(function () {
+  'use strict';
+
+  const STEPS = [
+    ['ref', 'Referans iletildi'],
+    ['drawn', 'Çizildi'],
+    ['painted', 'Boyandı'],
+    ['ingame', 'Oyuna eklendi']
+  ];
+  const STATUS = [['all', 'Tümü'], ['none', 'Başlanmadı'], ['ref', 'Referans'], ['drawn', 'Çizildi'], ['painted', 'Boyandı'], ['ingame', 'Oyunda'], ['unread', 'Okunmamış']];
+  const FILE_MAX = 10 * 1024 * 1024;
+  const lowTr = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i');
+  const stepOf = ic => (ic.steps.ingame ? 'ingame' : ic.steps.painted ? 'painted' : ic.steps.drawn ? 'drawn' : ic.steps.ref ? 'ref' : 'none');
+  const STEP_LABEL = { none: 'Başlanmadı', ref: 'Referans iletildi', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyunda' };
+  const titleOf = ic => ic.nameTr || ic.name || ic.row || 'Adsız ikon';
+  const sizeText = b => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+  function ago(t) {
+    if (!t) return '';
+    const s = (Date.now() - t) / 1000;
+    if (s < 60) return 'az önce';
+    if (s < 3600) return Math.floor(s / 60) + ' dk önce';
+    if (s < 86400) return Math.floor(s / 3600) + ' sa önce';
+    const d = Math.floor(s / 86400);
+    if (d === 1) return 'dün';
+    if (d < 30) return d + ' gün önce';
+    return new Date(t).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
+  }
+  const extOf = name => (/\.([a-z0-9]{2,5})$/i.exec(name || '') || [])[1] || '';
+  const isImgFile = f => /^image\/(png|jpe?g|webp|gif|bmp)$/i.test(f.type || '') || /^(png|jpe?g|webp|gif|bmp)$/i.test(extOf(f.name));
+
+  // tarayıcı önizlemesi için sahte veri deposu (gerçeği ekip verisinde)
+  function fakeApi(api) {
+    const st = window.__iconStore = window.__iconStore || { list: [], cbs: [], folder: '', imports: null };
+    const emit = () => { const cp = JSON.parse(JSON.stringify(st.list)); st.cbs.forEach(cb => cb(cp)); };
+    const me = () => (window.__co && window.__co.st.user) || { uid: 'me', name: 'Ben' };
+    const find = id => st.list.find(x => x.id === id);
+    const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    window.__iconEmit = emit;
+    return {
+      iconsGet: async () => JSON.parse(JSON.stringify(st.list)),
+      onIcons: cb => st.cbs.push(cb),
+      onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
+      iconPatch: (id, f) => {
+        const ic = find(id); if (!ic) return;
+        for (const [k, v] of Object.entries(f)) { if (k === 'steps') Object.assign(ic.steps, v); else ic[k] = v; }
+        ic.t = Date.now(); ic.by = me().name; setTimeout(emit);
+      },
+      iconCreate: async f => {
+        const id = nid();
+        st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, drawn: false, painted: false, ingame: false }, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
+        setTimeout(emit); return id;
+      },
+      iconDelete: id => { st.list = st.list.filter(x => x.id !== id); setTimeout(emit); },
+      iconChat: (id, text, images) => { const ic = find(id); if (!ic) return; ic.chat.push({ id: nid(), text, images: images || [], by: me().name, byUid: me().uid, at: Date.now() }); ic.t = Date.now(); setTimeout(emit); },
+      iconUpload: async (id, bytes, name, type) => {
+        const ic = find(id); if (!ic) return { error: 'İkon bulunamadı' };
+        let img = '';
+        if (/^(png|jpe?g|webp|gif)$/i.test(extOf(name))) { const r = await api.companyImage(bytes, extOf(name).toLowerCase()); img = r && r.name || ''; }
+        const v = ic.files.length ? Math.max(...ic.files.map(f => f.v)) + 1 : 1;
+        ic.files.push({ id: nid(), name, v, size: bytes.byteLength || bytes.length || 0, type: type || '', img, by: me().name, byUid: me().uid, at: Date.now() });
+        ic.t = Date.now(); setTimeout(emit); return { ok: true, v };
+      },
+      iconPickUpload: async () => { window.__pickedUpload = true; return null; },
+      iconOpenFile: async (id, fid) => { window.__openedFile = fid; return { ok: true }; },
+      iconFolder: async () => ({ folder: st.folder }),
+      iconPickFolder: async () => { st.folder = window.__nextFolder || 'G:\\Drive\\WMS İkonlar'; return { folder: st.folder }; },
+      iconOpenFolder: () => { window.__openedFolder = true; },
+      iconImport: async () => st.imports || null
+    };
+  }
+
+  function create(ctx) {
+    const { $, esc, imgSrc, thumbSrc, toast, Icons } = ctx;
+    const api = ctx.api.iconsGet ? ctx.api : fakeApi(ctx.api);
+    const host = ctx.host;
+    let list = [], loaded = false;
+    let mode = 'list', openId = null;
+    const filter = { q: '', status: 'all', group: 'all' };
+    let folder = { folder: '' };
+    let listScroll = 0;
+    let pendingChatImgs = [];
+    let delArm = null;
+
+    // ---- okundu bilgisi (bu bilgisayarda) ----
+    const SEEN = 'sidenote-icon-seen', BASE = 'sidenote-icon-base';
+    let seen = {}, base = Date.now();
+    try { seen = JSON.parse(localStorage.getItem(SEEN)) || {}; } catch {}
+    try { const b = Number(localStorage.getItem(BASE)); if (b) base = b; else localStorage.setItem(BASE, String(base)); } catch {}
+    const me = () => ctx.myUid() || 'me';
+    const seenAt = ic => seen[ic.id] || base;
+    const unread = ic => {
+      const s = seenAt(ic), u = me();
+      return ic.chat.filter(m => m.byUid !== u && m.at > s).length + ic.files.filter(f => f.byUid && f.byUid !== u && f.at > s).length;
+    };
+    function markSeen(ic) {
+      if (!ic || unread(ic) === 0 && seen[ic.id]) return;
+      seen[ic.id] = Date.now();
+      try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch {}
+    }
+    const lastAct = ic => Math.max(ic.t || 0, ...ic.chat.map(m => m.at), ...ic.files.map(f => f.at));
+    const byId = id => list.find(x => x.id === id);
+    const groups = () => [...new Set(list.map(x => x.group))].sort((a, b) => a.localeCompare(b, 'tr'));
+    const latestImg = ic => { for (let i = ic.files.length - 1; i >= 0; i--) if (ic.files[i].img) return ic.files[i].img; return ic.preview || ''; };
+
+    function matches(ic) {
+      if (filter.group !== 'all' && ic.group !== filter.group) return false;
+      if (filter.status === 'unread') { if (!unread(ic)) return false; }
+      else if (filter.status !== 'all' && stepOf(ic) !== filter.status) return false;
+      if (filter.q) {
+        const hay = lowTr([ic.name, ic.nameTr, ic.row, ic.asset, ic.desc, ic.note].join(' '));
+        if (!filter.q.split(/\s+/).every(w => hay.includes(w))) return false;
+      }
+      return true;
+    }
+
+    // ---- ortak parçalar ----
+    const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+    const btn = (cls, label, icon, title) => {
+      const b = el('button', cls); b.type = 'button';
+      b.innerHTML = (icon ? Icons.svg(icon) : '') + (label ? '<span>' + esc(label) + '</span>' : '');
+      if (title) { b.title = title; b.setAttribute('aria-label', title); }
+      return b;
+    };
+    function dots(ic) {
+      const d = el('span', 'ic-dots');
+      for (const [k, label] of STEPS) { const i = el('i', ic.steps[k] ? 'on' : ''); i.title = label + (ic.steps[k] ? ' ✓' : ''); d.appendChild(i); }
+      return d;
+    }
+    function thumb(name, cls) {
+      const box = el('span', 'ic-thumb' + (cls ? ' ' + cls : ''));
+      if (name) { const im = document.createElement('img'); im.alt = ''; im.loading = 'lazy'; im.dataset.name = name; im.src = thumbSrc(name); im.onerror = () => { im.remove(); box.classList.add('blank'); }; box.appendChild(im); }
+      else box.classList.add('blank');
+      return box;
+    }
+    async function readImageFile(file) {
+      const ext = (extOf(file.name) || (file.type.split('/')[1] || 'png')).toLowerCase().replace('jpeg', 'jpg');
+      const r = await ctx.api.companyImage(new Uint8Array(await file.arrayBuffer()), ext);
+      if (!r || r.error) { toast((r && r.error) || 'Resim eklenemedi'); return ''; }
+      if (r.uploaded === false) toast('Resim bağlantı gelince gönderilecek');
+      return r.name;
+    }
+    const clipImageFiles = e => [...((e.clipboardData || e.dataTransfer || {}).files || [])].filter(isImgFile);
+
+    // ---- liste ----
+    function renderList() {
+      const scrollEl = host.querySelector('.ic-list');
+      if (scrollEl) listScroll = scrollEl.scrollTop;
+      const wrap = el('div', 'ic-wrap');
+      // üst çubuk: arama, yeni, diğer
+      const top = el('div', 'ic-top');
+      const find = el('label', 'ic-find');
+      find.innerHTML = Icons.svg('search');
+      const q = document.createElement('input'); q.placeholder = 'İkonlarda ara'; q.spellcheck = false; q.value = filter.qRaw || ''; q.setAttribute('aria-label', 'İkonlarda ara');
+      q.oninput = () => { filter.qRaw = q.value; filter.q = lowTr(q.value).trim(); renderRows(); };
+      q.onkeydown = e => { if (e.key === 'Escape' && q.value) { e.stopPropagation(); q.value = ''; filter.qRaw = ''; filter.q = ''; renderRows(); } };
+      find.appendChild(q);
+      const add = btn('icon-btn', '', 'plus', 'Yeni ikon');
+      add.onclick = async () => {
+        const id = await api.iconCreate({ group: filter.group !== 'all' ? filter.group : (groups()[0] || 'Interactables'), nameTr: '' });
+        if (id) { pendingOpen = id; if (byId(id)) openIcon(id, true); }
+      };
+      const more = btn('icon-btn', '', 'more', 'Diğer: içe aktar, kayıt klasörü');
+      more.onclick = e => openMore(e.currentTarget);
+      top.append(find, add, more);
+      if (!ctx.BOARD) { const big = btn('icon-btn', '', 'board', 'Büyük pencerede aç'); big.onclick = () => ctx.openBig(); top.insertBefore(big, more); }
+      wrap.appendChild(top);
+      // durum çipleri + ilerleme
+      const bar = el('div', 'ic-bar');
+      const chips = el('div', 'ic-chips');
+      const inGroup = list.filter(ic => filter.group === 'all' || ic.group === filter.group);
+      for (const [k, label] of STATUS) {
+        const n = k === 'all' ? inGroup.length : k === 'unread' ? inGroup.filter(ic => unread(ic)).length : inGroup.filter(ic => stepOf(ic) === k).length;
+        if (k === 'unread' && !n && filter.status !== 'unread') continue;
+        const c = btn('ic-chip' + (filter.status === k ? ' on' : '') + (k === 'unread' ? ' unread' : ''), label + (n ? ' ' + n : ''));
+        c.setAttribute('aria-pressed', filter.status === k ? 'true' : 'false');
+        c.onclick = () => { filter.status = filter.status === k && k !== 'all' ? 'all' : k; render(); };
+        chips.appendChild(c);
+      }
+      bar.appendChild(chips);
+      if (ctx.BOARD && groups().length > 1) {
+        const gs = el('div', 'ic-chips groups');
+        for (const g of ['all', ...groups()]) {
+          const c = btn('ic-chip' + (filter.group === g ? ' on' : ''), g === 'all' ? 'Bütün gruplar' : g);
+          c.onclick = () => setGroup(g); gs.appendChild(c);
+        }
+        bar.appendChild(gs);
+      }
+      const painted = inGroup.filter(ic => ic.steps.painted).length, ing = inGroup.filter(ic => ic.steps.ingame).length;
+      const prog = el('div', 'ic-prog');
+      prog.title = `${painted} boyandı · ${ing} oyunda · toplam ${inGroup.length}`;
+      prog.innerHTML = `<i><b style="width:${inGroup.length ? Math.round(painted / inGroup.length * 100) : 0}%"></b></i><span>${painted}/${inGroup.length} boyandı · ${ing} oyunda</span>`;
+      bar.appendChild(prog);
+      wrap.appendChild(bar);
+      const rows = el('div', 'ic-list'); rows.setAttribute('role', 'list');
+      wrap.appendChild(rows);
+      host.replaceChildren(wrap);
+      renderRows();
+      rows.scrollTop = listScroll;
+    }
+    function renderRows() {
+      const rows = host.querySelector('.ic-list'); if (!rows) return;
+      const shown = list.filter(matches);
+      const els = [];
+      if (!list.length) {
+        const e = el('div', 'empty');
+        e.innerHTML = '<b>Henüz ikon yok.</b><br>Sheet’teki listeyi içe aktar ya da <b>+</b> ile ilk ikonu ekle.';
+        const b = el('button', 'btn primary', 'Listeyi içe aktar'); b.type = 'button'; b.onclick = doImport;
+        e.append(document.createElement('br'), b);
+        els.push(e);
+      } else if (!shown.length) {
+        els.push(el('div', 'empty', '<b>Bu süzgeçte ikon yok.</b>'));
+      }
+      for (const ic of shown) {
+        const r = el('button', 'ic-row'); r.type = 'button'; r.setAttribute('role', 'listitem'); r.dataset.id = ic.id;
+        r.appendChild(thumb(latestImg(ic)));
+        const mid = el('span', 'ic-mid');
+        const nm = el('span', 'ic-name'); nm.textContent = titleOf(ic);
+        if (ic.nameTr && ic.name && ic.name !== ic.nameTr) { const en = el('small'); en.textContent = ic.name; nm.appendChild(en); }
+        const sub = el('span', 'ic-sub');
+        const pill = el('span', 'ic-pill s-' + stepOf(ic)); pill.textContent = STEP_LABEL[stepOf(ic)];
+        sub.append(pill, dots(ic));
+        const meta = el('span', 'ic-meta');
+        meta.textContent = [ic.row, filter.group === 'all' && groups().length > 1 ? ic.group : '', ic.files.length ? ic.files.length + ' dosya' : '', ic.chat.length ? ic.chat.length + ' mesaj' : ''].filter(Boolean).join(' · ');
+        sub.appendChild(meta);
+        mid.append(nm, sub);
+        const right = el('span', 'ic-right');
+        const t = el('span', 'ic-ago'); t.textContent = ago(lastAct(ic)); right.appendChild(t);
+        const u = unread(ic);
+        if (u) { const b = el('span', 'ic-badge'); b.textContent = u; b.title = u + ' yeni'; right.appendChild(b); }
+        r.append(mid, right);
+        r.onclick = () => openIcon(ic.id);
+        els.push(r);
+      }
+      rows.replaceChildren(...els);
+    }
+
+    // ---- diğer menüsü ----
+    function openMore(anchor) {
+      ctx.hideMenus();
+      const m = ctx.menuEl;
+      m.innerHTML = '';
+      const item = (icon, label, fn, cls) => { const b = btn('item' + (cls ? ' ' + cls : ''), label, icon); b.onclick = () => { ctx.hideMenus(); fn(); }; m.appendChild(b); };
+      item('download', 'Sheet listesini içe aktar…', doImport);
+      const lab = el('div', 'label'); lab.textContent = 'KAYIT KLASÖRÜ'; m.appendChild(lab);
+      const info = el('div', 'ic-folder-info'); info.textContent = folder.folder || 'Seçilmedi: yüklenen dosyalar yalnızca uygulamada'; m.appendChild(info);
+      item('folder', folder.folder ? 'Klasörü değiştir…' : 'Klasör seç…', pickFolder);
+      if (folder.folder) item('external', 'Klasörü aç', () => api.iconOpenFolder());
+      ctx.showMenu(m, anchor);
+    }
+    async function pickFolder() {
+      const r = await api.iconPickFolder();
+      if (r && r.folder) { folder = r; toast('Final dosyalar artık buraya kaydedilecek: ' + r.folder, null, null, 5000); render(); }
+    }
+    async function doImport() {
+      const r = await api.iconImport();
+      if (!r) return;
+      if (r.error) { toast(r.error); return; }
+      toast(`${r.added} ikon eklendi` + (r.skipped ? ` · ${r.skipped} zaten vardı` : ''), null, null, 5000);
+    }
+
+    // ---- ikon sayfası ----
+    let pendingOpen = null;
+    function openIcon(id, focusName) {
+      const scrollEl = host.querySelector('.ic-list'); if (scrollEl) listScroll = scrollEl.scrollTop;
+      mode = 'detail'; openId = id; pendingChatImgs = []; delArm = null;
+      ctx.onChange();
+      render();
+      if (focusName) { const f = host.querySelector('[data-f="nameTr"]'); if (f) f.focus(); }
+    }
+    function backToList() { mode = 'list'; openId = null; ctx.onChange(); render(); }
+
+    let patchT = {}, patchBuf = {};
+    function patch(id, fields, now) {
+      patchBuf[id] = { ...(patchBuf[id] || {}), ...fields };
+      clearTimeout(patchT[id]);
+      const go = () => { const f = patchBuf[id]; delete patchBuf[id]; if (f) api.iconPatch(id, f); };
+      if (now) go(); else patchT[id] = setTimeout(go, 500);
+    }
+    function flushPatches() { for (const id of Object.keys(patchBuf)) { clearTimeout(patchT[id]); patch(id, {}, true); } }
+
+    function renderDetail(ic) {
+      const wrap = el('div', 'ic-detail'); wrap.dataset.id = ic.id;
+      // başlık
+      const head = el('div', 'ic-dhead');
+      const back = btn('icon-btn', '', 'back', 'Listeye dön (Esc)'); back.onclick = () => { flushPatches(); backToList(); };
+      const title = el('div', 'ic-dtitle');
+      const h = el('b', 'ic-dname'); h.textContent = titleOf(ic);
+      const sm = el('small', 'ic-dsub'); sm.textContent = [ic.group, ic.row].filter(Boolean).join(' · ');
+      title.append(h, sm);
+      const del = btn('icon-btn ic-del', '', 'trash', 'İkonu sil');
+      del.onclick = () => {
+        if (delArm !== ic.id) { delArm = ic.id; del.classList.add('armed'); del.innerHTML = '<span>Silinsin mi?</span>'; setTimeout(() => { if (delArm === ic.id) { delArm = null; render(); } }, 3500); return; }
+        api.iconDelete(ic.id); toast('İkon silindi'); backToList();
+      };
+      head.append(back, title, del);
+      wrap.appendChild(head);
+      const scroll = el('div', 'ic-dbody');
+      wrap.appendChild(scroll);
+
+      // durum adımları
+      const steps = el('div', 'ic-steps'); steps.setAttribute('role', 'group'); steps.setAttribute('aria-label', 'Durum');
+      for (const [k, label] of STEPS) {
+        const b = btn('ic-step', label, 'check'); b.dataset.step = k;
+        b.setAttribute('aria-pressed', ic.steps[k] ? 'true' : 'false');
+        b.onclick = () => { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on ? 'true' : 'false'); api.iconPatch(ic.id, { steps: { [k]: on } }); };
+        steps.appendChild(b);
+      }
+      scroll.appendChild(steps);
+
+      // görseller
+      const imgs = section('Görseller', 'image');
+      imgs.body.classList.add('ic-imgs');
+      imgs.body.dataset.part = 'imgs';
+      scroll.appendChild(imgs.box);
+
+      // tasarım notu
+      const brief = section('Tasarım', 'pencil');
+      brief.body.append(field(ic, 'desc', 'İkon açıklaması (yeni tasarım)', 'textarea', 'Sanatçı için: ne çizilecek, nasıl görünmeli'), field(ic, 'note', 'Not', 'textarea'));
+      scroll.appendChild(brief.box);
+
+      // final dosyalar
+      const files = section('Final dosyalar', 'upload');
+      const up = btn('btn primary ic-up', 'Yükle', 'upload', 'Dosya yükle');
+      up.onclick = async () => {
+        const res = await api.iconPickUpload(ic.id);
+        if (Array.isArray(res)) { const bad = res.find(r => r && r.error); if (bad) toast(bad.error, null, null, 6000); else if (res.length) toast(res.length > 1 ? res.length + ' dosya yüklendi' : 'Dosya yüklendi'); }
+      };
+      files.head.appendChild(up);
+      files.body.dataset.part = 'files';
+      files.box.classList.add('ic-drop');
+      dropZone(files.box, fs => uploadFiles(ic.id, fs));
+      scroll.appendChild(files.box);
+
+      // yazışma
+      const chat = section('Yazışma', 'send');
+      const msgs = el('div', 'ic-msgs'); msgs.dataset.part = 'chat';
+      const pend = el('div', 'ic-pend'); pend.dataset.part = 'pend';
+      const form = el('div', 'ic-form');
+      const ta = document.createElement('textarea'); ta.rows = 1; ta.placeholder = 'Mesaj yaz… (resim yapıştırabilirsin)'; ta.spellcheck = false; ta.className = 'ic-chatin'; ta.setAttribute('aria-label', 'Mesaj');
+      const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
+      ta.oninput = grow;
+      ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
+      ta.onpaste = async e => { const fs = clipImageFiles(e); if (!fs.length) return; e.preventDefault(); for (const f of fs) { const n = await readImageFile(f); if (n) pendingChatImgs.push(n); } renderPend(); };
+      const pic = btn('icon-btn', '', 'image', 'Resim ekle');
+      const fileIn = document.createElement('input'); fileIn.type = 'file'; fileIn.accept = 'image/*'; fileIn.multiple = true; fileIn.hidden = true;
+      pic.onclick = () => fileIn.click();
+      fileIn.onchange = async () => { for (const f of fileIn.files) { const n = await readImageFile(f); if (n) pendingChatImgs.push(n); } fileIn.value = ''; renderPend(); };
+      const go = btn('icon-btn primary ic-send', '', 'send', 'Gönder (Enter)');
+      function send() {
+        const text = ta.value.trim();
+        if (!text && !pendingChatImgs.length) return;
+        api.iconChat(ic.id, text, pendingChatImgs.slice());
+        ta.value = ''; pendingChatImgs = []; grow(); renderPend();
+      }
+      go.onclick = send;
+      form.append(ta, pic, go, fileIn);
+      chat.body.append(msgs, pend, form);
+      scroll.appendChild(chat.box);
+
+      // bilgiler
+      const info = section('Bilgiler', 'list');
+      const grid = el('div', 'ic-grid');
+      grid.append(field(ic, 'nameTr', 'Türkçe ad'), field(ic, 'name', 'Ad (Name)'), field(ic, 'row', 'Satır (DataTable)'), field(ic, 'group', 'Grup'));
+      info.body.append(grid, field(ic, 'asset', 'Mevcut asset yolu'));
+      const dl = el('div', 'ic-link');
+      dl.append(field(ic, 'driveLink', 'Drive linki (büyük dosyalar için)'));
+      const open = btn('btn', 'Aç', 'external', 'Linki aç'); open.onclick = () => { const v = (byId(ic.id) || ic).driveLink; if (/^https?:\/\//.test(v)) ctx.api.openLink(v); else toast('Önce bir bağlantı yaz'); };
+      dl.appendChild(open);
+      info.body.appendChild(dl);
+      if (ic.sheetState) { const s = el('div', 'ic-hint'); s.textContent = 'Sheet’teki durum: ' + ic.sheetState; info.body.appendChild(s); }
+      const by = el('div', 'ic-hint'); by.dataset.part = 'by'; info.body.appendChild(by);
+      scroll.appendChild(info.box);
+
+      host.replaceChildren(wrap);
+      updateDetail(ic);
+      // ilk açılışta yazışmanın sonu görünsün
+      msgs.scrollTop = msgs.scrollHeight;
+    }
+    function section(title, icon) {
+      const box = el('section', 'ic-sec');
+      const head = el('div', 'ic-sech'); head.innerHTML = Icons.svg(icon) + '<b></b><span class="fill"></span>';
+      head.querySelector('b').textContent = title;
+      const body = el('div', 'ic-secb');
+      box.append(head, body);
+      return { box, head, body };
+    }
+    function field(ic, key, label, kind, ph) {
+      const wrap = el('label', 'ic-field');
+      const l = el('span', 'ic-lab'); l.textContent = label;
+      const inp = document.createElement(kind === 'textarea' ? 'textarea' : 'input');
+      inp.dataset.f = key; inp.value = ic[key] || ''; inp.spellcheck = false;
+      if (ph) inp.placeholder = ph;
+      if (kind === 'textarea') { inp.rows = 2; const g = () => { inp.style.height = 'auto'; inp.style.height = Math.min(320, inp.scrollHeight + 2) + 'px'; }; inp.addEventListener('input', g); requestAnimationFrame(g); }
+      inp.addEventListener('input', () => {
+        patch(ic.id, { [key]: inp.value });
+        if (key === 'nameTr' || key === 'name' || key === 'row' || key === 'group') { const cur = { ...(byId(ic.id) || ic), [key]: inp.value }; host.querySelector('.ic-dname').textContent = titleOf(cur); host.querySelector('.ic-dsub').textContent = [cur.group, cur.row].filter(Boolean).join(' · '); }
+      });
+      inp.addEventListener('blur', () => patch(ic.id, {}, true));
+      wrap.append(l, inp);
+      return wrap;
+    }
+    function dropZone(box, onFiles) {
+      box.addEventListener('dragover', e => { if ([...(e.dataTransfer.types || [])].includes('Files')) { e.preventDefault(); box.classList.add('over'); } });
+      box.addEventListener('dragleave', e => { if (!box.contains(e.relatedTarget)) box.classList.remove('over'); });
+      box.addEventListener('drop', e => { box.classList.remove('over'); const fs = [...(e.dataTransfer.files || [])]; if (!fs.length) return; e.preventDefault(); e.stopPropagation(); onFiles(fs); });
+    }
+    async function uploadFiles(id, fs) {
+      let ok = 0;
+      for (const f of fs) {
+        if (f.size > FILE_MAX) { toast(`${f.name} çok büyük (en fazla 10 MB). Büyük dosyayı Drive’a koyup linkini “Drive linki” alanına yapıştır.`, null, null, 7000); continue; }
+        toast(`${f.name} yükleniyor…`, null, null, 60000);
+        const r = await api.iconUpload(id, new Uint8Array(await f.arrayBuffer()), f.name, f.type || '');
+        if (!r || r.error) toast((r && r.error) || 'Dosya yüklenemedi', null, null, 6000); else ok++;
+      }
+      if (ok) toast(ok > 1 ? ok + ' dosya yüklendi' : 'Dosya yüklendi (v' + ((byId(id) || { files: [] }).files.length || 1) + ')');
+    }
+    function renderPend() {
+      const p = host.querySelector('[data-part="pend"]'); if (!p) return;
+      p.replaceChildren(...pendingChatImgs.map((n, i) => {
+        const t = thumb(n, 'small');
+        const x = btn('ic-x', '', 'x', 'Kaldır'); x.onclick = () => { pendingChatImgs.splice(i, 1); renderPend(); };
+        t.appendChild(x); return t;
+      }));
+    }
+    // veri değiştiğinde ikon sayfasını yerinde güncelle (yazılan alanlara dokunmadan)
+    function updateDetail(ic) {
+      const wrap = host.querySelector('.ic-detail');
+      if (!wrap || wrap.dataset.id !== ic.id) { renderDetail(ic); return; }
+      const act = document.activeElement;
+      wrap.querySelectorAll('[data-f]').forEach(inp => {
+        const k = inp.dataset.f;
+        if (inp === act || (patchBuf[ic.id] && k in patchBuf[ic.id])) return;
+        if (inp.value !== (ic[k] || '')) { inp.value = ic[k] || ''; inp.dispatchEvent(new Event('input-sync')); }
+      });
+      if (act !== wrap.querySelector('[data-f="nameTr"]') && act !== wrap.querySelector('[data-f="name"]')) wrap.querySelector('.ic-dname').textContent = titleOf(ic);
+      wrap.querySelector('.ic-dsub').textContent = [ic.group, ic.row].filter(Boolean).join(' · ');
+      wrap.querySelectorAll('.ic-step').forEach(b => b.setAttribute('aria-pressed', ic.steps[b.dataset.step] ? 'true' : 'false'));
+      // görseller
+      const imgs = wrap.querySelector('[data-part="imgs"]');
+      imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'), refsSlot(ic));
+      // dosyalar
+      const files = wrap.querySelector('[data-part="files"]');
+      const fl = ic.files.slice().reverse();
+      const fe = fl.map((f, i) => {
+        const r = el('div', 'ic-file' + (i === 0 ? ' latest' : ''));
+        r.appendChild(thumb(f.img));
+        const mid = el('div', 'ic-fmid');
+        const n = el('b'); n.textContent = `v${f.v} · ${f.name}`;
+        const m = el('small'); m.textContent = [sizeText(f.size), f.by, ago(f.at)].filter(Boolean).join(' · ');
+        mid.append(n, m);
+        if (i === 0) { const tag = el('span', 'ic-latest'); tag.textContent = 'SON'; n.prepend(tag); }
+        const o = btn('btn', 'Aç', null, 'Dosyayı aç');
+        o.onclick = async () => { const res = await api.iconOpenFile(ic.id, f.id); if (res && res.error) toast(res.error); };
+        if (f.img) { mid.style.cursor = 'zoom-in'; mid.onclick = () => ctx.api.openRef(imgSrc(f.img)); r.querySelector('.ic-thumb').onclick = mid.onclick; }
+        r.append(mid, o);
+        return r;
+      });
+      const hint = el('div', 'ic-hint ic-drophint');
+      hint.innerHTML = fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas ya da dosyayı buraya sürükle.' : '<b>Henüz final dosya yok.</b> Sanatçı <b>Yükle</b>’ye basar ya da dosyayı buraya sürükler; her yükleme yeni sürüm olur (v1, v2…).';
+      const fold = el('div', 'ic-hint');
+      fold.innerHTML = folder.folder
+        ? (folder.missing ? '⚠ Kayıt klasörü bulunamadı: ' + esc(folder.folder) : 'Bu bilgisayarda kendiliğinden kaydediliyor: <span class="ic-path"></span>')
+        : 'İstersen <a href="#" data-act="folder">kayıt klasörü seç</a>: yeni dosyalar oraya kendiliğinden kaydedilir. Google Drive masaüstü klasörünü seçersen Drive’a da gider.';
+      const pathEl = fold.querySelector('.ic-path'); if (pathEl) pathEl.textContent = folder.folder;
+      const a = fold.querySelector('[data-act="folder"]'); if (a) a.onclick = e => { e.preventDefault(); pickFolder(); };
+      files.replaceChildren(...fe, hint, fold);
+      // yazışma
+      const msgs = wrap.querySelector('[data-part="chat"]');
+      const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
+      const u = me(), s = seenAt(ic);
+      const me2 = ic.chat.map(m => {
+        const b = el('div', 'ic-msg' + (m.byUid === u ? ' mine' : '') + (m.byUid !== u && m.at > s ? ' new' : ''));
+        const hd = el('div', 'ic-mh'); const who = el('b'); who.textContent = m.by || 'Biri'; const tm = el('small'); tm.textContent = ago(m.at); tm.title = new Date(m.at).toLocaleString('tr-TR');
+        hd.append(who, tm);
+        b.appendChild(hd);
+        if (m.text) { const tx = el('div', 'ic-mt'); tx.textContent = m.text; b.appendChild(tx); }
+        if (m.images.length) {
+          const ims = el('div', 'ic-mimgs');
+          for (const n of m.images) { const t = thumb(n); t.onclick = () => ctx.api.openRef(imgSrc(n)); ims.appendChild(t); }
+          b.appendChild(ims);
+        }
+        return b;
+      });
+      if (!me2.length) me2.push(el('div', 'ic-hint', 'Sanatçıyla bu ikon hakkında buradan yazış. Yeni mesajda karşı tarafa bildirim gider.'));
+      msgs.replaceChildren(...me2);
+      if (atBottom) msgs.scrollTop = msgs.scrollHeight;
+      renderPend();
+      const by = wrap.querySelector('[data-part="by"]');
+      by.textContent = ic.t ? `Son değişiklik: ${ic.by || 'biri'} · ${ago(ic.t)}` : '';
+      markSeen(ic);
+    }
+    function imgSlot(ic, key, label) {
+      const box = el('div', 'ic-slot');
+      const lab = el('span', 'ic-lab'); lab.textContent = label;
+      const area = el('div', 'ic-sarea' + (ic[key] ? '' : ' empty'));
+      if (ic[key]) {
+        const im = document.createElement('img'); im.alt = label; im.dataset.name = ic[key]; im.src = thumbSrc(ic[key]);
+        im.onclick = () => ctx.api.openRef(imgSrc(ic[key]));
+        const x = btn('ic-x', '', 'x', 'Resmi kaldır'); x.onclick = e => { e.stopPropagation(); api.iconPatch(ic.id, { [key]: '' }); };
+        area.append(im, x);
+      } else {
+        area.innerHTML = Icons.svg('image') + '<span>Resim ekle<br><small>tıkla, sürükle ya da yapıştır</small></span>';
+        area.tabIndex = 0;
+      }
+      const pick = async fs => { const f = fs.find(isImgFile); if (!f) { toast('Resim dosyası değil'); return; } const n = await readImageFile(f); if (n) api.iconPatch(ic.id, { [key]: n }); };
+      if (!ic[key]) area.onclick = () => chooseFiles(pick);
+      area.addEventListener('paste', e => { const fs = clipImageFiles(e); if (fs.length) { e.preventDefault(); pick(fs); } });
+      dropZone(area, pick);
+      box.append(lab, area);
+      return box;
+    }
+    function refsSlot(ic) {
+      const box = el('div', 'ic-slot refs');
+      const lab = el('span', 'ic-lab'); lab.textContent = 'Referans görseller';
+      const area = el('div', 'ic-refs');
+      for (const n of ic.refs) {
+        const t = thumb(n); t.onclick = () => ctx.api.openRef(imgSrc(n));
+        const x = btn('ic-x', '', 'x', 'Kaldır'); x.onclick = e => { e.stopPropagation(); api.iconPatch(ic.id, { refs: ic.refs.filter(r => r !== n) }); };
+        t.appendChild(x); area.appendChild(t);
+      }
+      const add = btn('ic-thumb ic-add', '', 'plus', 'Referans ekle');
+      const addFiles = async fs => { const names = []; for (const f of fs.filter(isImgFile)) { const n = await readImageFile(f); if (n) names.push(n); } if (names.length) api.iconPatch(ic.id, { refs: [...((byId(ic.id) || ic).refs), ...names] }); };
+      add.onclick = () => chooseFiles(addFiles, true);
+      area.appendChild(add);
+      area.tabIndex = -1;
+      area.addEventListener('paste', e => { const fs = clipImageFiles(e); if (fs.length) { e.preventDefault(); addFiles(fs); } });
+      dropZone(area, addFiles);
+      box.append(lab, area);
+      return box;
+    }
+    function chooseFiles(cb, multiple) {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = !!multiple;
+      inp.onchange = () => { if (inp.files.length) cb([...inp.files]); };
+      inp.click();
+    }
+
+    // ---- genel ----
+    function render() {
+      if (!ctx.isReady()) {
+        const e = el('div', 'empty ic-gate');
+        e.innerHTML = '<b>İkonlar ekip verisinde.</b><br>Görmek için önce ekibe bağlan; sanatçı da aynı ekip koduyla katılır.';
+        const b = el('button', 'btn primary', 'Ekip ayarına git'); b.type = 'button'; b.onclick = () => ctx.goTeam();
+        e.append(document.createElement('br'), b);
+        host.replaceChildren(e);
+        return;
+      }
+      if (!loaded) { host.replaceChildren(el('div', 'empty', 'Yükleniyor…')); return; }
+      if (mode === 'detail') {
+        const ic = byId(openId);
+        if (!ic) { mode = 'list'; openId = null; ctx.onChange(); }
+        else { updateDetail(ic); return; }
+      }
+      renderList();
+    }
+    function setGroup(g) { filter.group = g; if (mode === 'detail') { flushPatches(); mode = 'list'; openId = null; } ctx.onChange(); render(); }
+    function setList(l) {
+      list = Array.isArray(l) ? l : []; loaded = true;
+      if (pendingOpen && byId(pendingOpen)) { const id = pendingOpen; pendingOpen = null; if (ctx.isActive()) { openIcon(id, true); return; } }
+      ctx.onChange();
+      if (!ctx.isActive()) return;
+      if (mode === 'list' && host.querySelector('.ic-list')) {
+        // listede arama kutusu odaktaysa yalnızca satırları yenile
+        const act = document.activeElement;
+        if (act && act.closest && act.closest('.ic-top')) { renderRows(); return; }
+      }
+      render();
+    }
+    api.onIcons(setList);
+    api.iconsGet().then(l => { if (Array.isArray(l) && (l.length || !loaded)) setList(l); }).catch(() => {});
+    api.iconFolder().then(f => { if (f) folder = f; }).catch(() => {});
+    api.onIconFolder(f => {
+      if (!f) return;
+      folder = { folder: f.folder, missing: !!f.missing };
+      if (f.saved) toast(`${f.saved} ikon dosyası klasöre kaydedildi`);
+      if (ctx.isActive() && mode === 'detail') render();
+    });
+    api.onIconProgress(p => { if (p) toast(`İçe aktarılıyor… ${p.done}/${p.total}`, null, null, 4000); });
+    api.onIconReveal(id => { ctx.show(); if (byId(id)) openIcon(id); else pendingOpen = id; });
+    // ekip resmi indi: o resmi gösteren küçük resimleri yenile
+    function imageReady(name) { host.querySelectorAll('img[data-name]').forEach(im => { if (im.dataset.name === name) im.src = thumbSrc(name) + '?r=' + Date.now(); }); }
+
+    return {
+      render, setGroup, imageReady,
+      get mode() { return mode; },
+      groups, counts: () => {
+        const out = { all: list.length, unread: list.filter(ic => unread(ic)).length };
+        for (const g of groups()) out['g:' + g] = list.filter(ic => ic.group === g).length;
+        return out;
+      },
+      get group() { return filter.group; },
+      escape() { if (mode === 'detail') { flushPatches(); backToList(); return true; } return false; },
+      flush: flushPatches,
+      // önizleme/test için
+      _state: () => ({ mode, openId, filter: { ...filter }, n: list.length })
+    };
+  }
+
+  window.KenarIconView = { create, STEPS, stepOf };
+})();

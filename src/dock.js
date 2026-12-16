@@ -11,7 +11,7 @@
   // Pano penceresi aynı paneli açar (dock.html?board=1&space=…&tab=…): aynı not kartları, üç dikey sütunda
   const BQ = new URLSearchParams(location.search);
   const BOARD = BQ.get('board') === '1';
-  const BOARD_SPACE = BQ.get('space') === 'company' ? 'company' : 'personal';
+  const BOARD_SPACE = ['company', 'icons'].includes(BQ.get('space')) ? BQ.get('space') : 'personal';
   let boardTab = BQ.get('tab') || null;
 
   // Tarayıcı önizlemesinde resimler bellekte tutulur
@@ -114,6 +114,8 @@
   let company = { status: 'unconfigured', configured: false, user: null, isOwner: false, pending: 0 };
   let companyLocks = {}, presence = [];
   const isCompany = () => space === 'company';
+  const isIcons = () => space === 'icons';   // İkon sayfası: ekip verisi, notlar yok (liste + ikon sayfası)
+  let iconView = null;   // aşağıda kurulur
   const companyLive = () => !!(company.user && ['online', 'offline', 'connecting'].includes(company.status));
   const companyReady = () => companyLive() && !!company.loaded;
   let settings = {};
@@ -130,13 +132,13 @@
         tabsEl = $('tabs'), notesEl = $('notes'), tabMenu = $('tabMenu'), moreMenu = $('moreMenu'), noteMenu = $('noteMenu'),
         modalBg = $('modalBg'), modal = $('modal'), composer = $('composer'), searchInput = $('searchInput'),
         fontMenu = $('fontMenu'), colorMenu = $('colorMenu');
-  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu, $('bTabMenu'), $('tplMenu')];
+  const MENUS = [tabMenu, moreMenu, noteMenu, fontMenu, colorMenu, $('bTabMenu'), $('tplMenu'), $('icMenu')];
 
   const tabById = id => state.tabs.find(t => t.id === id);
   let saveT;
   // kayıt, o an hangi sayfadaysak oraya gider (sayfa değişse de bekleyen kayıt doğru yere gider)
   const saveTs = {};
-  const sendSave = (sp, st) => { if (sp === 'company') { if (api.companySave) api.companySave(st); } else api.saveData(st); };
+  const sendSave = (sp, st) => { if (sp === 'company' || sp === 'icons') { if (api.companySave) api.companySave(st); } else api.saveData(st); };
   const save = () => { const sp = space, st = state; clearTimeout(saveTs[sp]); saveTs[sp] = setTimeout(() => sendSave(sp, st), 200); };
   const saveNow = () => { const sp = space; clearTimeout(saveTs[sp]); sendSave(sp, state); };
   // belirli bir alanı hemen kaydet (yanıtı sonradan gelen işlemler için: o arada alan değişmiş olabilir)
@@ -313,6 +315,7 @@
   function renderTabs() {
     const showActive = !searching && view === 'notes';
     tabsSig = curTabsSig();
+    if (isIcons()) { renderIconSide(); position(); return; }
     // ray: her sekme küçük bir nokta
     railTabs.innerHTML = '';
     state.tabs.forEach(tab => {
@@ -357,10 +360,10 @@
 
   // gelen veride: sekme listesi (ad, renk, sayı, seçili) değiştiyse yeniden kur
   let tabsSig = '';   // ekranda çizili sekme listesinin imzası (renderTabs her çizimde günceller)
-  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, special, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
+  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [iconView.group, iconView.counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
     urgentList().filter(([n]) => !isComplete(n)).length, trashList().length]);
   function renderTabsIfChanged() {
-    if (curTabsSig() === tabsSig && railTabs.childElementCount === state.tabs.length) return;
+    if (curTabsSig() === tabsSig && (isIcons() || railTabs.childElementCount === state.tabs.length)) return;
     renderTabs();
   }
   // yalnızca sekme sayılarını güncelle (yazarken her tuşta bütün sekme listesi yeniden kurulmasın)
@@ -419,6 +422,7 @@
     composer.placeholder = isCompany() ? 'Ekibe not yaz…' : 'Bir şey yaz…';
     const gated = isCompany() && !companyReady();
     body.classList.toggle('gated', gated);
+    if (isIcons()) { body.classList.remove('gated'); iconView.render(); return; }
     if (BOARD) { renderBoard(gated); return; }
     if (gated) { renderCompanyGate(); return; }
     if (searching) { renderSearch(); return; }
@@ -2113,7 +2117,8 @@
     if (sp === space) return;
     if (editing) editing.finish();   // düzenlenen not kaydedilsin, kilit bırakılsın
     hideMenus(); closeModal();
-    space = sp; state = spaces[sp]; searching = false; searchInput.value = '';
+    if (space === 'icons' && iconView) iconView.flush();
+    space = sp; state = spaces[sp === 'icons' ? 'company' : sp]; searching = false; searchInput.value = ''; special = null;
     if (!BOARD) try { localStorage.setItem('sidenote-space', sp); } catch {}
     applySpaceUi(); renderTabs();
     if (panelOpen) renderPanel();
@@ -2127,6 +2132,9 @@
     const pend = company.pending ? ` · ${company.pending} değişiklik gönderilmeyi bekliyor` : '';
     $('spaceSeg').querySelector('[data-space="company"]').title = company.configured ? `Ekip notları (${statusText()}${pend})` : 'Ekip notları: ekibinle ortak notlar';
     body.classList.toggle('space-company', co);
+    body.classList.toggle('space-icons', isIcons());
+    $('tabsLabel').textContent = isIcons() ? 'GRUPLAR' : 'SEKMELER';
+    updateIconDot();
     // raydaki düğme: şu an hangi notlar gösteriliyor (tek kişi = kişisel, iki kişi = ekip)
     const rs = $('railSpace');
     rs.innerHTML = Icons.svg(co ? 'users' : 'user');
@@ -2134,7 +2142,44 @@
     rs.setAttribute('aria-label', rs.title);
     renderOnline();
   }
-  $('spaceSeg').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (b) setSpace(b.dataset.space); });
+  $('spaceSeg').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (b) { setSpace(b.dataset.space); if (b.dataset.space === 'icons' && !panelOpen) openPanel(); } });
+
+  // ---------- İkon sayfası (iconview.js) ----------
+  iconView = KenarIconView.create({
+    api, $, esc, imgSrc, thumbSrc, toast, Icons, BOARD,
+    host: $('iconView'), menuEl: $('icMenu'), hideMenus,
+    showMenu: (m, anchor) => { const r = anchor.getBoundingClientRect(); place(m, r.right - 250, r.bottom + 4); },
+    myUid: () => (company.user && company.user.uid) || '',
+    isReady: () => companyReady(),
+    isActive: () => isIcons() && panelOpen && view === 'notes',
+    goTeam: () => openSettings('team'),
+    show: () => { if (!isIcons()) setSpace('icons', true); view = 'notes'; if (!panelOpen) openPanel(); else renderPanel(); },
+    openBig: () => api.openBoard('icons', 'icons'),
+    onChange: () => { updateIconDot(); if (isIcons()) renderTabsIfChanged(); }
+  });
+  function updateIconDot() {
+    const c = iconView ? iconView.counts() : { unread: 0 };
+    const b = $('spaceSeg').querySelector('[data-space="icons"]');
+    b.classList.toggle('has-unread', !!c.unread);
+    b.title = c.unread ? `İkonlar · ${c.unread} yeni mesaj/dosya` : 'İkonlar: ikon sanatçısıyla çalışma (ekipte ortak)';
+  }
+  function renderIconSide() {
+    railTabs.innerHTML = '';
+    tabsEl.innerHTML = '';
+    const c = iconView.counts(), cur = iconView.group;
+    const row = (key, label, cnt, icon) => {
+      const b = document.createElement('button');
+      b.className = 'side-row' + (view === 'notes' && cur === key ? ' on' : '');
+      b.title = label;
+      b.innerHTML = (icon ? Icons.svg(icon) : '<i class="dot"></i>') + '<span class="name"></span><span class="cnt"></span>';
+      b.querySelector('.name').textContent = label;
+      b.querySelector('.cnt').textContent = cnt || '';
+      b.onclick = () => { if (view !== 'notes') { view = 'notes'; } iconView.setGroup(key); if (!panelOpen) openPanel(); else renderPanel(); };
+      tabsEl.appendChild(b);
+    };
+    row('all', 'Tümü', c.all, 'palette');
+    iconView.groups().forEach(g => row(g, g, c['g:' + g]));
+  }
   $('railSpace').addEventListener('click', () => {
     setSpace(isCompany() ? 'personal' : 'company', true);
     if (!panelOpen) openPanel();
@@ -2392,14 +2437,16 @@
 
   // ---------- klavye ----------
   document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && isIcons() && view === 'notes' && !modalBg.classList.contains('show') && !overlayOpen() && iconView.escape()) { e.preventDefault(); return; }
     if (e.key === 'Escape') {
+      if (BOARD && isIcons() && !modalBg.classList.contains('show') && !overlayOpen()) return;
       if (modalBg.classList.contains('show')) closeModal();
       else if (overlayOpen()) hideMenus();
       else if (view === 'settings' && panelOpen) closeSettings();
       else closePanel();
     }
-    if (BOARD) { boardKeys(e); return; }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+    if (BOARD) { if (!isIcons()) boardKeys(e); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !isIcons()) { e.preventDefault(); openSearch(); }
   });
   document.addEventListener('mousedown', e => {
     if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('#bTabPick') && !e.target.closest('#newTpl') && !e.target.closest('#bTpl') && !e.target.closest('.note-actions')
@@ -2464,10 +2511,11 @@
     company = st || company;
     applySpaceUi();
     if (panelOpen && view === 'settings' && section === 'team') renderSettings();
-    if (isCompany() && panelOpen && view === 'notes' && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
+    if ((isCompany() || isIcons()) && panelOpen && view === 'notes' && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
   });
   // ekip resmi bu bilgisayara indi: o resmi gösteren küçük resimleri yenile
   if (api.onCompanyImage) api.onCompanyImage(name => {
+    if (iconView) iconView.imageReady(name);
     notesEl.querySelectorAll('img[data-name]').forEach(img => {
       if (img.dataset.name === name) img.src = thumbSrc(name) + '?r=' + Date.now();
     });
@@ -2910,6 +2958,15 @@
   }
   function startBoard() {
     body.classList.add('board-mode');
+    if (BOARD_SPACE === 'icons') {
+      body.classList.add('icons-board');
+      document.title = 'İkonlar';
+      setSpace('icons', true);
+      applySpaceUi(); applyTheme();
+      KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
+      openPanel();
+      return;
+    }
     if (BOARD_SPACE === 'company') setSpace('company', true);
     if (!boardTab && state.tabs[0]) boardTab = state.tabs[0].id;
     state.active = boardTab;
@@ -2956,7 +3013,7 @@
     pinned = settings.panelPinned !== false;
     if (BOARD) { startBoard(); return; }
     let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
-    if (last === 'company') setSpace('company', true);
+    if (last === 'company' || last === 'icons') setSpace(last, true);
     applySpaceUi();
     applyUpdateDot();
     applyTheme();

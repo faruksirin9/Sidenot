@@ -773,6 +773,147 @@ function start() {
   ipcMain.on('reminder:set', (e, space, noteId, at) => { if (typeof noteId === 'string') setReminder(space === 'company' ? 'company' : 'personal', noteId, at); });
   ipcMain.handle('reminders:get', () => remindersFor('company'));
 
+  // ---------- ikonlar: sanatçıyla çalışma (ekip verisi) ----------
+  // Sanatçı final dosyaları yükler; dosyalar seçilen klasöre (Google Drive klasörü de olabilir) kendiliğinden kaydedilir.
+  const ICON_FILE_MAX = 10 * 1024 * 1024;
+  const iconFilesDir = () => path.join(userDir, 'icon-files');
+  const safeFile = v => String(v || '').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, 80) || 'ikon';
+  const newId = () => Date.now().toString(36) + crypto.randomBytes(4).toString('hex');
+  const localIconFile = (fid, name) => path.join(iconFilesDir(), fid + path.extname(name || '').toLowerCase());
+  async function iconFileBuffer(f) {
+    const local = localIconFile(f.id, f.name);
+    if (fs.existsSync(local)) return fs.readFileSync(local);
+    const buf = await company.getFile(f.id);
+    if (buf) { fs.mkdirSync(iconFilesDir(), { recursive: true }); fs.writeFileSync(local, buf); }
+    return buf;
+  }
+  async function uploadIconFile(iconId, buf, name, type) {
+    if (!company.canImages()) return { error: 'Ekibe bağlı değilsin' };
+    if (!buf || !buf.length) return { error: 'Dosya boş' };
+    if (buf.length > ICON_FILE_MAX) return { error: `Dosya çok büyük (en fazla 10 MB). Büyük dosyalar için detaydaki Drive linki alanını kullan.` };
+    const ic = company.iconsState().find(x => x.id === iconId);
+    if (!ic) return { error: 'İkon bulunamadı' };
+    const fid = newId();
+    const ext = path.extname(name || '').slice(1).toLowerCase();
+    let img = '';
+    if (/^(png|jpe?g|webp|gif|bmp)$/.test(ext)) { const r = await addTeamImage(buf, ext).catch(() => null); if (r && r.name) img = r.name; }   // önizleme
+    fs.mkdirSync(iconFilesDir(), { recursive: true });
+    fs.writeFileSync(localIconFile(fid, name), buf);
+    const ok = await company.putFile(fid, buf, type || '', name);
+    if (!ok) return { error: 'Dosya gönderilemedi (bağlantı yok olabilir). Tekrar dene.' };
+    const v = ic.files.length ? Math.max(...ic.files.map(f => f.v)) + 1 : 1;
+    company.iconFileMeta(iconId, fid, { name: safeFile(name), v, size: buf.length, type: String(type || ''), ...(img ? { img } : {}) });
+    return { ok: true, id: fid, v };
+  }
+  // seçilen klasöre: <klasör>\<grup>\<satır>_v2.png
+  let iconExportT = null, iconExportBusy = false;
+  function exportIconsSoon() { clearTimeout(iconExportT); iconExportT = setTimeout(exportIcons, 2500); }
+  async function exportIcons() {
+    const dir = settings.iconFolder;
+    if (iconExportBusy || !dir || !company.canImages()) return;
+    if (!fs.existsSync(dir)) { toDock('icons:folder', { folder: dir, missing: true }); return; }
+    iconExportBusy = true;
+    let n = 0;
+    try {
+      const done = settings.iconExported && typeof settings.iconExported === 'object' ? settings.iconExported : (settings.iconExported = {});
+      for (const ic of company.iconsState()) for (const f of ic.files) {
+        if (done[f.id]) continue;
+        const buf = await iconFileBuffer(f);
+        if (!buf) continue;
+        const ext = path.extname(f.name) || '';
+        const target = path.join(dir, safeFile(ic.group), `${safeFile(ic.row || ic.name || ic.id)}_v${f.v}${ext}`);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, buf);
+        done[f.id] = path.relative(dir, target);
+        n++;
+      }
+      if (n) saveSettings();
+    } catch (e) { console.error('İkon dosyaları kaydedilemedi:', e); }
+    finally { iconExportBusy = false; }
+    if (n) toDock('icons:folder', { folder: dir, saved: n });
+  }
+  setInterval(exportIcons, 5 * 60e3);   // ayrıca düzenli aralıklarla
+  // başkasından gelen yeni mesaj / dosya: Windows bildirimi
+  function iconActivity(list) {
+    const me = company.auth && company.auth.uid;
+    if (!me) return;
+    if (!Number.isFinite(settings.iconNotifyAt)) { settings.iconNotifyAt = Date.now(); saveSettings(); return; }
+    let mark = settings.iconNotifyAt, shown = 0;
+    for (const ic of list) {
+      const title = ic.nameTr || ic.name || ic.row || 'İkon';
+      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); if (shown++ < 3) popNotify(`💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
+      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); if (shown++ < 3) popNotify(`🎨 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
+    }
+    if (mark !== settings.iconNotifyAt) { settings.iconNotifyAt = mark; saveSettings(); }
+  }
+  function revealIcon(id) { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', id); }
+
+  ipcMain.handle('icons:get', () => company.iconsState());
+  ipcMain.on('icons:patch', (e, id, fields) => company.iconPatch(id, fields));
+  ipcMain.handle('icons:create', (e, fields) => { const id = newId(); return company.iconPatch(id, { group: 'Interactables', ...(fields || {}) }) ? id : null; });
+  ipcMain.on('icons:delete', (e, id) => company.iconDelete(id));
+  ipcMain.on('icons:chat', (e, id, text, images) => company.iconChatAdd(id, text, images));
+  ipcMain.handle('icons:upload', async (e, id, bytes, name, type) => {
+    try { return await uploadIconFile(id, Buffer.from(bytes), String(name || 'dosya'), type); }
+    catch (err) { console.error(err); return { error: 'Dosya yüklenemedi' }; }
+  });
+  ipcMain.handle('icons:pickUpload', async (e, id) => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const r = await dialog.showOpenDialog(w, { title: 'İkon dosyası yükle', properties: ['openFile', 'multiSelections'] });
+    if (r.canceled) return null;
+    const out = [];
+    for (const f of r.filePaths) {
+      try { out.push(await uploadIconFile(id, fs.readFileSync(f), path.basename(f), '')); } catch { out.push({ error: 'Dosya okunamadı: ' + path.basename(f) }); }
+    }
+    return out;
+  });
+  ipcMain.handle('icons:openFile', async (e, id, fid) => {
+    const ic = company.iconsState().find(x => x.id === id), f = ic && ic.files.find(x => x.id === fid);
+    if (!f) return { error: 'Dosya bulunamadı' };
+    const buf = await iconFileBuffer(f);
+    if (!buf) return { error: 'Dosya indirilemedi (bağlantı yok olabilir)' };
+    const err = await shell.openPath(localIconFile(f.id, f.name));
+    return err ? { error: err } : { ok: true };
+  });
+  ipcMain.handle('icons:folder', () => ({ folder: settings.iconFolder || '', missing: !!(settings.iconFolder && !fs.existsSync(settings.iconFolder)) }));
+  ipcMain.handle('icons:pickFolder', async e => {
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const r = await dialog.showOpenDialog(w, { title: 'İkon dosyaları hangi klasöre kaydedilsin?', properties: ['openDirectory', 'createDirectory'], defaultPath: settings.iconFolder || undefined });
+    if (r.canceled || !r.filePaths[0]) return null;
+    settings.iconFolder = r.filePaths[0];
+    settings.iconExported = {};   // yeni klasöre hepsi yeniden
+    saveSettings();
+    exportIcons();
+    return { folder: settings.iconFolder };
+  });
+  ipcMain.on('icons:openFolder', () => { if (settings.iconFolder) shell.openPath(settings.iconFolder); });
+  // Sheet'ten hazırlanmış içe aktarma dosyası (.json): satırlar ve küçültülmüş resimler
+  ipcMain.handle('icons:import', async e => {
+    if (!company.canImages()) return { error: 'Ekibe bağlı değilsin' };
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const r = await dialog.showOpenDialog(w, { title: 'İkon listesini içe aktar', filters: [{ name: 'Sidenote ikon listesi', extensions: ['json'] }], properties: ['openFile'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    let data;
+    try { data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { return { error: 'Dosya okunamadı' }; }
+    if (!data || data.kind !== 'sidenote-icons' || !Array.isArray(data.icons)) return { error: 'Bu bir Sidenote ikon listesi değil' };
+    const have = new Set(company.iconsState().map(x => x.group + '/' + x.row));
+    let added = 0, skipped = 0;
+    for (const [i, it] of data.icons.entries()) {
+      if (!it || !it.row || have.has((it.group || '') + '/' + it.row)) { skipped++; continue; }
+      const img = async v => { if (!v || !v.data) return ''; const res = await addTeamImage(Buffer.from(v.data, 'base64'), v.ext || 'png').catch(() => null); return res && res.name ? res.name : ''; };
+      const fields = {
+        group: it.group, row: it.row, name: it.name, nameTr: it.nameTr, asset: it.asset, desc: it.desc, note: it.note,
+        sheetState: it.sheetState, driveLink: it.driveLink, ord: i + 1,
+        steps: { ref: !!(it.steps && it.steps.ref), drawn: !!(it.steps && it.steps.drawn), painted: !!(it.steps && it.steps.painted), ingame: !!(it.steps && it.steps.ingame) },
+        preview: await img(it.preview), shot: await img(it.shot)
+      };
+      company.iconPatch(newId(), fields);
+      added++;
+      if (i % 10 === 9) toDock('icons:progress', { done: i + 1, total: data.icons.length });
+    }
+    return { added, skipped };
+  });
+
   // ---------- pano: bir sekmenin notları üç sütunda (Yapılacak / Yapılıyor / Bitti) ----------
   // Normal bir pencere: görev çubuğunda görünür, istenen monitöre taşınır, büyütülür.
   // Pano değişikliği önce kendi kopyasında gösterir ve sıra numarasıyla (seq) gönderir; ana süreç uygulayınca
@@ -803,7 +944,7 @@ function start() {
   }
   const BOARD_BAR = 44;
   function openBoard(space, tabId, bounds, opts = {}) {
-    space = space === 'company' ? 'company' : 'personal';
+    space = space === 'company' || space === 'icons' ? space : 'personal';
     if (typeof tabId !== 'string' || !tabId) return null;
     const open = liveBoards().find(w => w.space === space && w.tabId === tabId);
     if (open) { if (open.isMinimized()) open.restore(); open.show(); open.focus(); return open; }
@@ -1107,10 +1248,10 @@ function start() {
   };
   const company = new CompanySync({ store: companyStore });
   // panolar (panelin kendisi, pano kipinde) ekip ve hatırlatıcı olaylarını panelle birlikte alır
-  const BOARD_CHANNELS = new Set(['company:data', 'company:locks', 'company:status', 'company:presence', 'company:imgReady', 'reminders']);
+  const BOARD_CHANNELS = new Set(['company:data', 'company:locks', 'company:status', 'company:presence', 'company:imgReady', 'reminders', 'icons:data']);
   const toDock = (ch, ...a) => {
     if (dock && !dock.isDestroyed()) dock.webContents.send(ch, ...a);
-    if (BOARD_CHANNELS.has(ch)) for (const w of liveBoards()) if (w.space === 'company' || ch === 'company:status') w.webContents.send(ch, ...a);
+    if (BOARD_CHANNELS.has(ch)) for (const w of liveBoards()) if (w.space !== 'personal' || ch === 'company:status') w.webContents.send(ch, ...a);
   };
   company.on('data', d => { toDock('company:data', d); teamStickiesData(d); fetchTeamImages(d); });
   company.on('status', st => {
@@ -1119,6 +1260,7 @@ function start() {
   });
   company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); });
   company.on('inbox', m => handleInbox(m));
+  company.on('icons', list => { toDock('icons:data', list); fetchTeamImageNames(iconImageNames(list)); iconActivity(list); exportIconsSoon(); });
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
 
@@ -1174,8 +1316,13 @@ function start() {
   // panodaki notların bu bilgisayarda olmayan resimlerini indir (her resim bir kez)
   const teamFetch = new Map();   // ad → 'busy' ya da son başarısız deneme zamanı
   function fetchTeamImages(ui) {
-    if (!company.canImages() || !ui || !Array.isArray(ui.tabs)) return;
-    for (const t of ui.tabs) for (const n of t.notes || []) for (const name of n.images || []) {
+    if (!ui || !Array.isArray(ui.tabs)) return;
+    fetchTeamImageNames(ui.tabs.flatMap(t => (t.notes || []).flatMap(n => n.images || [])));
+  }
+  const iconImageNames = list => (list || []).flatMap(ic => [ic.preview, ic.shot, ...(ic.refs || []), ...ic.files.map(f => f.img), ...ic.chat.flatMap(m => m.images || [])]).filter(Boolean);
+  function fetchTeamImageNames(names) {
+    if (!company.canImages()) return;
+    for (const name of new Set(names)) {
       if (imgDirOf(name)) continue;
       const st = teamFetch.get(name);
       if (st === 'busy' || (st && Date.now() - st < 60000)) continue;
@@ -1200,7 +1347,7 @@ function start() {
       const dir = teamImagesDir();
       if (!fs.existsSync(dir)) return;
       const ui = company.uiState();
-      const used = new Set(ui.tabs.flatMap(t => t.notes.flatMap(n => n.images || [])).concat((ui.trash || []).flatMap(e => e.images || [])));
+      const used = new Set(ui.tabs.flatMap(t => t.notes.flatMap(n => n.images || [])).concat((ui.trash || []).flatMap(e => e.images || []), iconImageNames(company.iconsState())));
       (settings.refs || []).forEach(r => { const m = /^kref:\/\/img\/(.+)$/.exec(r.src || ''); if (m) used.add(decodeURIComponent(m[1])); });
       teamUploads.forEach(n => used.add(n));
       const old = Date.now() - 14 * 86400e3;

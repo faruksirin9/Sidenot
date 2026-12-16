@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="note.css">
 <link rel="stylesheet" href="board.css">
+<link rel="stylesheet" href="iconview.css">
 </head>
 <body class="mode-left side-right theme-night">
 
@@ -25,6 +26,7 @@
       <div class="space-seg" id="spaceSeg" role="group" aria-label="Not alanı">
         <button data-space="personal" aria-pressed="true">Kişisel</button>
         <button data-space="company" aria-pressed="false">Ekip<i class="st-dot" id="coDot"></i></button>
+        <button data-space="icons" aria-pressed="false">İkon<i class="ic-dot"></i></button>
       </div>
       <div class="side-label" id="tabsLabel">SEKMELER</div>
       <div class="side-list" id="tabs"></div>
@@ -84,6 +86,7 @@
         <button class="icon-btn" id="newImage" title="Panodaki resmi ekle (ya da resmi buraya sürükle)" aria-label="Panodaki resmi ekle" data-icon="image"></button>
       </div>
       <div class="notes" id="notes"></div>
+      <div class="icon-view" id="iconView"></div>
     </div>
     <div class="main-settings">
       <div class="head">
@@ -107,6 +110,7 @@
 <div class="menu hit" id="moreMenu"></div>
 <div class="menu hit" id="bTabMenu" role="menu"></div>
 <div class="menu hit tpl-menu" id="tplMenu" role="menu"></div>
+<div class="menu hit ic-menu" id="icMenu" role="menu"></div>
 <div class="menu hit" id="noteMenu"></div>
 <div class="menu hit font-menu" id="fontMenu" role="dialog" aria-label="Yazı tipi seç"></div>
 <div class="menu hit color-menu" id="colorMenu" role="dialog" aria-label="Renk seç"></div>
@@ -117,6 +121,7 @@
 <script src="icons.js"></script>
 <script src="render.js"></script>
 <script src="editor.js"></script>
+<script src="iconview.js"></script>
 <script src="dock.js"></script>
 </body>
 </html>

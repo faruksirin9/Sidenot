@@ -160,6 +160,7 @@ class CompanySync extends EventEmitter {
     this.inboxSeen = new Set();   // işlenen gelen kutusu mesajları
     this.mentionQ = new Map();    // not id → { before, timer }: yazma bitince bahsedilenlere haber ver
     this.histAt = new Map();      // not id → son geçmiş kaydı (çok sık kaydedilmesin)
+    this.lastIconsSig = null;
     this.presenceT = null; this.presenceTick = null; this.lastPresenceSig = '';
     this.store = store;
     this.fetch = fetchImpl || ((...a) => fetch(...a));
@@ -338,6 +339,116 @@ class CompanySync extends EventEmitter {
   // Resimler panonun dışında, ayrı bir yolda durur (teams/{kod}_img): canlı akış onları taşımasın,
   // her açılışta hepsi inmesin. Her kişi bir resmi yalnızca bir kez indirir (yerelde saklanır).
   canImages() { return !!(this.cfg && this.keyMode() && this.auth); }
+  // ---------- ikonlar (sanatçıyla çalışma) ----------
+  // icons/{id} = { group, row, name, nameTr, asset, desc, note, sheetState, driveLink, steps:{ref,drawn,painted,ingame},
+  //               preview, shot, refs:"a|b", files:{fid:{name,v,size,type,img,by,at}}, t, by }
+  // iconChat/{id}/{mid} = { text, images:"a|b", by, byUid, at }
+  // Dosyaların kendisi canlı akışın dışında: teams/{kod}_files/{fid} = { d: base64, type, name }
+  iconsState() {
+    const raw = this.mirror.icons || {}, chat = this.mirror.iconChat || {};
+    const list = [];
+    for (const [id, v] of Object.entries(raw)) {
+      if (!v || typeof v !== 'object') continue;
+      const files = Object.entries(v.files || {}).filter(([, f]) => f && typeof f === 'object')
+        .map(([fid, f]) => ({ id: fid, name: String(f.name || 'dosya'), v: Number(f.v) || 1, size: Number(f.size) || 0, type: String(f.type || ''), img: IMG_NAME.test(f.img || '') ? f.img : '', by: String(f.by || ''), byUid: String(f.byUid || ''), at: Number(f.at) || 0 }))
+        .sort((a, b) => a.at - b.at);
+      const msgs = Object.entries(chat[id] || {}).filter(([, m]) => m && typeof m === 'object')
+        .map(([mid, m]) => ({ id: mid, text: String(m.text || ''), images: imagesOf(m.images), by: String(m.by || ''), byUid: String(m.byUid || ''), at: Number(m.at) || 0 }))
+        .sort((a, b) => a.at - b.at);
+      const st = v.steps || {};
+      list.push({
+        id, group: String(v.group || 'Diğer'), row: String(v.row || ''), name: String(v.name || ''), nameTr: String(v.nameTr || ''),
+        asset: String(v.asset || ''), desc: String(v.desc || ''), note: String(v.note || ''), sheetState: String(v.sheetState || ''), driveLink: String(v.driveLink || ''),
+        steps: { ref: st.ref === true, drawn: st.drawn === true, painted: st.painted === true, ingame: st.ingame === true },
+        preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '', refs: imagesOf(v.refs),
+        files, chat: msgs, ord: Number(v.ord) || 0, t: Number(v.t) || 0, by: String(v.by || '')
+      });
+    }
+    return list.sort((a, b) => (a.group.localeCompare(b.group, 'tr')) || (a.ord - b.ord) || a.row.localeCompare(b.row));
+  }
+  emitIcons(force) {
+    const list = this.iconsState();
+    const sig = JSON.stringify(list);
+    if (!force && sig === this.lastIconsSig) return;
+    this.lastIconsSig = sig;
+    this.emit('icons', list);
+  }
+  iconSafeId(id) { return typeof id === 'string' && /^[\w-]{1,64}$/.test(id); }
+  // alan alan yazılır: iki kişi aynı ikonun farklı alanlarını değiştirse ikisi de kalır
+  iconPatch(id, fields) {
+    if (!this.auth || !this.iconSafeId(id) || !fields || typeof fields !== 'object') return false;
+    const ALLOWED = ['group', 'row', 'name', 'nameTr', 'asset', 'desc', 'note', 'sheetState', 'driveLink', 'preview', 'shot', 'refs', 'ord'];
+    for (const [k, v] of Object.entries(fields)) {
+      if (k === 'steps' && v && typeof v === 'object') { for (const s of ['ref', 'drawn', 'painted', 'ingame']) if (s in v) this.setPending(`icons/${id}/steps/${s}`, v[s] === true ? true : null); continue; }
+      if (k === 'refs') { this.setPending(`icons/${id}/refs`, imagesStr(v)); continue; }
+      if (!ALLOWED.includes(k)) continue;
+      this.setPending(`icons/${id}/${k}`, v === null || v === '' ? null : (typeof v === 'number' ? v : String(v).slice(0, 20000)));
+    }
+    this.setPending(`icons/${id}/t`, Date.now());
+    this.setPending(`icons/${id}/by`, this.auth.name || '');
+    this.afterLocal();
+    return true;
+  }
+  iconDelete(id) {
+    if (!this.auth || !this.iconSafeId(id)) return false;
+    this.setPending(`icons/${id}`, null); this.setPending(`iconChat/${id}`, null);
+    this.afterLocal();
+    return true;
+  }
+  iconChatAdd(id, text, images) {
+    if (!this.auth || !this.iconSafeId(id)) return false;
+    const mid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    this.setPending(`iconChat/${id}/${mid}`, { text: String(text || '').slice(0, 5000), images: imagesStr(images), by: this.auth.name || 'Biri', byUid: this.auth.uid, at: Date.now() });
+    this.setPending(`icons/${id}/t`, Date.now());
+    this.afterLocal();
+    return true;
+  }
+  iconFileMeta(id, fid, meta) {
+    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid)) return false;
+    this.setPending(`icons/${id}/files/${fid}`, meta ? { ...meta, by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null);
+    this.setPending(`icons/${id}/t`, Date.now());
+    this.afterLocal();
+    return true;
+  }
+  // Firebase tek istekte bir yolun hem kendisini hem altını kabul etmez: bekleyenleri birleştir
+  setPending(path, v) {
+    for (const k of Object.keys(this.pending)) if (k.startsWith(path + '/')) delete this.pending[k];
+    for (const k of Object.keys(this.pending)) {
+      if (!path.startsWith(k + '/')) continue;
+      const anc = this.pending[k];
+      if (anc && typeof anc === 'object') this.pending[k] = CompanySync.setAt(clone(anc), path.slice(k.length + 1), clone(v));
+      else delete this.pending[k];
+      if (k in this.pending) { this.mirror = CompanySync.setAt(this.mirror, path, clone(v)); return; }
+    }
+    this.pending[path] = v;
+    this.mirror = CompanySync.setAt(this.mirror, path, clone(v));
+  }
+  afterLocal() { this.saveCacheSoon(); this.flushSoon(150); this.emitIcons(); }
+  fileUrl(fid, tok) {
+    const root = this.keyMode() ? `teams/${this.cfg.team}_files` : 'team_files';
+    return `${this.cfg.databaseURL}/${root}/${fid}.json${tok ? '?auth=' + encodeURIComponent(tok) : ''}`;
+  }
+  async fileRest(method, fid, body) {
+    if (!this.auth || !this.iconSafeId(fid)) return { ok: false };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const tok = await this.token();
+      const res = await this.fetch(this.fileUrl(fid, tok), { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+      if (res.status === 401 && attempt === 0) { this.auth.expiresAt = 0; continue; }
+      const text = await res.text();
+      let json = null; try { json = text ? JSON.parse(text) : null; } catch {}
+      return { ok: res.ok, json };
+    }
+    return { ok: false };
+  }
+  async putFile(fid, buf, type, name) {
+    try { const r = await this.fileRest('PUT', fid, { d: Buffer.from(buf).toString('base64'), type: String(type || ''), name: String(name || '') }); return !!r.ok; }
+    catch { return false; }
+  }
+  async getFile(fid) {
+    try { const r = await this.fileRest('GET', fid); return r.ok && r.json && typeof r.json.d === 'string' ? Buffer.from(r.json.d, 'base64') : null; }
+    catch { return null; }
+  }
+
   // ---------- ekip listesi, gelen kutusu (@bahsetme, ekrana yapışkan not), geçmiş ----------
   // roster/{uid} = { name, seen }: ekipte kimler var (çevrimiçi olmasalar da)
   joinRoster() {
@@ -607,6 +718,7 @@ class CompanySync extends EventEmitter {
     // henüz gönderilmemiş yerel değişiklikleri sunucudan gelen verinin üstüne tekrar uygula
     for (const [p, v] of Object.entries(this.pending)) this.mirror = CompanySync.setAt(this.mirror, p, clone(v));
     this.checkInbox();
+    this.emitIcons();
     // kilitlerin görülme zamanı (yerel saatle; bilgisayar saatleri farklı olabilir).
     // Yalnızca şu an var olan kilitler tutulur: her yenilemede yeni kayıt birikmesin.
     const locks = (this.mirror.locks) || {};

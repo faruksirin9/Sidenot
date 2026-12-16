@@ -90,6 +90,18 @@ Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları aras�
 - Ekibe katılım için Ayarlar › **Ekip** › **Davet mesajını kopyala**: indirme bağlantısı, 3 adım ve ekip kodu tek mesajda.
 - Kurulum için `firebase/FIREBASE_KURULUM.md` dosyasına bak. Bu kurulumu yalnızca ekibi kuran kişi bir kez yapar.
 
+## İkon sayfası (ikon sanatçısıyla çalışma)
+
+Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir listede durur; ikon sanatçısı da Sidenote'u kurup aynı ekip koduyla katılır.
+
+- **Liste:** önizleme, Türkçe/İngilizce ad, durum, 4 adım noktası, dosya ve mesaj sayısı, son hareket. Üstte arama, durum süzgeçleri (Başlanmadı, Referans, Çizildi, Boyandı, Oyunda, Okunmamış) ve ilerleme çubuğu. Sol sütunda gruplar (Interactables, NPC…).
+- **İkon sayfası:** satıra tıkla. Durum adımları (**Referans iletildi › Çizildi › Boyandı › Oyuna eklendi**), mevcut ikon ve oyundan görüntü, referans görseller (tıkla, sürükle ya da yapıştır), tasarım açıklaması ve not, **Final dosyalar**, **Yazışma** ve bilgiler (satır adı, asset yolu, Drive linki).
+- **Final dosyalar:** sanatçı **Yükle**'ye basar ya da dosyayı kutuya sürükler. Her yükleme yeni sürüm olur (v1, v2…), en sonuncusu **SON** etiketiyle üstte. Resim dosyalarının önizlemesi listede de görünür. Tek dosya en fazla 10 MB; daha büyükleri Drive'a konup linki **Drive linki** alanına yazılır.
+- **Kayıt klasörü:** **⋯ › Klasör seç…** Yüklenen final dosyalar o klasöre `Grup\SatırAdı_v2.png` adıyla kendiliğinden kaydedilir (hemen ve 5 dakikada bir). Google Drive masaüstü uygulamasının klasörünü seçersen dosyalar Drive'a da gider; Google girişi gerekmez. Klasördeki dosyaları silersen yeniden yazılmaz.
+- **Bildirim:** başkası mesaj yazınca ya da dosya yükleyince Windows bildirimi gelir; tıklayınca o ikon açılır. **İkon** düğmesindeki kırmızı nokta okunmamış bir şey olduğunu söyler.
+- **İçe aktarma:** **⋯ › Sheet listesini içe aktar…** ile hazırlanmış `.sidenote.json` dosyası yüklenir (satırlar, durumlar, küçültülmüş resimler). Aynı satır ikinci kez eklenmez. Bu dosya oyun görselleri içerdiği için depoya konmaz.
+- **Büyük pencere:** listenin üstündeki pano düğmesi İkon sayfasını ayrı, geniş bir pencerede açar.
+
 ## Claude ile kullanım (MCP)
 
 Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle", "shader maddesini bitti işaretle", "notlarımda LOD geçenleri bul" gibi. Panoyu da bilir: "Yapılıyor'da ne var?", "kuyruk kartını Bitti'ye al", "#bug etiketli kartları listele", "yarın 10'da bana bu notu hatırlat" diyebilirsin.
@@ -114,6 +126,7 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - Eklenen resimler: `%APPDATA%\KenarNotlari\images`
 - Açık resim pencereleri ve konumları uygulama yeniden açıldığında geri gelir
 - Her gün otomatik yedek alınır ve son 7 yedek saklanır: `backups\notes-YYYY-MM-DD.json`
+- İkon dosyalarının bu bilgisayardaki kopyası: `%APPDATA%\KenarNotlari\icon-files`
 - Ekip notlarındaki adın ve oturum: `%APPDATA%\KenarNotlari\company-auth.json` (Windows'un kendi şifrelemesiyle saklanır). Ekip notlarının çevrimdışı kopyası: `company-cache.json`
 - Ayarlar › Hakkında › **Değiştir…** ile notları OneDrive veya Dropbox klasörüne taşıyabilirsin. Aynı dosyayı iki bilgisayarda **aynı anda** açık tutma.
 
@@ -124,6 +137,7 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `src/quick.html / quick.js`: hızlı not penceresi
 - `src/ref.html / ref.js`: resim görüntüleme penceresi
 - `src/sticky.html / sticky.js`: yapışkan not penceresi
+- `src/iconview.js / iconview.css`: İkon sayfası (liste, ikon sayfası, dosyalar, yazışma)
 - `src/board.css`: pano kipi (pano penceresi panelin kendisidir: `dock.html?board=1`, kartlar üç sütunda)
 - `src/theme.css`: tema renkleri (panel ve pano ortak)
 - `src/editor.js / note.css`: not düzenleyici (göründüğü gibi düzenleme, onay kutuları, kod blokları, linkler, geri al) — panel ve yapışkan not ortak

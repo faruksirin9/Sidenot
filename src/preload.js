@@ -61,6 +61,24 @@ contextBridge.exposeInMainWorld('api', {
   companyHistory: noteId => ipcRenderer.invoke('company:history', noteId),
   companyHistoryMark: noteId => ipcRenderer.send('company:historyMark', noteId),
 
+  // ikonlar (sanatçıyla çalışma)
+  iconsGet: () => ipcRenderer.invoke('icons:get'),
+  onIcons: cb => on('icons:data', cb),
+  onIconReveal: cb => on('icons:reveal', cb),
+  onIconFolder: cb => on('icons:folder', cb),
+  onIconProgress: cb => on('icons:progress', cb),
+  iconPatch: (id, fields) => ipcRenderer.send('icons:patch', id, fields),
+  iconCreate: fields => ipcRenderer.invoke('icons:create', fields),
+  iconDelete: id => ipcRenderer.send('icons:delete', id),
+  iconChat: (id, text, images) => ipcRenderer.send('icons:chat', id, text, images),
+  iconUpload: (id, bytes, name, type) => ipcRenderer.invoke('icons:upload', id, bytes, name, type),
+  iconPickUpload: id => ipcRenderer.invoke('icons:pickUpload', id),
+  iconOpenFile: (id, fid) => ipcRenderer.invoke('icons:openFile', id, fid),
+  iconFolder: () => ipcRenderer.invoke('icons:folder'),
+  iconPickFolder: () => ipcRenderer.invoke('icons:pickFolder'),
+  iconOpenFolder: () => ipcRenderer.send('icons:openFolder'),
+  iconImport: () => ipcRenderer.invoke('icons:import'),
+
   // hatırlatıcı
   setReminder: (space, noteId, at) => ipcRenderer.send('reminder:set', space, noteId, at),
   getReminders: () => ipcRenderer.invoke('reminders:get'),
