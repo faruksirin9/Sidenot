@@ -838,14 +838,19 @@ function start() {
     const me = company.auth && company.auth.uid;
     if (!me) return;
     if (!Number.isFinite(settings.iconNotifyAt)) { settings.iconNotifyAt = Date.now(); saveSettings(); return; }
-    let mark = settings.iconNotifyAt, shown = 0;
+    let mark = settings.iconNotifyAt, shown = 0, extra = 0;
+    const pop = (...a) => { if (shown++ < 3) popNotify(...a); else extra++; };
     for (const ic of list) {
       const title = ic.nameTr || ic.name || ic.row || 'İkon';
-      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); if (shown++ < 3) popNotify(`💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
-      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); if (shown++ < 3) popNotify(`🎨 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
+      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && r.byUid !== me) { mark = Math.max(mark, r.at); pop(`${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, `${r.by} işaretledi`, () => revealIcon(ic.id)); }
+      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); pop(`💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
+      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); pop(`📥 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
     }
+    if (extra) popNotify(`İkonlarda ${extra} yenilik daha`, 'Hepsi İkon › Bildirimler’de', () => { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', ':feed'); });
     if (mark !== settings.iconNotifyAt) { settings.iconNotifyAt = mark; saveSettings(); }
   }
+  const STEP_NAMES = { ref: 'Referans iletildi', started: 'Başlandı', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyuna eklendi' };
+  const STEP_EMOJI = { ref: '📎', started: '✏️', drawn: '🖊️', painted: '🎨', ingame: '🎮' };
   function revealIcon(id) { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', id); }
 
   ipcMain.handle('icons:get', () => company.iconsState());
@@ -904,10 +909,10 @@ function start() {
       const fields = {
         group: it.group, row: it.row, name: it.name, nameTr: it.nameTr, asset: it.asset, desc: it.desc, note: it.note,
         sheetState: it.sheetState, driveLink: it.driveLink, ord: i + 1,
-        steps: { ref: !!(it.steps && it.steps.ref), drawn: !!(it.steps && it.steps.drawn), painted: !!(it.steps && it.steps.painted), ingame: !!(it.steps && it.steps.ingame) },
+        steps: Object.fromEntries(['ref', 'started', 'drawn', 'painted', 'ingame'].map(k => [k, !!(it.steps && it.steps[k])])),
         preview: await img(it.preview), shot: await img(it.shot)
       };
-      company.iconPatch(newId(), fields);
+      company.iconPatch(newId(), fields, { quiet: true });
       added++;
       if (i % 10 === 9) toDock('icons:progress', { done: i + 1, total: data.icons.length });
     }

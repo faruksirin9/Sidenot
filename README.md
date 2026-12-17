@@ -94,11 +94,16 @@ Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları aras�
 
 Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir listede durur; ikon sanatçısı da Sidenote'u kurup aynı ekip koduyla katılır.
 
-- **Liste:** önizleme, Türkçe/İngilizce ad, durum, 4 adım noktası, dosya ve mesaj sayısı, son hareket. Üstte arama, durum süzgeçleri (Başlanmadı, Referans, Çizildi, Boyandı, Oyunda, Okunmamış) ve ilerleme çubuğu. Sol sütunda gruplar (Interactables, NPC…).
-- **İkon sayfası:** satıra tıkla. Durum adımları (**Referans iletildi › Çizildi › Boyandı › Oyuna eklendi**), mevcut ikon ve oyundan görüntü, referans görseller (tıkla, sürükle ya da yapıştır), tasarım açıklaması ve not, **Final dosyalar**, **Yazışma** ve bilgiler (satır adı, asset yolu, Drive linki).
+- **Liste:** önizleme, Türkçe/İngilizce ad, durum, 4 adım noktası, dosya ve mesaj sayısı, son hareket. Üstte arama, durum süzgeçleri (Başlanmadı, Referans, Başlandı, Çizildi, Boyandı, Oyunda, Okunmamış) ve ilerleme çubuğu. Sol sütunda gruplar (Interactables, NPC…).
+- **İkon sayfası:** satıra tıkla. Durum adımları (**Referans iletildi › Başlandı › Çizildi › Boyandı › Oyuna eklendi**; sanatçı çizime başlayınca **Başlandı**'yı işaretler), mevcut ikon ve oyundan görüntü, referans görseller (tıkla, sürükle ya da yapıştır), tasarım açıklaması ve not, **Final dosyalar**, **Yazışma** ve bilgiler (satır adı, asset yolu, Drive linki).
 - **Final dosyalar:** sanatçı **Yükle**'ye basar ya da dosyayı kutuya sürükler. Her yükleme yeni sürüm olur (v1, v2…), en sonuncusu **SON** etiketiyle üstte. Resim dosyalarının önizlemesi listede de görünür. Tek dosya en fazla 10 MB; daha büyükleri Drive'a konup linki **Drive linki** alanına yazılır.
 - **Kayıt klasörü:** **⋯ › Klasör seç…** Yüklenen final dosyalar o klasöre `Grup\SatırAdı_v2.png` adıyla kendiliğinden kaydedilir (hemen ve 5 dakikada bir). Google Drive masaüstü uygulamasının klasörünü seçersen dosyalar Drive'a da gider; Google girişi gerekmez. Klasördeki dosyaları silersen yeniden yazılmaz.
-- **Bildirim:** başkası mesaj yazınca ya da dosya yükleyince Windows bildirimi gelir; tıklayınca o ikon açılır. **İkon** düğmesindeki kırmızı nokta okunmamış bir şey olduğunu söyler.
+- **Bildirimler:** başkası bir ikonu başlatınca, çizince, boyayınca (her adım), dosya yükleyince ya da mesaj yazınca:
+  - Windows bildirimi gelir; tıklayınca o ikon açılır (çok sayıda varsa tek özet bildirim).
+  - İkon listenin üstündeki **zil** ve sol sütundaki **Bildirimler** satırı yeni olanları sayar. Açınca kim, hangi ikonda, ne yaptı listelenir; tıklayınca ikon açılır. **Hepsini okundu say** ile temizlenir.
+  - Listede o ikonda **YENİ · Boyandı** gibi kırmızı bir etiket ve satırın solunda kırmızı çizgi çıkar. İkonu açınca kalkar.
+  - Panel kapalıyken raydaki kişi düğmesinde kırmızı nokta görünür; tıklayınca bildirimler açılır.
+  - İçe aktarılan durumlar bildirim üretmez.
 - **İçe aktarma:** **⋯ › Sheet listesini içe aktar…** ile hazırlanmış `.sidenote.json` dosyası yüklenir (satırlar, durumlar, küçültülmüş resimler). Aynı satır ikinci kez eklenmez. Bu dosya oyun görselleri içerdiği için depoya konmaz.
 - **Büyük pencere:** listenin üstündeki pano düğmesi İkon sayfasını ayrı, geniş bir pencerede açar.
 

@@ -360,7 +360,7 @@
 
   // gelen veride: sekme listesi (ad, renk, sayı, seçili) değiştiyse yeniden kur
   let tabsSig = '';   // ekranda çizili sekme listesinin imzası (renderTabs her çizimde günceller)
-  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [iconView.group, iconView.counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
+  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [iconView.group, iconView.mode, iconView.counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
     urgentList().filter(([n]) => !isComplete(n)).length, trashList().length]);
   function renderTabsIfChanged() {
     if (curTabsSig() === tabsSig && (isIcons() || railTabs.childElementCount === state.tabs.length)) return;
@@ -2141,6 +2141,7 @@
     rs.title = co ? 'Ekip notları gösteriliyor · tıkla: kişisel notlara geç' : 'Kişisel notlar gösteriliyor · tıkla: ekip notlarına geç';
     rs.setAttribute('aria-label', rs.title);
     renderOnline();
+    updateIconDot();
   }
   $('spaceSeg').addEventListener('click', e => { const b = e.target.closest('[data-space]'); if (b) { setSpace(b.dataset.space); if (b.dataset.space === 'icons' && !panelOpen) openPanel(); } });
 
@@ -2161,7 +2162,11 @@
     const c = iconView ? iconView.counts() : { unread: 0 };
     const b = $('spaceSeg').querySelector('[data-space="icons"]');
     b.classList.toggle('has-unread', !!c.unread);
-    b.title = c.unread ? `İkonlar · ${c.unread} yeni mesaj/dosya` : 'İkonlar: ikon sanatçısıyla çalışma (ekipte ortak)';
+    b.title = c.events ? `İkonlar · ${c.events} yeni bildirim` : 'İkonlar: ikon sanatçısıyla çalışma (ekipte ortak)';
+    // panel kapalıyken de görünsün: raydaki düğmede küçük kırmızı nokta
+    const rs = $('railSpace');
+    rs.classList.toggle('ic-alert', !!c.events);
+    if (c.events) { rs.title = `İkonlarda ${c.events} yeni bildirim · tıkla: göster`; rs.setAttribute('aria-label', rs.title); }
   }
   function renderIconSide() {
     railTabs.innerHTML = '';
@@ -2169,7 +2174,7 @@
     const c = iconView.counts(), cur = iconView.group;
     const row = (key, label, cnt, icon) => {
       const b = document.createElement('button');
-      b.className = 'side-row' + (view === 'notes' && cur === key ? ' on' : '');
+      b.className = 'side-row' + (view === 'notes' && cur === key && iconView.mode !== 'feed' ? ' on' : '');
       b.title = label;
       b.innerHTML = (icon ? Icons.svg(icon) : '<i class="dot"></i>') + '<span class="name"></span><span class="cnt"></span>';
       b.querySelector('.name').textContent = label;
@@ -2179,8 +2184,24 @@
     };
     row('all', 'Tümü', c.all, 'palette');
     iconView.groups().forEach(g => row(g, g, c['g:' + g]));
+    // bildirimler: başkalarının işaretlediği, yüklediği, yazdığı
+    const f = document.createElement('button');
+    f.className = 'side-row special ic-side-feed' + (view === 'notes' && iconView.mode === 'feed' ? ' on' : '') + (c.events ? ' has' : '');
+    f.title = 'Bildirimler';
+    f.innerHTML = Icons.svg('bell') + '<span class="name">Bildirimler</span><span class="cnt"></span>';
+    f.querySelector('.cnt').textContent = c.events || '';
+    f.onclick = () => { view = 'notes'; if (!panelOpen) openPanel(); iconView.openFeed(); };
+    tabsEl.appendChild(f);
   }
   $('railSpace').addEventListener('click', () => {
+    // ikonlarda yenilik varsa kırmızı noktalı düğme bildirimleri açar
+    if ($('railSpace').classList.contains('ic-alert') && !(isIcons() && panelOpen && iconView.mode === 'feed')) {
+      if (!isIcons()) setSpace('icons', true);
+      view = 'notes';
+      if (!panelOpen) openPanel();
+      iconView.openFeed();
+      return;
+    }
     setSpace(isCompany() ? 'personal' : 'company', true);
     if (!panelOpen) openPanel();
   });

@@ -7,15 +7,25 @@
 
   const STEPS = [
     ['ref', 'Referans iletildi'],
+    ['started', 'Başlandı'],
     ['drawn', 'Çizildi'],
     ['painted', 'Boyandı'],
     ['ingame', 'Oyuna eklendi']
   ];
-  const STATUS = [['all', 'Tümü'], ['none', 'Başlanmadı'], ['ref', 'Referans'], ['drawn', 'Çizildi'], ['painted', 'Boyandı'], ['ingame', 'Oyunda'], ['unread', 'Okunmamış']];
+  const STATUS = [['all', 'Tümü'], ['none', 'Başlanmadı'], ['ref', 'Referans'], ['started', 'Başlandı'], ['drawn', 'Çizildi'], ['painted', 'Boyandı'], ['ingame', 'Oyunda'], ['unread', 'Okunmamış']];
   const FILE_MAX = 10 * 1024 * 1024;
   const lowTr = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i');
-  const stepOf = ic => (ic.steps.ingame ? 'ingame' : ic.steps.painted ? 'painted' : ic.steps.drawn ? 'drawn' : ic.steps.ref ? 'ref' : 'none');
-  const STEP_LABEL = { none: 'Başlanmadı', ref: 'Referans iletildi', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyunda' };
+  const stepOf = ic => (ic.steps.ingame ? 'ingame' : ic.steps.painted ? 'painted' : ic.steps.drawn ? 'drawn' : ic.steps.started ? 'started' : ic.steps.ref ? 'ref' : 'none');
+  const STEP_LABEL = { none: 'Başlanmadı', ref: 'Referans iletildi', started: 'Başlandı', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyunda' };
+  const STEP_DONE = { ref: 'referansı iletti', started: 'çizime başladı', drawn: 'çizdi', painted: 'boyadı', ingame: 'oyuna ekledi' };
+  // bir ikondaki olaylar: adım işaretleme, dosya yükleme, mesaj
+  function eventsOf(ic) {
+    const out = [];
+    for (const [k, r] of Object.entries(ic.stepBy || {})) out.push({ kind: 'step', step: k, at: r.at, by: r.by, byUid: r.byUid, ic });
+    for (const f of ic.files) out.push({ kind: 'file', at: f.at, by: f.by, byUid: f.byUid, file: f, ic });
+    for (const m of ic.chat) out.push({ kind: 'chat', at: m.at, by: m.by, byUid: m.byUid, msg: m, ic });
+    return out;
+  }
   const titleOf = ic => ic.nameTr || ic.name || ic.row || 'Adsız ikon';
   const sizeText = b => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
   function ago(t) {
@@ -46,12 +56,16 @@
       onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
       iconPatch: (id, f) => {
         const ic = find(id); if (!ic) return;
-        for (const [k, v] of Object.entries(f)) { if (k === 'steps') Object.assign(ic.steps, v); else ic[k] = v; }
+        for (const [k, v] of Object.entries(f)) {
+          if (k !== 'steps') { ic[k] = v; continue; }
+          Object.assign(ic.steps, v); ic.stepBy = ic.stepBy || {};
+          for (const [s, on] of Object.entries(v)) { if (on) ic.stepBy[s] = { by: me().name, byUid: me().uid, at: Date.now() }; else delete ic.stepBy[s]; }
+        }
         ic.t = Date.now(); ic.by = me().name; setTimeout(emit);
       },
       iconCreate: async f => {
         const id = nid();
-        st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, drawn: false, painted: false, ingame: false }, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
+        st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, started: false, drawn: false, painted: false, ingame: false }, stepBy: {}, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
         setTimeout(emit); return id;
       },
       iconDelete: id => { st.list = st.list.filter(x => x.id !== id); setTimeout(emit); },
@@ -92,16 +106,17 @@
     try { const b = Number(localStorage.getItem(BASE)); if (b) base = b; else localStorage.setItem(BASE, String(base)); } catch {}
     const me = () => ctx.myUid() || 'me';
     const seenAt = ic => seen[ic.id] || base;
-    const unread = ic => {
-      const s = seenAt(ic), u = me();
-      return ic.chat.filter(m => m.byUid !== u && m.at > s).length + ic.files.filter(f => f.byUid && f.byUid !== u && f.at > s).length;
-    };
+    const fromOthers = e => e.byUid && e.byUid !== me();
+    const newEvents = ic => { const s = seenAt(ic); return eventsOf(ic).filter(e => fromOthers(e) && e.at > s); };
+    const unread = ic => newEvents(ic).length;
+    // listede “YENİ · Boyandı” gibi: okunmamış en ileri adım
+    const newStep = ic => { let best = null; for (const e of newEvents(ic)) if (e.kind === 'step' && (!best || STEPS.findIndex(x => x[0] === e.step) > STEPS.findIndex(x => x[0] === best))) best = e.step; return best; };
     function markSeen(ic) {
       if (!ic || unread(ic) === 0 && seen[ic.id]) return;
       seen[ic.id] = Date.now();
       try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch {}
     }
-    const lastAct = ic => Math.max(ic.t || 0, ...ic.chat.map(m => m.at), ...ic.files.map(f => f.at));
+    const lastAct = ic => Math.max(ic.t || 0, ...eventsOf(ic).map(e => e.at));
     const byId = id => list.find(x => x.id === id);
     const groups = () => [...new Set(list.map(x => x.group))].sort((a, b) => a.localeCompare(b, 'tr'));
     const latestImg = ic => { for (let i = ic.files.length - 1; i >= 0; i--) if (ic.files[i].img) return ic.files[i].img; return ic.preview || ''; };
@@ -163,9 +178,13 @@
         const id = await api.iconCreate({ group: filter.group !== 'all' ? filter.group : (groups()[0] || 'Interactables'), nameTr: '' });
         if (id) { pendingOpen = id; if (byId(id)) openIcon(id, true); }
       };
+      const total = list.reduce((n, ic) => n + unread(ic), 0);
+      const bell = btn('icon-btn ic-bell' + (total ? ' has' : ''), '', 'bell', total ? `Bildirimler: ${total} yeni` : 'Bildirimler');
+      if (total) { const b = el('span', 'ic-badge'); b.textContent = total > 99 ? '99+' : total; bell.appendChild(b); }
+      bell.onclick = () => openFeed();
       const more = btn('icon-btn', '', 'more', 'Diğer: içe aktar, kayıt klasörü');
       more.onclick = e => openMore(e.currentTarget);
-      top.append(find, add, more);
+      top.append(find, bell, add, more);
       if (!ctx.BOARD) { const big = btn('icon-btn', '', 'board', 'Büyük pencerede aç'); big.onclick = () => ctx.openBig(); top.insertBefore(big, more); }
       wrap.appendChild(top);
       // durum çipleri + ilerleme
@@ -223,6 +242,9 @@
         const sub = el('span', 'ic-sub');
         const pill = el('span', 'ic-pill s-' + stepOf(ic)); pill.textContent = STEP_LABEL[stepOf(ic)];
         sub.append(pill, dots(ic));
+        const ns = newStep(ic);
+        if (ns) { const tg = el('span', 'ic-new'); tg.textContent = 'YENİ · ' + (STEPS.find(x => x[0] === ns) || [, ns])[1]; sub.insertBefore(tg, pill); r.classList.add('has-new'); }
+        else if (unread(ic)) r.classList.add('has-new');
         const meta = el('span', 'ic-meta');
         meta.textContent = [ic.row, filter.group === 'all' && groups().length > 1 ? ic.group : '', ic.files.length ? ic.files.length + ' dosya' : '', ic.chat.length ? ic.chat.length + ' mesaj' : ''].filter(Boolean).join(' · ');
         sub.appendChild(meta);
@@ -260,6 +282,53 @@
       if (!r) return;
       if (r.error) { toast(r.error); return; }
       toast(`${r.added} ikon eklendi` + (r.skipped ? ` · ${r.skipped} zaten vardı` : ''), null, null, 5000);
+    }
+
+    // ---- bildirimler: başkalarının adım işaretlemesi, dosyası ve mesajı ----
+    function openFeed() {
+      const scrollEl = host.querySelector('.ic-list'); if (scrollEl) listScroll = scrollEl.scrollTop;
+      flushPatches(); mode = 'feed'; openId = null; ctx.onChange(); render();
+    }
+    function feedText(e) {
+      if (e.kind === 'step') return STEP_DONE[e.step] || e.step;
+      if (e.kind === 'file') return `v${e.file.v} yükledi · ${e.file.name}`;
+      const t = e.msg.text ? e.msg.text.replace(/\s+/g, ' ') : '';
+      return t ? 'yazdı: “' + (t.length > 90 ? t.slice(0, 88) + '…' : t) + '”' : 'resim gönderdi';
+    }
+    function renderFeed() {
+      const wrap = el('div', 'ic-detail ic-feed');
+      const head = el('div', 'ic-dhead');
+      const back = btn('icon-btn', '', 'back', 'Listeye dön (Esc)'); back.onclick = backToList;
+      const title = el('div', 'ic-dtitle');
+      const h = el('b', 'ic-dname'); h.textContent = 'Bildirimler';
+      const all = list.flatMap(eventsOf).filter(fromOthers).sort((a, b) => b.at - a.at);
+      const fresh = all.filter(e => e.at > seenAt(e.ic));
+      const sm = el('small', 'ic-dsub'); sm.textContent = fresh.length ? fresh.length + ' yeni' : 'Yeni bir şey yok';
+      title.append(h, sm);
+      head.append(back, title);
+      if (fresh.length) {
+        const rd = btn('btn ic-readall', 'Hepsini okundu say', 'check');
+        rd.onclick = () => { const t = Date.now(); for (const ic of list) seen[ic.id] = t; try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch {} ctx.onChange(); render(); };
+        head.appendChild(rd);
+      }
+      wrap.appendChild(head);
+      const body = el('div', 'ic-list ic-events');
+      const items = all.slice(0, 80).map(e => {
+        const r = el('button', 'ic-ev' + (e.at > seenAt(e.ic) ? ' new' : '') + ' k-' + (e.kind === 'step' ? e.step : e.kind)); r.type = 'button';
+        r.appendChild(thumb(e.kind === 'file' && e.file.img ? e.file.img : latestImg(e.ic), 'small'));
+        const mid = el('span', 'ic-mid');
+        const l1 = el('span', 'ic-evt'); const who = el('b'); who.textContent = e.by || 'Biri'; l1.append(who, document.createTextNode(' ' + feedText(e)));
+        const l2 = el('span', 'ic-meta'); l2.textContent = titleOf(e.ic) + ' · ' + ago(e.at);
+        mid.append(l1, l2);
+        const ico = el('span', 'ic-evi'); ico.innerHTML = Icons.svg(e.kind === 'chat' ? 'send' : e.kind === 'file' ? 'upload' : 'check');
+        r.append(mid, ico);
+        r.onclick = () => openIcon(e.ic.id);
+        return r;
+      });
+      if (!items.length) items.push(el('div', 'empty', '<b>Henüz bildirim yok.</b><br>Biri ikonu başlattığında, çizdiğinde, boyadığında, dosya yüklediğinde ya da yazdığında burada görünür.'));
+      body.replaceChildren(...items);
+      wrap.appendChild(body);
+      host.replaceChildren(wrap);
     }
 
     // ---- ikon sayfası ----
@@ -549,6 +618,7 @@
         return;
       }
       if (!loaded) { host.replaceChildren(el('div', 'empty', 'Yükleniyor…')); return; }
+      if (mode === 'feed') { renderFeed(); return; }
       if (mode === 'detail') {
         const ic = byId(openId);
         if (!ic) { mode = 'list'; openId = null; ctx.onChange(); }
@@ -579,7 +649,7 @@
       if (ctx.isActive() && mode === 'detail') render();
     });
     api.onIconProgress(p => { if (p) toast(`İçe aktarılıyor… ${p.done}/${p.total}`, null, null, 4000); });
-    api.onIconReveal(id => { ctx.show(); if (byId(id)) openIcon(id); else pendingOpen = id; });
+    api.onIconReveal(id => { ctx.show(); if (id === ':feed') openFeed(); else if (byId(id)) openIcon(id); else pendingOpen = id; });
     // ekip resmi indi: o resmi gösteren küçük resimleri yenile
     function imageReady(name) { host.querySelectorAll('img[data-name]').forEach(im => { if (im.dataset.name === name) im.src = thumbSrc(name) + '?r=' + Date.now(); }); }
 
@@ -587,12 +657,13 @@
       render, setGroup, imageReady,
       get mode() { return mode; },
       groups, counts: () => {
-        const out = { all: list.length, unread: list.filter(ic => unread(ic)).length };
+        const out = { all: list.length, unread: list.filter(ic => unread(ic)).length, events: list.reduce((n, ic) => n + unread(ic), 0) };
         for (const g of groups()) out['g:' + g] = list.filter(ic => ic.group === g).length;
         return out;
       },
       get group() { return filter.group; },
-      escape() { if (mode === 'detail') { flushPatches(); backToList(); return true; } return false; },
+      escape() { if (mode === 'detail' || mode === 'feed') { flushPatches(); backToList(); return true; } return false; },
+      openFeed,
       flush: flushPatches,
       // önizleme/test için
       _state: () => ({ mode, openId, filter: { ...filter }, n: list.length })

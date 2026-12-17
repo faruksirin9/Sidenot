@@ -82,7 +82,7 @@ body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 .ic-del.armed { width: auto; padding: 0 9px; background: var(--danger-soft); color: var(--danger); font-size: 12px; font-weight: 600; }
 .ic-dbody { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; margin-right: -8px; padding: 0 8px 10px 0; }
 
-.ic-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.ic-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .ic-step {
   display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 34px; padding: 3px 5px;
   border: 1px solid var(--card-line); border-radius: 9px; background: var(--card); color: var(--muted);
@@ -190,3 +190,31 @@ body.icons-board .ic-steps { grid-column: 1 / -1; }
 body.icons-board .ic-msgs { max-height: 460px; }
 body.icons-board .ic-sarea { height: 170px; }
 @media (max-width: 760px) { body.icons-board .ic-dbody { grid-template-columns: minmax(0, 1fr); } }
+
+/* yeni: başlandı adımı, YENİ etiketi, bildirimler */
+.ic-pill.s-started { background: rgba(214, 120, 160, .16); color: #C4618E; }
+.ic-row.has-new { box-shadow: inset 3px 0 0 var(--danger); }
+.ic-new { flex-shrink: 0; font-size: 10px; font-weight: 800; letter-spacing: .03em; padding: 1px 6px; border-radius: 6px; background: var(--danger); color: #fff; }
+.ic-bell { position: relative; }
+.ic-bell .ic-badge { position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px; box-shadow: 0 0 0 2px var(--panel); }
+.ic-bell.has .ic { color: var(--text); }
+.ic-readall { height: 28px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; flex-shrink: 0; }
+.ic-readall .ic { width: 13px; height: 13px; }
+.ic-ev {
+  width: 100%; display: flex; align-items: center; gap: 9px; padding: 7px 9px; flex-shrink: 0;
+  background: var(--card); border: 1px solid var(--card-line); border-radius: 11px; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer; opacity: .72;
+}
+.ic-ev:hover { border-color: var(--icons, #8E6FD8); opacity: 1; }
+.ic-ev.new { opacity: 1; box-shadow: inset 3px 0 0 var(--danger); }
+.ic-evt { font-size: 12.5px; line-height: 1.35; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ic-evi { flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--seg); color: var(--muted); }
+.ic-evi .ic { width: 14px; height: 14px; }
+.ic-ev.k-painted .ic-evi, .ic-ev.k-drawn .ic-evi { background: rgba(142, 111, 216, .18); color: #8E6FD8; }
+.ic-ev.k-started .ic-evi { background: rgba(214, 120, 160, .16); color: #C4618E; }
+.ic-ev.k-ingame .ic-evi { background: rgba(84, 170, 110, .18); color: var(--ok); }
+.ic-ev.k-file .ic-evi { background: rgba(98, 152, 226, .16); color: #4E86D2; }
+body.space-icons .side-row.ic-side-feed.has .cnt { background: var(--danger); color: #fff; border-radius: 8px; padding: 0 5px; }
+body.icons-board .ic-events { display: flex; max-width: 760px; }
+.rail-space { position: relative; }
+.rail-space.ic-alert::after { content: ''; position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 1.5px var(--rail, var(--side)); }

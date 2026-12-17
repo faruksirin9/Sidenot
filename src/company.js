@@ -149,6 +149,9 @@ const colOf = v => (v === 'doing' || v === 'done' ? v : null);
 const ordOf = v => (typeof v === 'number' && isFinite(v) ? Math.round(v * 1000) / 1000 : null);
 const styleOf = n => { const o = {}; STYLE.forEach(k => { const v = cleanStyle(k, n && n[k]); if (v) o[k] = v; }); return o; };
 
+// ikon durum adımları, sırasıyla
+const ICON_STEPS = ['ref', 'started', 'drawn', 'painted', 'ingame'];
+
 class CompanySync extends EventEmitter {
   // store: { loadAuth, saveAuth, clearAuth, loadCache, saveCache }
   // endpoints: testlerde sahte sunucu adresleri verilir
@@ -340,7 +343,8 @@ class CompanySync extends EventEmitter {
   // her açılışta hepsi inmesin. Her kişi bir resmi yalnızca bir kez indirir (yerelde saklanır).
   canImages() { return !!(this.cfg && this.keyMode() && this.auth); }
   // ---------- ikonlar (sanatçıyla çalışma) ----------
-  // icons/{id} = { group, row, name, nameTr, asset, desc, note, sheetState, driveLink, steps:{ref,drawn,painted,ingame},
+  // icons/{id} = { group, row, name, nameTr, asset, desc, note, sheetState, driveLink, steps:{ref,started,drawn,painted,ingame},
+  //               stepBy:{adım:{by,byUid,at}} (kim, ne zaman işaretledi: bildirim için),
   //               preview, shot, refs:"a|b", files:{fid:{name,v,size,type,img,by,at}}, t, by }
   // iconChat/{id}/{mid} = { text, images:"a|b", by, byUid, at }
   // Dosyaların kendisi canlı akışın dışında: teams/{kod}_files/{fid} = { d: base64, type, name }
@@ -355,11 +359,17 @@ class CompanySync extends EventEmitter {
       const msgs = Object.entries(chat[id] || {}).filter(([, m]) => m && typeof m === 'object')
         .map(([mid, m]) => ({ id: mid, text: String(m.text || ''), images: imagesOf(m.images), by: String(m.by || ''), byUid: String(m.byUid || ''), at: Number(m.at) || 0 }))
         .sort((a, b) => a.at - b.at);
-      const st = v.steps || {};
+      const st = v.steps || {}, sb = v.stepBy || {};
+      const steps = {}, stepBy = {};
+      for (const k of ICON_STEPS) {
+        steps[k] = st[k] === true;
+        const r = sb[k];
+        if (steps[k] && r && typeof r === 'object' && Number(r.at)) stepBy[k] = { by: String(r.by || ''), byUid: String(r.byUid || ''), at: Number(r.at) };
+      }
       list.push({
         id, group: String(v.group || 'Diğer'), row: String(v.row || ''), name: String(v.name || ''), nameTr: String(v.nameTr || ''),
         asset: String(v.asset || ''), desc: String(v.desc || ''), note: String(v.note || ''), sheetState: String(v.sheetState || ''), driveLink: String(v.driveLink || ''),
-        steps: { ref: st.ref === true, drawn: st.drawn === true, painted: st.painted === true, ingame: st.ingame === true },
+        steps, stepBy,
         preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '', refs: imagesOf(v.refs),
         files, chat: msgs, ord: Number(v.ord) || 0, t: Number(v.t) || 0, by: String(v.by || '')
       });
@@ -375,11 +385,20 @@ class CompanySync extends EventEmitter {
   }
   iconSafeId(id) { return typeof id === 'string' && /^[\w-]{1,64}$/.test(id); }
   // alan alan yazılır: iki kişi aynı ikonun farklı alanlarını değiştirse ikisi de kalır
-  iconPatch(id, fields) {
+  iconPatch(id, fields, opts = {}) {
     if (!this.auth || !this.iconSafeId(id) || !fields || typeof fields !== 'object') return false;
     const ALLOWED = ['group', 'row', 'name', 'nameTr', 'asset', 'desc', 'note', 'sheetState', 'driveLink', 'preview', 'shot', 'refs', 'ord'];
     for (const [k, v] of Object.entries(fields)) {
-      if (k === 'steps' && v && typeof v === 'object') { for (const s of ['ref', 'drawn', 'painted', 'ingame']) if (s in v) this.setPending(`icons/${id}/steps/${s}`, v[s] === true ? true : null); continue; }
+      if (k === 'steps' && v && typeof v === 'object') {
+        for (const s of ICON_STEPS) {
+          if (!(s in v)) continue;
+          const on = v[s] === true;
+          this.setPending(`icons/${id}/steps/${s}`, on ? true : null);
+          // içe aktarma gibi toplu işlerde kimse adına bildirim üretme
+          this.setPending(`icons/${id}/stepBy/${s}`, on && !opts.quiet ? { by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null);
+        }
+        continue;
+      }
       if (k === 'refs') { this.setPending(`icons/${id}/refs`, imagesStr(v)); continue; }
       if (!ALLOWED.includes(k)) continue;
       this.setPending(`icons/${id}/${k}`, v === null || v === '' ? null : (typeof v === 'number' ? v : String(v).slice(0, 20000)));
