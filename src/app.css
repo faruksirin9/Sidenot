@@ -76,6 +76,8 @@ body.app-mode .side-row.aaddtab { height: 28px; font-size: 12.5px; color: var(--
 body.app-mode .side-row.aaddtab .ic { width: 14px; height: 14px; }
 body.app-mode .side-row.aaddtab:hover { color: var(--text); }
 body.app-mode .side-sep { height: 1px; margin: 6px 10px 6px 30px; background: var(--line); flex-shrink: 0; }
+#railBtn { display: none; }
+body.app-mode #railBtn { display: grid; }
 /* sol alt: profil + ayarlar */
 body.app-mode .side-bottom { align-items: center; gap: 4px; }
 body.app-mode .aprof {
@@ -273,6 +275,16 @@ body.app-mode .alist .note:not(.editing) .note-body.ed > .blk:not(:first-child):
 body.app-mode .alist .note:not(.editing) .note-body.ed > .blk.task.done:not(:first-child) { display: none; }
 /* uzun kart kısaltılır; tıklayınca (yazarken) bütünü görünür */
 body.app-mode .alist .note:not(.editing) > .note-body { max-height: calc(var(--lh, 1.5) * 9em); overflow: hidden; }
+/* açık bırakılan uzun kart tam boy; uzun kartın altında "Devamı" / "Daralt" */
+body.app-mode .alist .note.aopen:not(.editing) > .note-body { max-height: none; }
+.aexp { display: none; }
+body.app-mode .alist .note.long:not(.editing) > .aexp {
+  display: inline-flex; align-self: flex-start; align-items: center; gap: 4px; height: 24px; padding: 0 9px 0 6px; margin: -3px 0 -1px -5px;
+  border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+body.app-mode .alist .note > .aexp:hover { background: var(--hover); color: var(--text); }
+.aexp .ic { width: 14px; height: 14px; transition: transform .15s; }
+body.app-mode .alist .note.aopen > .aexp .ic { transform: rotate(180deg); }
 body.app-mode .alist .note.clipped:not(.editing) > .note-body {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);

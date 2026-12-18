@@ -578,6 +578,7 @@
     if (editing) editing.finish();                            // başka not açık kalmışsa bitir
     if (lockedBy(note)) { ed.blur(); toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
     el.classList.add('editing');
+    if (APP) { setCardOpen(note.id, true); el.classList.add('aopen'); }   // yazdığın kart bitince kısalmasın
     const bar = makeStyleBar(noteStyleTarget(note, el), { onTasks: () => ed.toggleTasks() });
     ed.el.after(bar);
     const sp = space;
@@ -1894,6 +1895,8 @@
     if (u.state === 'ready') item('download', `Yeni sürümü kur (${u.version})`, () => api.installUpdate(), 'accent');
     item('search', 'Notlarda ara', openSearch);
     item('sliders', 'Ayarlar', () => openSettings());
+    item(APP ? 'edgeR' : 'board', APP ? 'Kenar çubuğuna geç (eski görünüm)' : 'Uygulama penceresine geç', switchView);
+    { const kb = document.createElement('span'); kb.className = 'kb'; kb.textContent = VIEW_KEY; moreMenu.lastChild.appendChild(kb); }
     item('monitor', 'Ekran numaralarını göster', () => api.action('identify'));
     item('folder', 'Veri klasörünü aç', () => api.action('openDataDir'));
     const sep = document.createElement('div'); sep.className = 'sep'; moreMenu.appendChild(sep);
@@ -1902,6 +1905,24 @@
     place(moreMenu, r.left, r.top);
     place(moreMenu, r.left, r.top - moreMenu.offsetHeight - 6);
   };
+
+  // ---------- uygulama penceresi ↔ kenar çubuğu (eski görünüm): Ctrl+Shift+G, ⋯ menüsü, sol alttaki düğme ----------
+  const VIEW_KEY = 'Ctrl+Shift+G';
+  function switchView() {
+    if (editing) editing.finish();
+    saveNow();
+    const to = !APP;
+    try { localStorage.setItem('sidenote-switched', to ? 'app' : 'rail'); } catch {}   // yeni görünüm açılınca nasıl dönüleceğini söylesin
+    toast(to ? 'Uygulama penceresi açılıyor…' : 'Kenar çubuğuna geçiliyor…', null, null, 3000);
+    api.setSetting('appMode', to);
+    if (!window.api) { settings.appMode = to; window.__appMode = to; }
+  }
+  function switchedHint() {
+    let v = null; try { v = localStorage.getItem('sidenote-switched'); localStorage.removeItem('sidenote-switched'); } catch {}
+    if (APP && v === 'app') toast(`Uygulama penceresi · eski görünüme (kenar çubuğu) dönmek için ${VIEW_KEY}`, null, null, 6000);
+    else if (!APP && !BOARD && v === 'rail') toast(`Kenar çubuğu · uygulama penceresine dönmek için ${VIEW_KEY} ya da ⋯ menüsü`, null, null, 6000);
+  }
+  if (!BOARD) $('railBtn').onclick = () => switchView();
 
   // ---------- oyun modu ----------
   function setGameMode(on) {
@@ -2052,14 +2073,14 @@
         <div class="set-row"><span>Boyut</span>${stepperHtml('sticky')}</div></section>
       ${APP ? `<section class="set-sec"><h2>PENCERE</h2>
         <div class="set-row"><span>Sütun genişliği</span><div class="chips">${Object.entries(COLW).map(([k, v]) => `<button data-colw="${k}" aria-pressed="${yes(colW() === k)}">${v}</button>`).join('')}</div></div>
-        ${toggleHtml('appMode', 'Kenar çubuğu olarak kullan (eski görünüm)', 'Sidenote ekranın kenarında ince bir ray olarak durur; fare üzerine gelince panel açılır. Bu pencere kapanır.', false)}
+        ${toggleHtml('appMode', 'Kenar çubuğu olarak kullan (eski görünüm)', 'Sidenote ekranın kenarında ince bir ray olarak durur; fare üzerine gelince panel açılır. Bu pencere kapanır. Kısayol: Ctrl+Shift+G (geri dönmek için de).', false)}
         <p class="hint">Pencereyi istediğin ekrana taşıyıp boyutlandırabilirsin; yeri ve boyutu hatırlanır. Kapatınca Sidenote tepside çalışmaya devam eder.</p></section>`
       : `<section class="set-sec"><h2>KONUM</h2>
         <div class="seg3">${edge('left', 'Sol', 'edgeL')}${edge('right', 'Sağ', 'edgeR')}${edge('top', 'Üst', 'edgeT')}</div>
         ${disp ? `<div class="set-row"><span>Ekran</span><div class="chips">${disp}</div></div>` : ''}
         <button class="link-btn" data-act="identify">Ekran numaralarını göster</button>
         <p class="hint">Rayı üstündeki tutamaçtan sürükleyerek de taşıyabilirsin; kenara yakın bırakınca yapışır.${s.mode === 'float' ? ' Şu an <b>serbest</b> konumda.' : ''}</p>
-        ${toggleHtml('appMode', 'Uygulama penceresi olarak kullan', 'Sidenote normal bir pencere olur: solda menü, sağda her sekmenin bir sütun olduğu pano.', false)}</section>`}`;
+        ${toggleHtml('appMode', 'Uygulama penceresi olarak kullan', 'Sidenote normal bir pencere olur: solda menü, sağda her sekmenin bir sütun olduğu pano. Kısayol: Ctrl+Shift+G.', false)}</section>`}`;
   }
   function setBehavior() {
     const s = settings;
@@ -2071,7 +2092,8 @@
         <kbd class="k">${esc(pretty(s.hotkeyQuick))}</kbd><span>Hızlı not penceresi</span>
         <kbd class="k">Ctrl + K</kbd><span>Kartlarda ara</span>
         <kbd class="k">Ctrl + N</kbd><span>Yeni kart (son kullandığın sütuna)</span>
-        <kbd class="k">Ctrl + V</kbd><span>Resmi yapıştır (yazdığın karta ya da son sütuna)</span></div>
+        <kbd class="k">Ctrl + V</kbd><span>Resmi yapıştır (yazdığın karta ya da son sütuna)</span>
+        <kbd class="k">Ctrl + Shift + G</kbd><span>Kenar çubuğuna geç (eski görünüm)</span></div>
         <p class="hint">Kartta <b>[ ]</b> ile yapılacak maddesi, <b>\`\`\`</b> ile kod bloğu başlatabilirsin. Sütunu başlığından tutup sürükleyerek yerini değiştirebilirsin.</p></section>`;
     return `<section class="set-sec"><h2>AÇILIŞ</h2>
         ${toggleHtml('gameMode', 'Oyun modu', 'Panel, fare rayın üzerinde 1,5 sn bekleyince açılır; o zamana kadar tıklamalar alttaki oyuna geçer.', s.gameMode)}
@@ -2084,7 +2106,8 @@
         <kbd class="k">Ctrl + K</kbd><span>Notlarda ara</span>
         <kbd class="k">Enter</kbd><span>Yazdığını not olarak kaydet</span>
         <kbd class="k">Shift + Enter</kbd><span>Yeni satır</span>
-        <kbd class="k">Ctrl + V</kbd><span>Resmi nota yapıştır</span></div>
+        <kbd class="k">Ctrl + V</kbd><span>Resmi nota yapıştır</span>
+        <kbd class="k">Ctrl + Shift + G</kbd><span>Uygulama penceresine geç</span></div>
         <p class="hint">Notta <b>[ ]</b> ile yapılacak maddesi, <b>\`\`\`</b> ile kod bloğu başlatabilirsin.</p></section>`;
   }
   function setTeam() {
@@ -2173,11 +2196,8 @@
       if (k === 'gameMode') { setGameMode(!gameMode()); return; }
       if (k === 'stayBehind') { setStayBehind(!settings.stayBehind); return; }
       if (k === 'appMode') {   // pencere kapanır, öteki görünümde yeniden açılır
-        const to = !APP;
         t.setAttribute('aria-checked', 'true');
-        toast(to ? 'Uygulama penceresi açılıyor…' : 'Kenar çubuğuna geçiliyor…', null, null, 3000);
-        api.setSetting('appMode', to);
-        if (!window.api) { settings.appMode = to; window.__appMode = to; }
+        switchView();
         return;
       }
       settings[k] = !settings[k]; api.setSetting(k, settings[k]); renderSettings(); return;
@@ -2564,6 +2584,7 @@
       else closePanel();
     }
     if (BOARD) { if (!isIcons()) boardKeys(e); return; }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'g') { e.preventDefault(); switchView(); return; }
     if (APP) { appKeys(e); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !isIcons()) { e.preventDefault(); openSearch(); }
   });
@@ -3125,6 +3146,14 @@
   const lsSet = k => { try { return new Set(JSON.parse(localStorage.getItem(k)) || []); } catch { return new Set(); } };
   const lsSave = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set])); } catch {} };
   const aFoldOpen = lsSet('sidenote-fold-open'), aCollapsed = lsSet('sidenote-collapsed');
+  // uzun kart: açtığın (ya da içine yazdığın) kart sen "Daralt" diyene kadar açık kalır; bu bilgisayarda hatırlanır
+  const aOpenCards = lsSet('sidenote-open-cards');
+  function setCardOpen(id, on) {
+    if (!id) return;
+    if (on) { aOpenCards.delete(id); aOpenCards.add(id); while (aOpenCards.size > 400) aOpenCards.delete(aOpenCards.values().next().value); }
+    else if (!aOpenCards.delete(id)) return;
+    lsSave('sidenote-open-cards', aOpenCards);
+  }
   const COLW = { dar: 'Dar', orta: 'Orta', genis: 'Geniş' };
   const colW = () => { try { const v = localStorage.getItem('sidenote-colw'); return COLW[v] ? v : 'orta'; } catch { return 'orta'; } };
   function setColW(v) { if (!COLW[v]) return; try { localStorage.setItem('sidenote-colw', v); } catch {} body.dataset.colw = v; aClipSoon(); }
@@ -3160,8 +3189,10 @@
     av.style.background = bg; av.style.color = fg;
     $('aProfName').textContent = me || (company.configured ? 'Ekip' : 'Ekip kurulmadı');
     const st = $('aProfSt');
-    st.textContent = !company.configured ? 'Kur ya da katıl' : companyReady() ? `Çevrimiçi${presence.length > 1 ? ' · ' + presence.length + ' kişi' : ''}` : statusText();
+    // kaç kişinin çevrimiçi olduğu Ekip satırında ve başlıkta yazar; burada kısa durum (sol alttaki düğmelere yer kalsın)
+    st.textContent = !company.configured ? 'Kur ya da katıl' : companyReady() ? 'Çevrimiçi' : statusText();
     st.classList.toggle('ok', companyReady());
+    $('aProf').title = 'Ekip ve ayarlar' + (companyReady() && presence.length ? ` · ${presence.length} kişi çevrimiçi` : '');
   }
   // ekip panosunun başlığında çevrimiçi olanlar
   function renderAppPeople() {
@@ -3525,6 +3556,7 @@
       const act = [], fin = [];
       for (const n of aSort(tab)) {
         const el = cardFor(n, tab, false, next, card);
+        el.classList.toggle('aopen', aOpenCards.has(n.id));
         const doneN = isComplete(n), hide = !aMatches(n);
         el.classList.toggle('filtered', hide);
         el.classList.toggle('folded', doneN && !showDone);
@@ -3591,6 +3623,7 @@
     const act = [], fin = [];
     for (const n of aSort(tab)) {
       const el = cardFor(n, tab, false, next, card);
+      el.classList.toggle('aopen', aOpenCards.has(n.id));
       const doneN = isComplete(n), hide = !aMatches(n);
       el.classList.toggle('filtered', hide);
       el.classList.toggle('folded', doneN && !showDone);
@@ -3623,20 +3656,60 @@
   // ölçüm ve değişiklik iç içe olursa her kartta sayfa yeniden hesaplanır.
   let aClipQueued = false;
   function aClipSoon() { if (aClipQueued) return; aClipQueued = true; requestAnimationFrame(() => { aClipQueued = false; aClip(); }); }
+  // kısaltma sınırı: 9 satır (app.css'teki max-height ile aynı)
+  const clipLimit = b => { const cs = getComputedStyle(b); return parseFloat(cs.fontSize) * (parseFloat(cs.getPropertyValue('--lh')) || 1.5) * 9; };
   function aClip() {
     const mode = notesEl.dataset.mode;
     if (mode !== 'cols' && mode !== 'grid') return;
-    const want = [];
+    const cards = [];
     for (const list of notesEl.querySelectorAll('.alist')) {
       const off = !!list.closest('.acol.collapsed') || list.hidden;
-      for (const el of list.children) {
-        if (!el.classList.contains('note')) continue;
-        if (off || el.classList.contains('editing') || el.classList.contains('filtered') || el.classList.contains('folded')) { want.push([el, false]); continue; }
-        const b = el.querySelector(':scope > .note-body');
-        want.push([el, !!b && b.scrollHeight > b.clientHeight + 4]);
-      }
+      for (const el of list.children) if (el.classList.contains('note')) cards.push([el, off]);
     }
-    for (const [el, on] of want) if (el.classList.contains('clipped') !== on) el.classList.toggle('clipped', on);
+    for (const [el] of cards) {   // önce yaz: açık bırakılan kartlar tam boy
+      const open = !!(el._note && aOpenCards.has(el._note.id));
+      if (el.classList.contains('aopen') !== open) el.classList.toggle('aopen', open);
+    }
+    const want = [];
+    for (const [el, off] of cards) {   // sonra ölç
+      if (off || el.classList.contains('editing') || el.classList.contains('filtered') || el.classList.contains('folded')) { want.push([el, null]); continue; }
+      const b = el.querySelector(':scope > .note-body');
+      if (!b) { want.push([el, false]); continue; }
+      want.push([el, el.classList.contains('aopen') ? b.scrollHeight > clipLimit(b) + 4 : b.scrollHeight > b.clientHeight + 4]);
+    }
+    for (const [el, long] of want) {   // en son işaretle
+      if (long === null) { if (el.classList.contains('clipped')) el.classList.remove('clipped'); continue; }
+      const clip = long && !el.classList.contains('aopen');
+      if (el.classList.contains('clipped') !== clip) el.classList.toggle('clipped', clip);
+      if (el.classList.contains('long') !== long) el.classList.toggle('long', long);
+      if (long) cardExpander(el);
+    }
+  }
+  // uzun kartın altında: "Devamı" açar, "Daralt" kısaltır (seçim kalıcı)
+  function cardExpander(el) {
+    let x = el._aexp;
+    if (!x) {
+      x = document.createElement('button'); x.type = 'button'; x.className = 'aexp';
+      x.onclick = e => {
+        e.stopPropagation();
+        const n = el._note; if (!n) return;
+        const open = !el.classList.contains('aopen');
+        setCardOpen(n.id, open);
+        el.classList.toggle('aopen', open);
+        aClip();
+        if (!open) el.scrollIntoView({ block: 'nearest' });
+      };
+      el._aexp = x;
+    }
+    const b = el.querySelector(':scope > .note-body');
+    if (b && b.nextSibling !== x) b.after(x);
+    const open = el.classList.contains('aopen'), label = open ? 'Daralt' : 'Devamı';
+    if (x.dataset.label !== label) {
+      x.innerHTML = Icons.svg('chev') + '<span>' + label + '</span>'; x.dataset.label = label;
+      x.title = open ? 'Kartı kısalt' : 'Kartın hepsini göster (sen daraltana kadar açık kalır)';
+      x.setAttribute('aria-expanded', yes(open));
+    }
+    return x;
   }
   function aAddCard(tab, text = '', style = null, edit = true) {
     if (!tab) { toast('Önce bir sütun ekle'); return null; }
@@ -3873,6 +3946,7 @@
     applyTheme();
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     openPanel();
+    switchedHint();
   }
 
   $('newTpl').onclick = e => openTemplateMenu(e.currentTarget);
@@ -3904,5 +3978,6 @@
     KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
     renderTabs(); refreshLayout();
     setIgnore(true);
+    setTimeout(switchedHint, 400);   // uygulama penceresinden geçildiyse: nasıl dönüleceği
   })();
 })();

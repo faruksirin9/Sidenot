@@ -372,6 +372,7 @@ body.space-company .gate .btn.primary { background: var(--team); color: var(--on
   color: var(--text); font-size: 13px; text-align: left; white-space: nowrap;
 }
 .menu .item .ic { width: 16px; height: 16px; color: var(--icon); }
+.menu .item .kb { margin-left: auto; padding-left: 18px; font-size: 11px; font-weight: 600; color: var(--muted); }
 .menu .item:hover { background: var(--hover); }
 .menu .item.danger, .menu .item.danger .ic { color: var(--danger); }
 .menu .item.accent { color: var(--accent-text); font-weight: 600; }
