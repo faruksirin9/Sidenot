@@ -11,6 +11,8 @@
   // Pano penceresi aynı paneli açar (dock.html?board=1&space=…&tab=…): aynı not kartları, üç dikey sütunda
   const BQ = new URLSearchParams(location.search);
   const BOARD = BQ.get('board') === '1';
+  // 2.0: uygulama penceresi (dock.html?app=1): solda menü, sağda her sekme bir sütun; kenardaki rayın yerine
+  const APP = !BOARD && BQ.get('app') === '1';
   const BOARD_SPACE = ['company', 'icons'].includes(BQ.get('space')) ? BQ.get('space') : 'personal';
   let boardTab = BQ.get('tab') || null;
 
@@ -104,6 +106,12 @@
     // Electron'un verdiği api nesnesi dondurulmuştur: üstüne Proxy kurulamaz (değişmeyen özellik kuralı),
     // o yüzden boş bir nesne üzerinden yönlendir
     return new Proxy({}, { get: (_, k) => (k in over ? over[k] : rawApi[k]), has: (_, k) => k in over || k in rawApi });
+  })() : APP ? (() => {
+    // uygulama penceresi normal bir penceredir: ray kipinin fare geçirgenliği, kenara yaslama, sürükleme yok
+    const noop = () => {};
+    const over = { setIgnore: noop, release: noop, raise: noop, dragStart: noop, dragEnd: noop,
+      getLayout: async () => null, onLayout: noop, onCursor: noop, onBlur: noop, onToggle: noop };
+    return new Proxy({}, { get: (_, k) => (k in over ? over[k] : rawApi[k]), has: (_, k) => k in over || k in rawApi });
   })() : rawApi;
 
   // ---------- durum ----------
@@ -166,7 +174,7 @@
   }
 
   function position() {
-    if (BOARD) return;   // pano: panel bütün pencereyi kaplar (board.css)
+    if (BOARD || APP) return;   // pano ve uygulama: panel bütün pencereyi kaplar (board.css, app.css)
     const W = innerWidth, H = innerHeight, maxH = layout.panelMaxH || 720;
     if (layout.mode === 'top') {
       // yatay ray tepede, panel altında; ikisi de rayın ortasına hizalı
@@ -314,6 +322,7 @@
 
   function renderTabs() {
     const showActive = !searching && view === 'notes';
+    if (APP) { renderAppSide(); return; }
     tabsSig = curTabsSig();
     if (isIcons()) { renderIconSide(); position(); return; }
     // ray: her sekme küçük bir nokta
@@ -360,14 +369,15 @@
 
   // gelen veride: sekme listesi (ad, renk, sayı, seçili) değiştiyse yeniden kur
   let tabsSig = '';   // ekranda çizili sekme listesinin imzası (renderTabs her çizimde günceller)
-  const curTabsSig = () => JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [iconView.group, iconView.mode, iconView.counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
+  const curTabsSig = () => APP ? appSideSig() : JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [iconView.group, iconView.mode, iconView.counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
     urgentList().filter(([n]) => !isComplete(n)).length, trashList().length]);
   function renderTabsIfChanged() {
-    if (curTabsSig() === tabsSig && (isIcons() || railTabs.childElementCount === state.tabs.length)) return;
+    if (curTabsSig() === tabsSig && (APP || isIcons() || railTabs.childElementCount === state.tabs.length)) return;
     renderTabs();
   }
   // yalnızca sekme sayılarını güncelle (yazarken her tuşta bütün sekme listesi yeniden kurulmasın)
   function updateTabCounts() {
+    if (APP) { renderTabsIfChanged(); return; }
     const rows = tabsEl.querySelectorAll(':scope > .side-row');
     if (rows.length !== state.tabs.length) { renderTabs(); return; }
     state.tabs.forEach((tab, i) => {
@@ -377,15 +387,17 @@
     });
   }
   function openTab(id) {
+    if (APP) { appShowColumn(id); return; }
     searching = false; searchInput.value = ''; view = 'notes'; special = null;
     state.active = id; save();
     if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); refreshLayout(); }
   }
   function openPanel() {
     if (BOARD) { panelOpen = true; renderPanel(); applyClasses(); return; }
+    if (APP) { panelOpen = true; renderPanel(); renderTabs(); applyClasses(); return; }
     panelOpen = true; lastInside = Date.now(); disarm(); startHideCheck(); if (settings.stayBehind && api.raise) api.raise(); renderPanel(); renderTabs(); refreshLayout(); }
   function closePanel() {
-    if (BOARD || !panelOpen) return;
+    if (BOARD || APP || !panelOpen) return;
     const a = document.activeElement;
     if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT' || a.isContentEditable)) a.blur();   // düzenlenen not kaydedilsin, kilit bırakılsın
     panelOpen = false; searching = false; searchInput.value = ''; view = 'notes';
@@ -422,8 +434,9 @@
     composer.placeholder = isCompany() ? 'Ekibe not yaz…' : 'Bir şey yaz…';
     const gated = isCompany() && !companyReady();
     body.classList.toggle('gated', gated);
-    if (isIcons()) { body.classList.remove('gated'); iconView.render(); return; }
+    if (isIcons()) { body.classList.remove('gated'); if (APP) renderAppBar(false); iconView.render(); return; }
     if (BOARD) { renderBoard(gated); return; }
+    if (APP) { renderApp(gated); return; }
     if (gated) { renderCompanyGate(); return; }
     if (searching) { renderSearch(); return; }
     if (special) { renderSpecial(); return; }
@@ -519,7 +532,7 @@
       historyKey: (isCompany() ? 'c:' : 'p:') + note.id,
       placeholder: hasRefs(note) ? 'Açıklama ekle…' : 'Yazmak için tıkla…',
       readOnly: !!lockedBy(note),
-      preview: BOARD,   // panoda kart tutulup sürüklenebilsin; tıklayınca tıklanan yerde yazılır
+      preview: BOARD || APP,   // panoda kart tutulup sürüklenebilsin; tıklayınca tıklanan yerde yazılır
       onFocus: () => startEditing(note, tab, el, ed),
       onBlur: () => finishEditing(note, tab, el, ed),
       onChange: (txt, kind) => noteChanged(note, tab, el, txt, kind),
@@ -528,7 +541,7 @@
       openLink: url => api.openLink(url),
       copy: txt => copyText(txt),
       onTag: (tag, label) => {   // etikete tıkla: panelde o etiketi ara, panoda o etikete göre süz
-        if (BOARD) { bToggleTag(tag); return; }
+        if (BOARD || APP) { bToggleTag(tag); return; }
         searchInput.value = label || '#' + tag; setSearch(searchInput.value);
       }
     });
@@ -544,7 +557,7 @@
       'Sidenote ekip notlarına davetlisin.',
       link ? `1) İndir ve kur: ${link}` : '1) Sidenote kurulum dosyasını benden iste ve kur.',
       '   Windows uyarı verirse: Ek bilgi → Yine de çalıştır.',
-      '2) Ekranın kenarındaki ince Sidenote rayına gel; panel açılınca sol üstteki Ekip düğmesine bas.',
+      '2) Sidenote açılınca soldaki menüden Ekip’e tıkla.',
       '3) Aşağıdaki kodu yapıştır, adını yaz ve Bağlan de:',
       company.code || ''
     ].join('\n');
@@ -609,7 +622,7 @@
     editing = null;
     el.classList.remove('editing');
     e.bar.remove();
-    if (BOARD) ed.setPreview(true);
+    if (BOARD || APP) ed.setPreview(true);
     const waiting = e.sp === 'company' && !e.lockId && !e.denied;   // kilit yanıtı gelince kaydedilecek
     const empty = !e.denied && !waiting && !hasContent(note);   // hepsi silindiyse not da silinir
     if (empty) tab.notes = tab.notes.filter(n => n !== note);
@@ -618,7 +631,7 @@
     if (empty) { renderPanel(); renderTabs(); return; }
     renderTabs();
     const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
-    if (BOARD) { missedRedraw = false; boardRefreshSoon(); return; }   // kart sütun değiştirmiş olabilir
+    if (BOARD || APP) { missedRedraw = false; boardRefreshSoon(); return; }   // kart sütun değiştirmiş olabilir
     if (missedRedraw) { missedRedraw = false; setTimeout(() => { if (!editing && panelOpen) refreshNotes(); }, 0); }
   }
   function noteChanged(note, tab, el, txt, kind) {
@@ -649,6 +662,7 @@
 
   // ---------- not kartı ----------
   function fillMeta(meta, note) {
+    if (APP) { fillBadges(meta, note); return; }
     meta.textContent = '';
     if (isCompany() && note.by) { const b = document.createElement('b'); b.textContent = note.by; meta.append(b, ' · '); }
     const st = document.createElement('span'); st.className = 'stamp'; st.dataset.t = note.t; st.textContent = fmt(note.t);
@@ -672,6 +686,38 @@
     }
     const rem = remindOf(note);
     if (rem) { const r = document.createElement('span'); r.className = 'rem'; r.title = 'Hatırlatıcı'; r.innerHTML = Icons.svg('bell'); r.append(KenarRender.fmtReminder(rem)); meta.append(' · ', r); }
+  }
+  // uygulamada kartın altı: yalnızca işe yarayan rozetler; "ne zaman değişti" üzerine gelince görünür
+  const sameDay = (a, b = Date.now()) => new Date(a).toDateString() === new Date(b).toDateString();
+  function fillBadges(meta, note) {
+    meta.textContent = '';
+    const add = (cls, icon, text, title) => {
+      const b = document.createElement('span'); b.className = 'bdg ' + cls;
+      if (icon) b.innerHTML = Icons.svg(icon);
+      if (text) b.append(text);
+      if (title) b.title = title;
+      meta.appendChild(b); return b;
+    };
+    const done = isComplete(note);   // biten kartın sağ üstünde onay simgesi var; ayrıca yazmaya gerek yok
+    if (!done && note.col === 'doing') add('doing', null, 'Yapılıyor', 'Durum panosunda “Yapılıyor” sütununda');
+    if (note.due && !done) {
+      const late = isLate(note), today = !late && sameDay(note.due);
+      add('due' + (late ? ' late' : today ? ' soon' : ''), 'clock', (late ? 'gecikti · ' : '') + KenarRender.fmtReminder(note.due), late ? 'Son tarih geçti' : 'Son tarih');
+    }
+    const rem = remindOf(note);
+    if (rem && !done) add('rem', 'bell', KenarRender.fmtReminder(rem), 'Hatırlatıcı');
+    const st = KenarRender.taskStats(note.text);
+    if (st.total && !done) {
+      const b = add('prog' + (st.done ? '' : ' zero'), null, `${st.done}/${st.total}`, `${st.done}/${st.total} madde tamam`);
+      const bar = document.createElement('i'), fill = document.createElement('b');
+      fill.style.width = Math.round(st.done / st.total * 100) + '%'; bar.appendChild(fill); b.prepend(bar);
+    }
+    if (note.who) {
+      const w = document.createElement('span'); w.className = 'bdg who'; w.title = 'Yapan: ' + note.who;
+      const [bg, fg] = avatarColors(note.who); w.textContent = initials(note.who); w.style.background = bg; w.style.color = fg;
+      meta.appendChild(w);
+    }
+    meta.title = (isCompany() && note.by ? note.by + ' · ' : '') + 'son değişiklik: ' + fmt(note.t);
   }
   // ---------- hatırlatıcı ----------
   // Kişisel notta notun kendisinde (remind); ekip notunda yalnız bu bilgisayarda (senin hatırlatıcın, herkesin değil)
@@ -717,6 +763,7 @@
   }
   // bildirimden gelince: notu göster ve kısa süre vurgula
   function revealNote(sp, id) {
+    if (APP) { aView = 'all'; special = null; bClearFilter(true); view = 'notes'; }
     if (sp && sp !== space) setSpace(sp, true);
     const tab = state.tabs.find(t => (t.notes || []).some(n => n.id === id));
     if (tab) state.active = tab.id;
@@ -727,7 +774,7 @@
     requestAnimationFrame(() => {
       const el = $('notes').querySelector(`.note[data-id="${CSS.escape(id)}"]`);
       if (!el) return;
-      el.scrollIntoView({ block: 'center' });
+      el.scrollIntoView({ block: 'center', inline: 'center' });
       el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1800);
     });
   }
@@ -740,6 +787,12 @@
       const h = document.createElement('div'); h.className = 'hit-cat';
       const d = document.createElement('i'); d.style.background = tone(tab.color);
       h.append(d, tab.name); el.appendChild(h);
+    } else if ((note.pinned || note.urgent) && APP) {
+      // uygulamada ayrı satır yerine köşede küçük simgeler (üzerine gelince yerini düğmelere bırakır)
+      const c = document.createElement('div'); c.className = 'corner';
+      if (note.urgent) c.insertAdjacentHTML('beforeend', '<span class="urg" title="Acil">' + Icons.svg('flag') + '</span>');
+      if (note.pinned) c.insertAdjacentHTML('beforeend', '<span title="Sabit (sütunun üstünde durur)">' + Icons.svg('pin') + '</span>');
+      el.appendChild(c);
     } else if (note.pinned || note.urgent) {
       const p = document.createElement('div'); p.className = 'pin-label';
       if (note.urgent) p.insertAdjacentHTML('beforeend', '<span class="urg">' + Icons.svg('flag') + 'ACİL</span>');
@@ -798,7 +851,7 @@
     }
     updateTabCounts();
     if (!searching && view === 'notes' && tab && state.active === tab.id) $('pCount').textContent = noteCountText(tab);
-    if (BOARD && !editing) boardRefreshSoon();
+    if ((BOARD || APP) && !editing) boardRefreshSoon();
   }
   function toggleComplete(note, tab, el) {
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
@@ -829,6 +882,13 @@
       b.onclick = () => { hideMenus(); fn(); };
       noteMenu.appendChild(b);
     };
+    // uygulamada kartın üzerinde yalnızca tamamlandı ve ⋯ durur; öteki hızlı işlemler burada
+    if (APP) {
+      item('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'Sütunun üstüne sabitle', () => { note.pinned = !note.pinned; save(); refreshNotes(); });
+      item('copy', 'Metni kopyala', () => copyText(note.text));
+      item('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id, space); if (!window.api) toast('Not ayrı pencerede açılır'); });
+      const s0 = document.createElement('div'); s0.className = 'sep'; noteMenu.appendChild(s0);
+    }
     if (!lockedBy(note)) {
       item('type', 'Yazı tipi…', () => openStyleFont(anchor, noteStyleTarget(note, el)));
       item('palette', 'Not rengi ve yazı rengi…', () => openStyleColor(anchor, noteStyleTarget(note, el)));
@@ -839,7 +899,7 @@
     { const cur = remindOf(note); item('bell', cur ? 'Hatırlatıcı: ' + KenarRender.fmtReminder(cur) : 'Hatırlatıcı kur…', () => openReminderMenu(note, el, anchor)); }
     const others = state.tabs.filter(t => t !== tab);
     if (others.length) {
-      const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Başka sekmeye taşı'; noteMenu.appendChild(lb);
+      const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = APP ? 'Başka sütuna taşı' : 'Başka sekmeye taşı'; noteMenu.appendChild(lb);
       others.slice(0, 8).forEach(t => {
         const b = document.createElement('button'); b.className = 'item';
         const d = document.createElement('i'); Object.assign(d.style, { width: '8px', height: '8px', borderRadius: '50%', background: tone(t.color), flexShrink: '0', margin: '0 4px' });
@@ -1040,6 +1100,7 @@
     const inp = modal.querySelector('input'); if (inp) { inp.placeholder = 'Şablon adı'; inp.maxLength = 40; }
   }
   function useTemplate(t) {
+    if (APP) { const st = {}; for (const k of ['font', 'bg', 'ink']) if (t[k]) st[k] = t[k]; aAddCard(tabById(state.active) || state.tabs[0], t.text, st); return; }
     const tab = tabById(BOARD ? boardTab : state.active);
     if (!tab) { toast('Önce bir sekme seç'); return; }
     if (isCompany() && !companyReady()) return;
@@ -1219,7 +1280,7 @@
     if (style) patchStyle(n, style);
     if (extra) Object.assign(n, extra);
     tab.notes.push(n); save();
-    if (panelOpen && !searching && view === 'notes' && state.active === tab.id) {
+    if (panelOpen && !searching && view === 'notes' && (APP || state.active === tab.id)) {
       renderPanel();
       if (edit) {
         const target = [...notesEl.querySelectorAll('.note')].find(x => x._note === n);
@@ -1533,21 +1594,30 @@
   $('newImage').onclick = () => { const t = tabById(state.active); if (t) pasteFromClipboard(null, t, null); };
 
   // panele metin sürükle-bırak
-  notesEl.addEventListener('dragover', e => { if (!searching && !e.dataTransfer.types.includes(TAB_MIME)) { e.preventDefault(); notesEl.classList.add('drop'); } });
-  notesEl.addEventListener('dragleave', () => notesEl.classList.remove('drop'));
+  const dropCol = e => (APP && e.target.closest ? e.target.closest('.acol') : null);
+  const clearDropCols = () => notesEl.querySelectorAll('.acol.file-over').forEach(c => c.classList.remove('file-over'));
+  notesEl.addEventListener('dragover', e => {
+    if (searching || e.dataTransfer.types.includes(TAB_MIME)) return;
+    if (APP) { const c = dropCol(e); if (!c || (isCompany() && !companyReady())) return; e.preventDefault(); if (!c.classList.contains('file-over')) { clearDropCols(); c.classList.add('file-over'); } return; }
+    e.preventDefault(); notesEl.classList.add('drop');
+  });
+  notesEl.addEventListener('dragleave', e => { notesEl.classList.remove('drop'); if (APP && !notesEl.contains(e.relatedTarget)) clearDropCols(); });
   notesEl.addEventListener('drop', e => {
     notesEl.classList.remove('drop');
+    const col = dropCol(e); clearDropCols();
     if (searching) return;
+    if (APP && !col) return;
+    const colTab = col ? tabById(col.dataset.tab) : null;
     const files = imageFiles(e.dataTransfer.files);
     if (files.length) {
       e.preventDefault();
       const noteNode = e.target.closest && e.target.closest('.note');
-      const tab = noteNode ? noteNode._tab : tabById(state.active);
+      const tab = noteNode ? noteNode._tab : colTab || tabById(state.active);
       if (tab) addImageFiles(files, noteNode ? noteNode._note : null, tab, noteNode);
       return;
     }
-    const tab = tabById(state.active), text = (e.dataTransfer.getData('text/plain') || '').trim();
-    if (tab && text) { e.preventDefault(); addNote(tab, text); }
+    const tab = colTab || tabById(state.active), text = (e.dataTransfer.getData('text/plain') || '').trim();
+    if (tab && text) { e.preventDefault(); if (APP) aAddCard(tab, text, null, false); else addNote(tab, text); }
   });
 
   // ---------- resimler ----------
@@ -1705,6 +1775,7 @@
   });
   $('searchClear').onclick = e => { e.preventDefault(); searchInput.value = ''; setSearch(''); searchInput.focus(); };
   function openSearch() {
+    if (APP) { focusAppSearch(); return; }
     view = 'notes';
     if (!panelOpen) openPanel(); else { renderPanel(); refreshLayout(); }
     setTimeout(() => focusEl(searchInput).then(() => searchInput.select()), 30);
@@ -1714,7 +1785,7 @@
   $('pTitle').oninput = e => { fitTitle(); const t = tabById(state.active); if (!t || searching) return; t.name = e.target.value || 'Sekme'; save(); renderTabs(); };
   $('pTitle').onkeydown = e => { if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); e.target.blur(); } };
   $('pClose').onclick = closePanel;
-  $('setClose').onclick = closePanel;
+  $('setClose').onclick = () => (APP ? closeSettings() : closePanel());
   function setPinned(v) {
     pinned = !!v; settings.panelPinned = pinned;
     api.setSetting('panelPinned', pinned);
@@ -1751,7 +1822,7 @@
     hideMenus(); menuTabId = id;
     const tab = tabById(id); if (!tab) return;
     const row = $('colorRow'); row.innerHTML = '';
-    const apply = c => { tab.color = c; save(); renderTabs(); if (panelOpen && !searching && state.active === tab.id) renderPanel(); };
+    const apply = c => { tab.color = c; save(); renderTabs(); if (panelOpen && !searching && (APP || state.active === tab.id)) renderPanel(); };
     COLORS.forEach(c => {
       const s = document.createElement('span'); s.style.background = c; s.title = c;
       if (c.toLowerCase() === tone(tab.color).toLowerCase()) s.className = 'sel';
@@ -1911,7 +1982,7 @@
     }
     // yalnız yazı rengi seçilmiş notlar temanın kart rengine göre ayarlanır
     if (hasStyle(composerStyle)) KenarRender.applyNoteVars(composerBox, composerStyle, themeCard());
-    if (BOARD) boardChrome();
+    if (BOARD || APP) boardChrome();
     if (panelOpen && view === 'notes' && !editing) refreshNotes();
   }
   if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => { if (theme() === 'system') applyTheme(); });
@@ -1978,14 +2049,29 @@
       <section class="set-sec"><h2>YAPIŞKAN NOT</h2>
         <div class="set-row"><span>Yazı tipi</span>${fontBtn('sticky', 'Yapışkan not yazı tipi')}</div>
         <div class="set-row"><span>Boyut</span>${stepperHtml('sticky')}</div></section>
-      <section class="set-sec"><h2>KONUM</h2>
+      ${APP ? `<section class="set-sec"><h2>PENCERE</h2>
+        <div class="set-row"><span>Sütun genişliği</span><div class="chips">${Object.entries(COLW).map(([k, v]) => `<button data-colw="${k}" aria-pressed="${yes(colW() === k)}">${v}</button>`).join('')}</div></div>
+        ${toggleHtml('appMode', 'Kenar çubuğu olarak kullan (eski görünüm)', 'Sidenote ekranın kenarında ince bir ray olarak durur; fare üzerine gelince panel açılır. Bu pencere kapanır.', false)}
+        <p class="hint">Pencereyi istediğin ekrana taşıyıp boyutlandırabilirsin; yeri ve boyutu hatırlanır. Kapatınca Sidenote tepside çalışmaya devam eder.</p></section>`
+      : `<section class="set-sec"><h2>KONUM</h2>
         <div class="seg3">${edge('left', 'Sol', 'edgeL')}${edge('right', 'Sağ', 'edgeR')}${edge('top', 'Üst', 'edgeT')}</div>
         ${disp ? `<div class="set-row"><span>Ekran</span><div class="chips">${disp}</div></div>` : ''}
         <button class="link-btn" data-act="identify">Ekran numaralarını göster</button>
-        <p class="hint">Rayı üstündeki tutamaçtan sürükleyerek de taşıyabilirsin; kenara yakın bırakınca yapışır.${s.mode === 'float' ? ' Şu an <b>serbest</b> konumda.' : ''}</p></section>`;
+        <p class="hint">Rayı üstündeki tutamaçtan sürükleyerek de taşıyabilirsin; kenara yakın bırakınca yapışır.${s.mode === 'float' ? ' Şu an <b>serbest</b> konumda.' : ''}</p>
+        ${toggleHtml('appMode', 'Uygulama penceresi olarak kullan', 'Sidenote normal bir pencere olur: solda menü, sağda her sekmenin bir sütun olduğu pano.', false)}</section>`}`;
   }
   function setBehavior() {
     const s = settings;
+    if (APP) return `<section class="set-sec"><h2>AÇILIŞ</h2>
+        ${toggleHtml('openAtLogin', 'Windows açılışında başlat', '', s.openAtLogin)}
+        <p class="hint">Pencereyi kapatınca Sidenote tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri ve yapışkan notlar sürer. Tamamen kapatmak için tepsideki simgeye sağ tıkla › Çıkış.</p></section>
+      <section class="set-sec"><h2>KISAYOLLAR</h2><div class="keys">
+        <kbd class="k">${esc(pretty(s.hotkeyToggle))}</kbd><span>Sidenote’u öne getir / gizle</span>
+        <kbd class="k">${esc(pretty(s.hotkeyQuick))}</kbd><span>Hızlı not penceresi</span>
+        <kbd class="k">Ctrl + K</kbd><span>Kartlarda ara</span>
+        <kbd class="k">Ctrl + N</kbd><span>Yeni kart (son kullandığın sütuna)</span>
+        <kbd class="k">Ctrl + V</kbd><span>Resmi yapıştır (yazdığın karta ya da son sütuna)</span></div>
+        <p class="hint">Kartta <b>[ ]</b> ile yapılacak maddesi, <b>\`\`\`</b> ile kod bloğu başlatabilirsin. Sütunu başlığından tutup sürükleyerek yerini değiştirebilirsin.</p></section>`;
     return `<section class="set-sec"><h2>AÇILIŞ</h2>
         ${toggleHtml('gameMode', 'Oyun modu', 'Panel, fare rayın üzerinde 1,5 sn bekleyince açılır; o zamana kadar tıklamalar alttaki oyuna geçer.', s.gameMode)}
         ${toggleHtml('stayBehind', 'Arkada kalabilir', 'Sidenote ve yapışkan notlar her zaman üstte durmaz; başka pencereye tıklayınca arkada kalır. Kısayol ya da tepsi simgesi öne getirir.', s.stayBehind)}
@@ -2042,7 +2128,7 @@
     return `<section class="set-sec"><h2>SÜRÜM ${esc(s.version || '')}</h2>${updateSection()}</section>
       <section class="set-sec"><h2>VERİLER</h2><div class="info"><b>Notların burada</b><span class="path">${esc(s.dataDir || '')}</span></div>
         <div class="btn-row"><button class="btn" data-act="openDataDir">Klasörü aç</button><button class="btn" data-act="chooseDataDir">Değiştir…</button><button class="btn" data-act="openBackups">Yedekler</button></div></section>
-      <section class="set-sec"><h2>KAPAT</h2><p class="hint">Sidenote kapanınca ray ekrandan kalkar; notların kayıtlı kalır.</p>
+      <section class="set-sec"><h2>KAPAT</h2><p class="hint">${APP ? 'Sidenote tamamen kapanır; hatırlatıcılar ve ekip bildirimleri gelmez. Notların kayıtlı kalır.' : 'Sidenote kapanınca ray ekrandan kalkar; notların kayıtlı kalır.'}</p>
         <div class="btn-row"><button class="btn danger" data-act="quitAsk">Sidenote’u kapat</button></div></section>`;
   }
   function applyUpdateDot() {
@@ -2058,6 +2144,7 @@
   $('setBody').addEventListener('click', e => {
     const t = e.target.closest('button'); if (!t) return;
     const d = t.dataset;
+    if (d.colw) { setColW(d.colw); t.parentNode.querySelectorAll('[data-colw]').forEach(b => b.setAttribute('aria-pressed', yes(b === t))); return; }
     if (d.up === 'install') { api.installUpdate(); return; }
     if (d.up === 'check') { api.checkUpdates(); toast('Güncellemeler denetleniyor…'); return; }
     if (d.co) { companyAction(d.co); return; }
@@ -2084,6 +2171,14 @@
       if (k === 'panelPinned') { setPinned(!pinned); renderSettings(); return; }
       if (k === 'gameMode') { setGameMode(!gameMode()); return; }
       if (k === 'stayBehind') { setStayBehind(!settings.stayBehind); return; }
+      if (k === 'appMode') {   // pencere kapanır, öteki görünümde yeniden açılır
+        const to = !APP;
+        t.setAttribute('aria-checked', 'true');
+        toast(to ? 'Uygulama penceresi açılıyor…' : 'Kenar çubuğuna geçiliyor…', null, null, 3000);
+        api.setSetting('appMode', to);
+        if (!window.api) { settings.appMode = to; window.__appMode = to; }
+        return;
+      }
       settings[k] = !settings[k]; api.setSetting(k, settings[k]); renderSettings(); return;
     }
     if (d.act === 'quitAsk') { quitConfirm(); return; }
@@ -2147,7 +2242,7 @@
 
   // ---------- İkon sayfası (iconview.js) ----------
   iconView = KenarIconView.create({
-    api, $, esc, imgSrc, thumbSrc, toast, Icons, BOARD,
+    api, $, esc, imgSrc, thumbSrc, toast, Icons, BOARD: BOARD || APP, sideGroups: APP,
     host: $('iconView'), menuEl: $('icMenu'), hideMenus,
     showMenu: (m, anchor) => { const r = anchor.getBoundingClientRect(); place(m, r.right - 250, r.bottom + 4); },
     myUid: () => (company.user && company.user.uid) || '',
@@ -2156,7 +2251,7 @@
     goTeam: () => openSettings('team'),
     show: () => { if (!isIcons()) setSpace('icons', true); view = 'notes'; if (!panelOpen) openPanel(); else renderPanel(); },
     openBig: () => api.openBoard('icons', 'icons'),
-    onChange: () => { updateIconDot(); if (isIcons()) renderTabsIfChanged(); }
+    onChange: () => { updateIconDot(); if (isIcons() || APP) renderTabsIfChanged(); }
   });
   function updateIconDot() {
     const c = iconView ? iconView.counts() : { unread: 0 };
@@ -2459,18 +2554,20 @@
   // ---------- klavye ----------
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && isIcons() && view === 'notes' && !modalBg.classList.contains('show') && !overlayOpen() && iconView.escape()) { e.preventDefault(); return; }
+    if (e.key === 'Escape' && APP && bDrag) { e.preventDefault(); (bDrag.app ? aEndDrag : bEndDrag)(true); return; }
     if (e.key === 'Escape') {
-      if (BOARD && isIcons() && !modalBg.classList.contains('show') && !overlayOpen()) return;
+      if ((BOARD || APP) && isIcons() && !modalBg.classList.contains('show') && !overlayOpen()) return;
       if (modalBg.classList.contains('show')) closeModal();
       else if (overlayOpen()) hideMenus();
       else if (view === 'settings' && panelOpen) closeSettings();
       else closePanel();
     }
     if (BOARD) { if (!isIcons()) boardKeys(e); return; }
+    if (APP) { appKeys(e); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !isIcons()) { e.preventDefault(); openSearch(); }
   });
   document.addEventListener('mousedown', e => {
-    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('#bTabPick') && !e.target.closest('#newTpl') && !e.target.closest('#bTpl') && !e.target.closest('.note-actions')
+    if (!e.target.closest('.menu') && !e.target.closest('#moreBtn') && !e.target.closest('#pMenu') && !e.target.closest('#bTabPick') && !e.target.closest('#newTpl') && !e.target.closest('#bTpl') && !e.target.closest('#aTpl') && !e.target.closest('.note-actions')
         && !e.target.closest('.style-bar') && !e.target.closest('[data-fontpick]')) hideMenus();
   });
 
@@ -2531,6 +2628,7 @@
     const wasReady = companyReady();
     company = st || company;
     applySpaceUi();
+    if (APP) renderTabsIfChanged();
     if (panelOpen && view === 'settings' && section === 'team') renderSettings();
     if ((isCompany() || isIcons()) && panelOpen && view === 'notes' && !editing && (wasReady !== companyReady() || !companyReady())) renderPanel();
   });
@@ -2549,7 +2647,7 @@
     companyLocks = l || {};
     if (isCompany() && panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
   });
-  if (api.onCompanyPresence) api.onCompanyPresence(list => { presence = Array.isArray(list) ? list : []; renderOnline(); });
+  if (api.onCompanyPresence) api.onCompanyPresence(list => { presence = Array.isArray(list) ? list : []; renderOnline(); if (APP) { renderTabsIfChanged(); renderAppPeople(); } });
   api.onSettings(s => {
     settings = s;
     pinned = settings.panelPinned !== false;
@@ -2714,7 +2812,7 @@
     for (const n of tab.notes) for (const e of KenarRender.tagEntries(n.text)) { counts.set(e.key, (counts.get(e.key) || 0) + 1); if (!labels.has(e.key)) labels.set(e.key, e.label); }
     for (const t of bFilter.tags) if (!counts.has(t)) counts.set(t, 0);   // seçili etiket kartlardan silinse de bırakılabilsin
     const list = [...counts].sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0], 'tr'));
-    const mineOn = isCompany() && !!myName() && tab.notes.some(n => n.who);
+    const mineOn = !APP && isCompany() && !!myName() && tab.notes.some(n => n.who);
     const sig = JSON.stringify([list, [...labels], [...bFilter.tags], !!bFilter.q, bFilter.mine, mineOn]);
     if (sig === bTagSig) return;
     bTagSig = sig;
@@ -2786,8 +2884,8 @@
 
   // ---------- pano: tıklama ve sürükleme ----------
   notesEl.addEventListener('mousedown', e => {
-    if (!BOARD || e.button !== 0 || bDrag || bPressing) return;
-    const el = e.target.closest('.blist > .note');
+    if (!(BOARD || APP) || e.button !== 0 || bDrag || bPressing) return;
+    const el = e.target.closest('.blist > .note, .alist > .note');
     if (!el || !el._note) return;
     if (e.target.closest('.note-actions, .refs, .style-bar, button, input, textarea')) return;
     const ed = editorOf(el);
@@ -2795,7 +2893,8 @@
     const inText = !!(ed && ed.el.contains(e.target));
     if (ed && ed.isFocused() && inText) return;       // yazarken: yazı seçimi, imleç
     if (!control) e.preventDefault();                 // yazı seçilmesin, kart sürüklenebilsin
-    bPressing = { el, note: el._note, tab: el._tab, x: e.clientX, y: e.clientY, control, inText };
+    if (APP) state.active = el._tab.id;   // Ctrl+N, şablon, yapıştırma bu sütuna
+    bPressing = { el, note: el._note, tab: el._tab, x: e.clientX, y: e.clientY, control, inText, app: APP };
     addEventListener('mousemove', bOnMove);
     addEventListener('mouseup', bOnUp);
   });
@@ -2804,14 +2903,14 @@
     if (!bPressing) return;
     if (!bDrag) {
       if (Math.abs(e.clientX - bPressing.x) + Math.abs(e.clientY - bPressing.y) < 6) return;
-      if (bPressing.control || !bStartDrag(bPressing)) { bPressing = null; bStopPress(); bFlush(); return; }
+      if (bPressing.control || !(bPressing.app ? aStartDrag : bStartDrag)(bPressing)) { bPressing = null; bStopPress(); bFlush(); return; }
     }
-    bMoveDrag(e.clientX, e.clientY);
+    (bDrag.app ? aMoveDrag : bMoveDrag)(e.clientX, e.clientY);
   }
   function bOnUp(e) {
     bStopPress();
     const p = bPressing; bPressing = null;
-    if (bDrag) { bEndDrag(false); return; }
+    if (bDrag) { (bDrag.app ? aEndDrag : bEndDrag)(false); return; }
     bFlush();
     if (!p || p.control || e.button !== 0) return;
     // tıklama: tıklanan yerde yazmaya başla (kart bu arada yeniden çizildiyse yenisi)
@@ -2851,7 +2950,7 @@
   }
   function bCardBelow(list, y, skip) {
     for (const el of list.children) {
-      if (el === skip || el.classList.contains('filtered')) continue;
+      if (el === skip || !el.classList.contains('note') || el.classList.contains('filtered') || el.classList.contains('folded')) continue;
       const r = el.getBoundingClientRect();
       if (y < r.top + r.height / 2) return el;
     }
@@ -2935,7 +3034,7 @@
   function boardChrome() {
     if (!rawApi.boardChrome) return;
     const hex = c => { const m = String(c || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/); return m ? '#' + [m[1], m[2], m[3]].map(v => (+v).toString(16).padStart(2, '0')).join('') : null; };
-    const bar = getComputedStyle($('bBar'));
+    const bar = getComputedStyle($(APP ? 'aTop' : 'bBar'));
     const c = { color: hex(bar.backgroundColor), symbol: hex(bar.color), bg: hex(getComputedStyle(body).backgroundColor) };
     if (c.color && c.symbol) rawApi.boardChrome(c);
   }
@@ -3014,6 +3113,563 @@
     openPanel();
   }
 
+
+  // ---------- uygulama penceresi (dock.html?app=1): solda menü, sağda her sekme bir sütun ----------
+  // Panelin kendisi; ray kipindeki panelin yerine geçer ve notları panel gibi kaydeder.
+  // Kart sırası (pos) yalnızca bu görünümde; sürüklenmemiş kartlar sütunun üstünde, en son değişen önce durur
+  // ve pencere açıkken yer değiştirmez. Biten kartlar sütunun altında toplanır (istenirse gizlenir).
+  const AVIEWS = [['all', 'Tümü', 'board'], ['urgent', 'Acil', 'flag'], ['mine', 'Bana atananlar', 'user'], ['today', 'Bugün', 'clock']];
+  let aView = 'all';
+  // bitenler sütunun altında katlanır, sütun daraltılabilir: ikisi de bu bilgisayarda hatırlanır
+  const lsSet = k => { try { return new Set(JSON.parse(localStorage.getItem(k)) || []); } catch { return new Set(); } };
+  const lsSave = (k, set) => { try { localStorage.setItem(k, JSON.stringify([...set])); } catch {} };
+  const aFoldOpen = lsSet('sidenote-fold-open'), aCollapsed = lsSet('sidenote-collapsed');
+  const COLW = { dar: 'Dar', orta: 'Orta', genis: 'Geniş' };
+  const colW = () => { try { const v = localStorage.getItem('sidenote-colw'); return COLW[v] ? v : 'orta'; } catch { return 'orta'; } };
+  function setColW(v) { if (!COLW[v]) return; try { localStorage.setItem('sidenote-colw', v); } catch {} body.dataset.colw = v; aClipSoon(); }
+  let aCols = null, aAddEl = null, aEmptyEl = null;
+  const aSeen = new Map(); let aRankTop = 0;
+  const hasPos = n => typeof n.pos === 'number' && isFinite(n.pos);
+  const endOfDay = () => { const d = new Date(); d.setHours(23, 59, 59, 999); return d.getTime(); };
+  const isToday = n => { if (isComplete(n)) return false; const e = endOfDay(), r = remindOf(n); return !!((n.due && n.due <= e) || (r && r <= e)); };
+  const isMine = n => !!myName() && normName(n.who) === normName(myName());
+  function appCounts() {
+    const open = state.tabs.flatMap(t => t.notes).filter(n => !isComplete(n));
+    return { all: open.length, urgent: open.filter(n => n.urgent).length, mine: isCompany() ? open.filter(isMine).length : 0,
+      today: open.filter(isToday).length, trash: trashList().length };
+  }
+  const appSideSig = () => JSON.stringify([space, view, aView, special, company.status, !!company.configured, companyReady(), presence.length,
+    company.user ? company.user.name : '', iconView ? [iconView.group, iconView.mode, iconView.counts()] : 0, appCounts(),
+    state.tabs.map(t => [t.id, t.name, t.color, t.notes.filter(n => !isComplete(n)).length, aCollapsed.has(t.id)])]);
+  // sol altta: kim olduğun ve ekip bağlantısı (tıklayınca ekip ayarı)
+  function renderAppProfile() {
+    const me = company.user && company.user.name;
+    const av = $('aProfAv');
+    av.innerHTML = '';
+    if (me) av.textContent = initials(me); else av.innerHTML = Icons.svg('users');
+    const [bg, fg] = me ? avatarColors(company.user.uid || me) : ['var(--seg)', 'var(--muted)'];
+    av.style.background = bg; av.style.color = fg;
+    $('aProfName').textContent = me || (company.configured ? 'Ekip' : 'Ekip kurulmadı');
+    const st = $('aProfSt');
+    st.textContent = !company.configured ? 'Kur ya da katıl' : companyReady() ? `Çevrimiçi${presence.length > 1 ? ' · ' + presence.length + ' kişi' : ''}` : statusText();
+    st.classList.toggle('ok', companyReady());
+  }
+  // ekip panosunun başlığında çevrimiçi olanlar
+  function renderAppPeople() {
+    const box = $('aPeople'); box.textContent = '';
+    if (!isCompany() || !companyReady() || !presence.length) return;
+    for (const p of presence.slice(0, 5)) {
+      const a = document.createElement('span'); a.className = 'av'; a.textContent = initials(p.name);
+      const [bg, fg] = avatarColors(p.uid); a.style.background = bg; a.style.color = fg;
+      a.title = p.name + (p.me ? ' (sen)' : '') + ' · çevrimiçi';
+      box.appendChild(a);
+    }
+    if (presence.length > 5) { const m = document.createElement('span'); m.className = 'av more'; m.textContent = '+' + (presence.length - 5); m.title = presence.slice(5).map(p => p.name).join(', '); box.appendChild(m); }
+  }
+
+  // ---- sol menü ----
+  function renderAppSide() {
+    tabsSig = curTabsSig();
+    const box = tabsEl, notesView = view === 'notes';
+    box.textContent = '';
+    const row = (cls, lead, label, cnt, on, fn, title) => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'side-row ' + cls + (on ? ' on' : '');
+      b.innerHTML = lead + '<span class="name"></span><span class="cnt"></span>';
+      b.querySelector('.name').textContent = label;
+      if (cnt !== '' && cnt != null && cnt !== 0) b.querySelector('.cnt').textContent = cnt;
+      if (title) b.title = title;
+      b.onclick = fn;
+      box.appendChild(b);
+      return b;
+    };
+    const lb = document.createElement('div'); lb.className = 'side-label'; lb.textContent = 'PANOLAR'; box.appendChild(lb);
+    const board = (sp, label, color, cnt, title) => {
+      const b = row('aboard' + (space === sp ? ' cur' : ''), '<i class="dot"></i>', label, cnt, false, () => appOpenBoard(sp), title);
+      b.querySelector('.dot').style.background = color;
+      b.dataset.board = sp;
+      if (space === sp) b.setAttribute('aria-current', 'page');
+      return b;
+    };
+    const views = () => {
+      const c = appCounts();
+      for (const [k, name, icon] of AVIEWS) {
+        if (k === 'mine' && !isCompany()) continue;
+        row('asub v-' + k, Icons.svg(icon), name, c[k], notesView && !special && aView === k, () => appSetView(k));
+      }
+      row('asub v-trash', Icons.svg('trash'), 'Çöp kutusu', c.trash, notesView && special === 'trash', () => appSetView('trash'), 'Silinen notlar 30 gün burada durur, geri getirilebilir');
+      // panonun sütunları: tıklayınca o sütuna gider
+      if (!state.tabs.length) return;
+      const cl = document.createElement('div'); cl.className = 'side-label acols-label'; cl.textContent = 'SÜTUNLAR'; box.appendChild(cl);
+      for (const t of state.tabs) {
+        const open = t.notes.filter(n => !isComplete(n)).length;
+        const r = row('asub acolrow' + (aCollapsed.has(t.id) ? ' folded' : ''), '<i class="dot sm"></i>', t.name, open, false, () => appShowColumn(t.id),
+          aCollapsed.has(t.id) ? 'Daraltılmış sütun · tıkla: aç ve git' : 'Sütuna git');
+        r.dataset.col = t.id;
+        r.querySelector('.dot').style.background = tone(t.color);
+      }
+    };
+    board('personal', 'Kişisel', 'var(--accent)', '', 'Kişisel notların (bu bilgisayarda)');
+    if (space === 'personal') views();
+    const coCnt = !company.configured ? '' : companyReady() ? (presence.length ? presence.length + ' çevrimiçi' : '') : statusText();
+    board('company', 'Ekip', 'var(--team)', coCnt, company.configured ? `Ekip notları (${statusText()})` : 'Ekip notları: ekibinle ortak notlar');
+    if (space === 'company' && companyReady()) views();
+    const ic = iconView ? iconView.counts() : { events: 0 };
+    const ib = board('icons', 'İkonlar', 'var(--icons, #8E6FD8)', ic.events ? ic.events + ' yeni' : '', 'İkon sanatçısıyla çalışma (ekipte ortak)');
+    ib.classList.toggle('alert', !!ic.events);
+    renderAppProfile();
+    if (space === 'icons' && companyReady() && iconView) {
+      const cur = iconView.group, mode = iconView.mode;
+      const open = g => { view = 'notes'; applyClasses(); iconView.setGroup(g); renderPanel(); renderTabs(); };
+      row('asub', Icons.svg('palette'), 'Tümü', ic.all, notesView && cur === 'all' && mode !== 'feed', () => open('all'));
+      for (const g of iconView.groups()) row('asub', '<i class="dot sm"></i>', g, ic['g:' + g], notesView && cur === g && mode !== 'feed', () => open(g));
+      row('asub ic-side-feed' + (ic.events ? ' has' : ''), Icons.svg('bell'), 'Bildirimler', ic.events, notesView && mode === 'feed',
+        () => { view = 'notes'; applyClasses(); renderPanel(); iconView.openFeed(); renderTabs(); });
+    }
+  }
+  function appOpenBoard(sp) {
+    if (editing) editing.finish();
+    view = 'notes'; special = null; aView = 'all';
+    if (sp !== space) { bClearFilter(true); $('aFindInput').value = ''; setSpace(sp); }
+    else { renderPanel(); renderTabs(); }
+    notesEl.scrollLeft = 0;
+  }
+  function appSetView(k) {
+    if (editing) editing.finish();
+    view = 'notes';
+    if (k === 'trash') special = 'trash'; else { special = null; aView = k; }
+    renderPanel(); renderTabs();
+    notesEl.scrollLeft = 0;
+  }
+  // bir sütunu göster (çöp kutusundan geri getirilen notun sekmesi vb.)
+  function appShowColumn(id) {
+    view = 'notes'; special = null; aView = 'all'; state.active = id;
+    if (aCollapsed.delete(id)) lsSave('sidenote-collapsed', aCollapsed);
+    renderPanel(); renderTabs();
+    requestAnimationFrame(() => {
+      const c = aCols && aCols.get(id); if (!c) return;
+      c.root.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+      c.root.classList.remove('flash'); void c.root.offsetWidth; c.root.classList.add('flash');
+      setTimeout(() => c.root.classList.remove('flash'), 1400);
+    });
+  }
+  function focusAppSearch() {
+    if (view !== 'notes') { view = 'notes'; renderPanel(); renderTabs(); }
+    if (isIcons()) {
+      if (iconView.mode !== 'list') iconView.escape();
+      requestAnimationFrame(() => { const i = document.querySelector('#iconView .ic-find input'); if (i) { i.focus(); i.select(); } });
+      return;
+    }
+    if (special) { special = null; renderPanel(); renderTabs(); }
+    if (isCompany() && !companyReady()) return;
+    const i = $('aFindInput'); i.focus(); i.select();
+  }
+  function appKeys(e) {
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod || e.shiftKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'k' || k === 'f') { e.preventDefault(); focusAppSearch(); }
+    else if (k === 'n' && view === 'notes' && !isIcons() && !special) { e.preventDefault(); aAddCard(tabById(state.active) || state.tabs[0]); }
+  }
+
+  // ---- başlık ----
+  function renderAppBar(gated) {
+    const sp = space;
+    const title = sp === 'company' ? 'Ekip' : sp === 'icons' ? 'İkonlar' : 'Kişisel';
+    const vname = sp === 'icons' ? '' : special === 'trash' ? 'Çöp kutusu' : aView !== 'all' ? (AVIEWS.find(v => v[0] === aView) || [])[1] || '' : '';
+    $('aDot').style.background = sp === 'company' ? 'var(--team)' : sp === 'icons' ? 'var(--icons, #8E6FD8)' : 'var(--accent)';
+    $('aTitle').textContent = title;
+    $('aViewChip').hidden = !vname;
+    $('aViewName').textContent = vname;
+    $('aCrumb').textContent = vname ? `${title} › ${vname}` : title;
+    document.title = 'Sidenote · ' + (vname ? `${title} › ${vname}` : title);
+    const plain = !!gated || special === 'trash' || sp === 'icons';
+    body.classList.toggle('app-plain', plain);
+    const all = sp === 'icons' ? [] : state.tabs.flatMap(t => t.notes), done = all.filter(isComplete).length;
+    $('aProgBar').style.width = all.length ? (done / all.length * 100).toFixed(1) + '%' : '0';
+    $('aProgText').textContent = all.length ? `${done}/${all.length} tamamlandı` : '';
+    $('aProg').style.display = all.length && !plain ? '' : 'none';
+    $('aNet').textContent = sp === 'company' && company.user && company.status !== 'online'
+      ? (company.status === 'connecting' ? 'Bağlanıyor…' : 'Çevrimdışı · bağlanınca gönderilir') : '';
+    renderAppPeople();
+  }
+
+  // ---- sütunlar ----
+  function renderApp(gated) {
+    renderAppBar(gated);
+    if (gated || special === 'trash') {
+      aCols = null; aAddEl = null; aEmptyEl = null;
+      notesEl.dataset.mode = 'page'; notesEl.classList.add('alist-page');
+      if (gated) renderCompanyGate(); else renderSpecial();
+      return;
+    }
+    renderAppBoard();
+  }
+  const aFiltering = () => !!(bFilter.q || bFilter.tags.size || aView !== 'all');
+  const aSearching = () => !!(bFilter.q || bFilter.tags.size);
+  function aMatches(n) {
+    if (aView === 'urgent' && !(n.urgent && !isComplete(n))) return false;
+    if (aView === 'mine' && !(isMine(n) && !isComplete(n))) return false;
+    if (aView === 'today' && !isToday(n)) return false;
+    return bMatches(n);
+  }
+  // sabitler üstte; sonra sürüklenmemiş (yeni) kartlar, sonra sürüklenip dizilenler; bitenler en altta
+  function aSort(tab) {
+    const fresh = tab.notes.filter(n => !hasPos(n) && !aSeen.has(n.id))
+      .sort((a, b) => ((a.t || 0) - (b.t || 0)) || (a.id < b.id ? 1 : -1));
+    for (const n of fresh) aSeen.set(n.id, --aRankTop);
+    const grp = n => (isComplete(n) ? 2 : n.pinned ? 0 : 1);
+    return tab.notes.slice().sort((a, b) => {
+      const ga = grp(a), gb = grp(b); if (ga !== gb) return ga - gb;
+      const pa = hasPos(a), pb = hasPos(b);
+      if (pa !== pb) return pa ? 1 : -1;
+      if (pa) return (a.pos - b.pos) || (a.id < b.id ? -1 : 1);
+      return (aSeen.get(a.id) || 0) - (aSeen.get(b.id) || 0);
+    });
+  }
+  function makeAppCol(tab) {
+    const root = document.createElement('section'); root.className = 'acol'; root.dataset.tab = tab.id;
+    const head = document.createElement('div'); head.className = 'acol-head'; head.draggable = true;
+    head.title = 'Sütunu tutup sürükleyerek yerini değiştir · adına çift tıkla: yeniden adlandır';
+    const name = document.createElement('span'); name.className = 'aname';
+    const count = document.createElement('span'); count.className = 'n';
+    const fold1 = document.createElement('button'); fold1.type = 'button'; fold1.className = 'acollapse'; fold1.innerHTML = Icons.svg('collapse');
+    fold1.title = 'Sütunu daralt'; fold1.setAttribute('aria-label', 'Sütunu daralt');
+    const more = document.createElement('button'); more.type = 'button'; more.className = 'amore'; more.innerHTML = Icons.svg('more');
+    more.title = 'Sütun seçenekleri: renk, ad, durum panosu, sil'; more.setAttribute('aria-label', 'Sütun seçenekleri');
+    head.append(name, count, fold1, more);
+    const list = document.createElement('div'); list.className = 'alist'; list.dataset.empty = 'Kart yok';
+    // bitenler: sütunun altında katlanır
+    const fold = document.createElement('button'); fold.type = 'button'; fold.className = 'afold';
+    fold.innerHTML = Icons.svg('chev') + '<span>Bitenler</span><span class="n"></span>';
+    fold.onclick = () => {
+      if (aFoldOpen.has(c.tabId)) aFoldOpen.delete(c.tabId); else aFoldOpen.add(c.tabId);
+      lsSave('sidenote-fold-open', aFoldOpen); refreshNotes();
+    };
+    const foot = document.createElement('div'); foot.className = 'acol-foot';
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'badd';
+    add.innerHTML = Icons.svg('plus') + '<span>Kart ekle</span>';
+    foot.appendChild(add);
+    root.append(head, list, foot);
+    const c = { root, head, name, count, more, list, foot, add, fold, foldN: fold.querySelector('.n'), tabId: tab.id };
+    more.onclick = e => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); openTabMenu(c.tabId, r.right - 222, r.bottom + 6); };
+    fold1.onclick = e => { e.stopPropagation(); aCollapsed.add(c.tabId); lsSave('sidenote-collapsed', aCollapsed); refreshNotes(); renderTabs(); };
+    // daraltılmış sütun: tıklayınca açılır
+    root.addEventListener('click', e => {
+      if (!root.classList.contains('collapsed') || e.target.closest('.amore')) return;
+      aCollapsed.delete(c.tabId); lsSave('sidenote-collapsed', aCollapsed); refreshNotes(); renderTabs();
+    });
+    add.onclick = () => aAddCard(tabById(c.tabId));
+    name.ondblclick = () => aRenameCol(c);
+    head.oncontextmenu = e => { e.preventDefault(); openTabMenu(c.tabId, e.clientX, e.clientY); };
+    // sütunu sürükleyerek sırasını değiştir
+    head.addEventListener('dragstart', e => {
+      if (e.target.closest && e.target.closest('input') || (isCompany() && !companyReady())) { e.preventDefault(); return; }
+      e.dataTransfer.setData(TAB_MIME, c.tabId); e.dataTransfer.effectAllowed = 'move';
+      root.classList.add('col-dragging');
+    });
+    head.addEventListener('dragend', () => { root.classList.remove('col-dragging'); aClearColDrop(); });
+    root.addEventListener('dragover', e => {
+      if (!e.dataTransfer.types.includes(TAB_MIME)) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+      const r = root.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      if (!root.classList.contains(after ? 'drop-after' : 'drop-before')) { aClearColDrop(); root.classList.add(after ? 'drop-after' : 'drop-before'); }
+    });
+    root.addEventListener('dragleave', e => { if (!root.contains(e.relatedTarget)) root.classList.remove('drop-before', 'drop-after'); });
+    root.addEventListener('drop', e => {
+      const fromId = e.dataTransfer.getData(TAB_MIME);
+      if (!fromId) return;
+      e.preventDefault(); e.stopPropagation();
+      const after = root.classList.contains('drop-after');
+      aClearColDrop();
+      aMoveColumn(fromId, c.tabId, after);
+    });
+    aCols.set(tab.id, c);
+    return c;
+  }
+  const aClearColDrop = () => notesEl.querySelectorAll('.acol.drop-before, .acol.drop-after').forEach(x => x.classList.remove('drop-before', 'drop-after'));
+  function aMoveColumn(fromId, toId, after) {
+    if (fromId === toId) return;
+    const from = state.tabs.findIndex(t => t.id === fromId);
+    if (from < 0 || !tabById(toId)) return;
+    const [m] = state.tabs.splice(from, 1);
+    let to = state.tabs.findIndex(t => t.id === toId);
+    if (after) to++;
+    state.tabs.splice(to, 0, m);
+    save(); renderPanel(); renderTabs();
+  }
+  function aRenameCol(c) {
+    const tab = tabById(c.tabId); if (!tab || !c.name.isConnected) return;
+    if (isCompany() && !companyReady()) return;
+    const inp = document.createElement('input'); inp.className = 'aname-in'; inp.value = tab.name; inp.maxLength = 24; inp.spellcheck = false;
+    inp.setAttribute('aria-label', 'Sütun adı');
+    c.head.draggable = false;
+    c.name.replaceWith(inp);
+    focusEl(inp).then(() => inp.select());
+    let done = false;
+    const finish = ok => {
+      if (done) return; done = true;
+      const v = inp.value.trim();
+      if (ok && v && v !== tab.name) { tab.name = v; save(); }
+      if (inp.isConnected) inp.replaceWith(c.name);
+      c.head.draggable = true;
+      renderTabs(); refreshNotes();
+    };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    };
+    inp.onblur = () => finish(true);
+    inp.onmousedown = e => e.stopPropagation();
+  }
+  function makeAddCol() {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'acol-add';
+    b.innerHTML = Icons.svg('plus') + '<span>Sütun ekle</span>';
+    b.title = 'Yeni sütun (yeni sekme)';
+    b.onclick = () => aAddColumn();
+    return b;
+  }
+  function aAddColumn() {
+    if (isCompany() && !companyReady()) return;
+    askName(isCompany() ? 'Yeni ekip sütunu' : 'Yeni sütun', '', v => {
+      const used = state.tabs.map(t => tone(t.color));
+      const color = COLORS.find(c => !used.includes(c)) || COLORS[state.tabs.length % COLORS.length];
+      const t = { id: uid(), name: v, color, notes: [] };
+      state.tabs.push(t); state.active = t.id; save();
+      view = 'notes'; aView = 'all'; special = null;
+      renderPanel(); renderTabs();
+      requestAnimationFrame(() => { const c = aCols && aCols.get(t.id); if (c) c.root.scrollIntoView({ inline: 'nearest', block: 'nearest' }); });
+    });
+    const inp = modal.querySelector('input'); if (inp) inp.placeholder = 'Sütun adı';
+  }
+  function updateAppColHead(c, tab) {
+    c.root.style.setProperty('--colc', tone(tab.color));
+    c.name.textContent = tab.name;
+    c.root.setAttribute('aria-label', tab.name);
+    c.root.classList.toggle('all-done', tabAllDone(tab));
+  }
+  function ensureAppCols() {
+    if (notesEl.dataset.mode !== 'cols' || !aCols) {
+      notesEl.textContent = ''; notesEl.dataset.mode = 'cols';
+      aCols = new Map(); aAddEl = null; aEmptyEl = null;
+    }
+    notesEl.classList.remove('alist-page');
+    const ids = new Set(state.tabs.map(t => t.id));
+    for (const [id, c] of aCols) if (!ids.has(id)) { c.root.remove(); aCols.delete(id); }
+    const want = state.tabs.map(t => (aCols.get(t.id) || makeAppCol(t)).root);
+    if (!aAddEl) aAddEl = makeAddCol();
+    aAddEl.hidden = aView !== 'all';
+    want.push(aAddEl);
+    bPlace(notesEl, aEmptyEl && aEmptyEl.isConnected ? [aEmptyEl, ...want] : want);
+  }
+  function aEmpty(kind) {
+    if (!kind) { if (aEmptyEl) { aEmptyEl.remove(); aEmptyEl = null; } return; }
+    if (!aEmptyEl) { aEmptyEl = document.createElement('div'); aEmptyEl.className = 'empty aempty'; }
+    const text = {
+      none: isCompany() ? '<b>Ekip panosu boş.</b><br>İlk sütunu ekle; ekipteki herkes görecek.' : '<b>Henüz sütun yok.</b><br>İlk sütunu ekleyerek başla.',
+      urgent: '<b>Acil işaretli açık kart yok.</b><br>Kartın bayrak düğmesiyle ya da <b>⋯</b> menüsünden işaretle.',
+      mine: '<b>Sana atanmış açık kart yok.</b><br>Kartın <b>⋯</b> menüsü › Kişi ve son tarih.',
+      today: '<b>Bugün için kart yok.</b><br>Son tarihi ya da hatırlatıcısı bugün olan (ya da geçmiş) açık kartlar burada görünür.',
+      search: '<b>Eşleşen kart yok.</b>'
+    }[kind] || '';
+    if (aEmptyEl.dataset.kind !== kind) { aEmptyEl.innerHTML = text; aEmptyEl.dataset.kind = kind; }
+    if (notesEl.firstChild !== aEmptyEl) notesEl.prepend(aEmptyEl);
+  }
+  function renderAppBoard() {
+    if (bDrag || bPressing) { bQueued = true; return; }
+    bQueued = false;
+    ensureAppCols();
+    const next = new Map(), card = themeCard();
+    const filtering = aFiltering();
+    let shownAll = 0, total = 0;
+    for (const tab of state.tabs) {
+      const c = aCols.get(tab.id); if (!c) continue;
+      updateAppColHead(c, tab);
+      // açık kartlar, altında katlanan bitenler (arama/etiket süzerken bitenler de açılır)
+      const showDone = aFoldOpen.has(tab.id) || aSearching();
+      let shown = 0, doneShown = 0;
+      const act = [], fin = [];
+      for (const n of aSort(tab)) {
+        const el = cardFor(n, tab, false, next, card);
+        const doneN = isComplete(n), hide = !aMatches(n);
+        el.classList.toggle('filtered', hide);
+        el.classList.toggle('folded', doneN && !showDone);
+        if (!hide) { if (doneN) doneShown++; else shown++; }
+        (doneN ? fin : act).push(el);
+      }
+      c.fold.hidden = !doneShown;
+      c.fold.classList.toggle('open', showDone);
+      c.fold.setAttribute('aria-expanded', yes(showDone));
+      c.fold.title = showDone ? 'Biten kartları katla' : 'Biten kartları göster';
+      c.foldN.textContent = doneShown;
+      bPlace(c.list, [...act, c.fold, ...fin]);
+      const els = act.length + fin.length;
+      shownAll += shown + doneShown; total += els;
+      c.count.textContent = shown || '';
+      c.count.title = `${shown} açık kart` + (doneShown ? ` · ${doneShown} biten` : '');
+      c.root.classList.toggle('collapsed', aCollapsed.has(tab.id) && aView === 'all' && !aSearching());
+      c.root.classList.toggle('vhide', aView !== 'all' && !shown);
+      c.list.classList.toggle('empty', !els);
+      c.list.classList.toggle('none', filtering && !shown && !doneShown && els > 0);
+      c.foot.hidden = aView === 'today';
+    }
+    cardCache = next;
+    aEmpty(!state.tabs.length ? 'none' : aView !== 'all' && !shownAll ? aView : filtering && total && !shownAll ? 'search' : '');
+    bRenderTags({ notes: state.tabs.flatMap(t => t.notes) });
+    aClipSoon();
+  }
+  // uzun kart sütunda kısaltılır (tıklayınca bütünü açılır). Önce hepsi ölçülür, sonra işaretlenir:
+  // ölçüm ve değişiklik iç içe olursa her kartta sayfa yeniden hesaplanır.
+  let aClipQueued = false;
+  function aClipSoon() { if (aClipQueued) return; aClipQueued = true; requestAnimationFrame(() => { aClipQueued = false; aClip(); }); }
+  function aClip() {
+    if (!aCols) return;
+    const want = [];
+    for (const c of aCols.values()) for (const el of c.list.children) {
+      if (!el.classList.contains('note')) continue;
+      if (el.classList.contains('editing') || el.classList.contains('filtered') || el.classList.contains('folded') || c.root.classList.contains('collapsed')) { want.push([el, false]); continue; }
+      const b = el.querySelector(':scope > .note-body');
+      want.push([el, !!b && b.scrollHeight > b.clientHeight + 4]);
+    }
+    for (const [el, on] of want) if (el.classList.contains('clipped') !== on) el.classList.toggle('clipped', on);
+  }
+  function aAddCard(tab, text = '', style = null, edit = true) {
+    if (!tab) { toast('Önce bir sütun ekle'); return null; }
+    if (isCompany() && !companyReady()) return null;
+    if (special) special = null;
+    bClearFilter(true); $('aFindInput').value = ''; $('aFind').classList.remove('has');
+    const pos = tab.notes.filter(hasPos).reduce((m, n) => Math.max(m, n.pos), 0) + 1;
+    const extra = { pos };
+    if (aView === 'urgent') extra.urgent = true;
+    else if (aView === 'mine' && myName()) extra.who = myName();
+    else if (aView === 'today') aView = 'all';
+    state.active = tab.id;
+    const n = addNote(tab, text, edit, style, extra);
+    if (!edit) { renderPanel(); toast(`“${tab.name}” sütununa eklendi`); }
+    requestAnimationFrame(() => { const el = notesEl.querySelector(`.note[data-id="${CSS.escape(n.id)}"]`); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
+    return n;
+  }
+
+  // ---- kart sürükleme: sütun içinde sıra, sütunlar arasında sekme değiştirir ----
+  function aStartDrag(p) {
+    if (!p.el.isConnected) return false;
+    if (lockedBy(p.note)) { toast(lockedBy(p.note) + ' bu notu düzenliyor'); return false; }
+    hideMenus();
+    const ae = document.activeElement;
+    if (ae && ae !== body && ae.blur) ae.blur();       // yazılan not bitsin
+    if (!p.el.isConnected || !p.tab.notes.includes(p.note)) return false;
+    const col = p.el.closest('.acol'); if (!col) return false;
+    const r = p.el.getBoundingClientRect();
+    const ghost = p.el.cloneNode(true);
+    ghost.classList.add('ghost'); ghost.classList.remove('editing');
+    ghost.style.width = r.width + 'px'; ghost.style.height = Math.min(r.height, 360) + 'px';
+    body.appendChild(ghost);
+    const list = p.el.parentNode;
+    bDrag = { ...p, app: true, ghost, dx: p.x - r.left, dy: Math.min(p.y - r.top, 300), raf: 0, v: 0, hv: 0, list: null,
+      fromTab: col.dataset.tab, fromOrder: [...list.children].map(x => x.dataset.id) };
+    p.el.classList.add('placeholder');
+    body.classList.add('bdragging');
+    return true;
+  }
+  function aColAt(x) {
+    let best = null, dist = Infinity;
+    for (const c of aCols.values()) {
+      if (c.root.classList.contains('vhide') || c.root.classList.contains('collapsed') || !c.root.isConnected) continue;
+      const r = c.root.getBoundingClientRect();
+      const d = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+      if (d < dist) { dist = d; best = c; }
+    }
+    return best;
+  }
+  function aMoveDrag(x, y) {
+    const d = bDrag; if (!d || !aCols) return;
+    d.x = x; d.y = y;
+    d.ghost.style.transform = `translate(${Math.round(x - d.dx)}px, ${Math.round(y - d.dy)}px) rotate(2deg)`;
+    const c = aColAt(x); if (!c) return;
+    for (const o of aCols.values()) o.root.classList.toggle('over', o === c);
+    const list = c.list;
+    const next = bCardBelow(list, y, d.el);
+    if (next) { if (d.el.nextSibling !== next || d.el.parentNode !== list) list.insertBefore(d.el, next); }
+    else if (d.el.parentNode !== list || d.el.nextSibling) list.appendChild(d.el);
+    // sütunun üst / alt kenarında dikey, panonun sol / sağ kenarında yatay kendiliğinden kaydır
+    const r = list.getBoundingClientRect(), edge = 40;
+    const v = y < r.top + edge ? -(r.top + edge - y) / 3 : y > r.bottom - edge ? (y - r.bottom + edge) / 3 : 0;
+    const R = notesEl.getBoundingClientRect(), hedge = 70;
+    const hv = x < R.left + hedge ? -(R.left + hedge - x) / 3 : x > R.right - hedge ? (x - R.right + hedge) / 3 : 0;
+    d.v = Math.max(-24, Math.min(24, Math.round(v))); d.hv = Math.max(-28, Math.min(28, Math.round(hv))); d.list = list;
+    if ((d.v || d.hv) && !d.raf) d.raf = requestAnimationFrame(aStepScroll);
+  }
+  function aStepScroll() {
+    const d = bDrag; if (!d) return;
+    d.raf = 0;
+    let moved = false;
+    if (d.v && d.list) { const b = d.list.scrollTop; d.list.scrollTop += d.v; moved = d.list.scrollTop !== b; }
+    if (d.hv) { const b = notesEl.scrollLeft; notesEl.scrollLeft += d.hv; moved = moved || notesEl.scrollLeft !== b; }
+    if (moved) aMoveDrag(d.x, d.y);
+  }
+  function aEndDrag(cancel) {
+    const d = bDrag; if (!d) return;
+    bDrag = null;
+    if (d.raf) cancelAnimationFrame(d.raf);
+    d.ghost.remove();
+    d.el.classList.remove('placeholder');
+    body.classList.remove('bdragging');
+    if (aCols) for (const o of aCols.values()) o.root.classList.remove('over');
+    const colEl = d.el.closest('.acol');
+    const to = colEl && tabById(colEl.dataset.tab), from = tabById(d.fromTab);
+    if (cancel || !to || !from || !from.notes.includes(d.note)) { bQueued = false; refreshNotes(); return; }
+    const order = [...d.el.parentNode.children].map(x => x.dataset.id).filter(Boolean);
+    if (to === from && order.length === d.fromOrder.length && order.every((id, i) => id === d.fromOrder[i])) { bQueued = false; refreshNotes(); return; }
+    bQueued = false;
+    aMoveCard(d.note, from, to, order);
+  }
+  function aMoveCard(note, from, to, order) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); refreshNotes(); return; }
+    if (from !== to) { from.notes = from.notes.filter(n => n !== note); to.notes.push(note); }
+    order.forEach((id, i) => { const m = to.notes.find(x => x.id === id); if (m) m.pos = i + 1; });
+    state.active = to.id;
+    saveNow(); refreshNotes(); renderTabs();
+  }
+  // panonun boş yerinde tekerlek: yana kaydır (sütunun içinde dikey kalır)
+  notesEl.addEventListener('wheel', e => {
+    if (!APP || e.ctrlKey || notesEl.dataset.mode !== 'cols') return;
+    if (e.target.closest && e.target.closest('.alist') && !e.shiftKey) return;
+    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    notesEl.scrollLeft += e.deltaY;
+  }, { passive: false });
+
+  function startApp() {
+    body.classList.add('app-mode');
+    document.title = 'Sidenote';
+    let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
+    if (last === 'company' || last === 'icons') setSpace(last, true);
+    // sekme menüsü uygulamada sütun menüsü
+    const tb = tabMenu.querySelector('[data-act="board"]'); if (tb && tb.lastChild) tb.lastChild.textContent = 'Durum panosunda aç';
+    const td = tabMenu.querySelector('[data-act="delete"]'); if (td && td.lastChild) td.lastChild.textContent = 'Sütunu sil';
+    const fi = $('aFindInput');
+    fi.addEventListener('input', () => { bFilter.q = lowTr(fi.value).trim(); $('aFind').classList.toggle('has', !!fi.value); refreshNotes(); });
+    fi.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); e.stopPropagation();
+      if (fi.value) { fi.value = ''; bFilter.q = ''; $('aFind').classList.remove('has'); refreshNotes(); } else fi.blur();
+    });
+    $('aFindClear').onmousedown = e => e.preventDefault();
+    $('aFindClear').onclick = () => { fi.value = ''; bFilter.q = ''; $('aFind').classList.remove('has'); refreshNotes(); fi.focus(); };
+    $('aProf').onclick = () => openSettings('team');
+    body.dataset.colw = colW();
+    $('aTpl').onclick = e => openTemplateMenu(e.currentTarget);
+    $('aAddCol').onclick = () => aAddColumn();
+    $('aViewChip').onclick = () => appSetView('all');
+    // pencere arkaya geçti: yarım kalan sürüklemeyi bırak
+    addEventListener('blur', () => { if (bDrag) (bDrag.app ? aEndDrag : bEndDrag)(true); if (bPressing) { bPressing = null; bStopPress(); bFlush(); } });
+    applySpaceUi();
+    applyUpdateDot();
+    applyTheme();
+    KenarRender.applyFont(document, fonts().panelFamily, fonts().panelSize);
+    openPanel();
+  }
+
   $('newTpl').onclick = e => openTemplateMenu(e.currentTarget);
   // son tarihi geçen kart kırmızıya dönsün (dakikada bir)
   let lateSig = '';
@@ -3033,6 +3689,7 @@
     settings = s || {}; layout = l || layout;
     pinned = settings.panelPinned !== false;
     if (BOARD) { startBoard(); return; }
+    if (APP) { startApp(); return; }
     let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
     if (last === 'company' || last === 'icons') setSpace(last, true);
     applySpaceUi();

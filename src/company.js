@@ -4,7 +4,7 @@
 //   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
 //   /team/members/{emailKey}    { email, name, addedAt }     sahibin eklediği üyeler (emailKey: küçük harf, '.' → ',')
 //   /team/board/tabs/{id}       { name, color, order }
-//   /team/board/notes/{id}      { tab, text, pinned, done, col, ord, size, font, bg, ink, images, urgent, who, due, t, by, byUid }
+//   /team/board/notes/{id}      { tab, text, pinned, done, col, ord, pos, size, font, bg, ink, images, urgent, who, due, t, by, byUid }
 //   /team/board/trash/{id}      silinen not (30 gün): { ...not alanları, tab, tabName, at, delBy }
 //   /team/locks/{noteId}        { uid, name, at }            kart kilidi (biri düzenlerken)
 //
@@ -94,7 +94,9 @@ const STYLE = ['font', 'bg', 'ink'];
 const EXTRA = {
   urgent: v => (v === true ? true : null),
   who: v => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 40) : null),
-  due: v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v) : null)
+  due: v => (typeof v === 'number' && isFinite(v) && v > 0 ? Math.round(v) : null),
+  // 2.0: uygulama penceresinde kartın sütunundaki (sekmesindeki) sırası
+  pos: v => (typeof v === 'number' && isFinite(v) ? Math.round(v * 1000) / 1000 : null)
 };
 const extraKeys = n => { const o = {}; for (const [k, f] of Object.entries(EXTRA)) o[k] = f(n && n[k]); return o; };
 const extraOf = n => { const o = {}; for (const [k, f] of Object.entries(EXTRA)) { const v = f(n && n[k]); if (v !== null) o[k] = v; } return o; };

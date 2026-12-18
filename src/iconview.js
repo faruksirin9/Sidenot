@@ -200,7 +200,7 @@
         chips.appendChild(c);
       }
       bar.appendChild(chips);
-      if (ctx.BOARD && groups().length > 1) {
+      if (ctx.BOARD && !ctx.sideGroups && groups().length > 1) {
         const gs = el('div', 'ic-chips groups');
         for (const g of ['all', ...groups()]) {
           const c = btn('ic-chip' + (filter.group === g ? ' on' : ''), g === 'all' ? 'Bütün gruplar' : g);
@@ -626,7 +626,7 @@
       }
       renderList();
     }
-    function setGroup(g) { filter.group = g; if (mode === 'detail') { flushPatches(); mode = 'list'; openId = null; } ctx.onChange(); render(); }
+    function setGroup(g) { filter.group = g; if (mode === 'detail' || mode === 'feed') { flushPatches(); mode = 'list'; openId = null; } ctx.onChange(); render(); }
     function setList(l) {
       list = Array.isArray(l) ? l : []; loaded = true;
       if (pendingOpen && byId(pendingOpen)) { const id = pendingOpen; pendingOpen = null; if (ctx.isActive()) { openIcon(id, true); return; } }

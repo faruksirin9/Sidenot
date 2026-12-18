@@ -9,8 +9,14 @@
 <link rel="stylesheet" href="note.css">
 <link rel="stylesheet" href="board.css">
 <link rel="stylesheet" href="iconview.css">
+<link rel="stylesheet" href="app.css">
 </head>
 <body class="mode-left side-right theme-night">
+
+<!-- uygulama penceresinde (dock.html?app=1) üst çubuk: pencere buradan tutulur, sağda Windows'un düğmeleri -->
+<header class="atop" id="aTop"><span class="logo" data-icon="board"></span><b>Sidenote</b><span class="crumb" id="aCrumb"></span>
+  <label class="find" id="aFind" title="Kartlarda ara (Ctrl+K)"><span data-icon="search"></span><input id="aFindInput" placeholder="Kartlarda ara" spellcheck="false" aria-label="Kartlarda ara"><kbd>Ctrl K</kbd><button id="aFindClear" type="button" title="Aramayı temizle" aria-label="Aramayı temizle" data-icon="x"></button></label>
+</header>
 
 <!-- Ekran kenarındaki ince ray: üzerine gelince panel açılır -->
 <nav class="rail hit" id="rail" aria-label="Sidenote">
@@ -40,6 +46,7 @@
     <div class="side-fill"></div>
     <div class="side-online" id="online"></div>
     <div class="side-bottom">
+      <button class="aprof" id="aProf" type="button" title="Ekip ve ayarlar"><span class="av" id="aProfAv"></span><span class="tx"><b id="aProfName"></b><small id="aProfSt"></small></span></button>
       <button class="icon-btn" id="settingsBtn" title="Ayarlar" aria-label="Ayarlar" data-icon="sliders"></button>
       <button class="icon-btn" id="gameBtn" title="Oyun modu" aria-label="Oyun modu" data-icon="game"></button>
       <button class="icon-btn" id="behindBtn" title="Arkada kalabilir" aria-label="Arkada kalabilir" data-icon="layers"></button>
@@ -49,6 +56,18 @@
 
   <div class="main" id="main">
     <div class="main-notes">
+      <!-- uygulama penceresinde: pano adı, görünüm, ilerleme, arama, araçlar -->
+      <div class="abar" id="aBar">
+        <span class="dot" id="aDot"></span>
+        <h1 class="atitle" id="aTitle">Kişisel</h1>
+        <span class="apeople" id="aPeople"></span>
+        <button class="aview" id="aViewChip" type="button" hidden title="Görünümü kapat: bütün kartlar"><span id="aViewName"></span><span data-icon="x"></span></button>
+        <span class="prog" id="aProg" title="Tamamlanan kartlar"><i><b id="aProgBar"></b></i><span id="aProgText"></span></span>
+        <span class="net" id="aNet"></span>
+        <span class="fill"></span>
+        <button class="abtn" id="aTpl" type="button" title="Şablondan yeni kart" aria-haspopup="menu"><span data-icon="template"></span><span>Şablon</span></button>
+        <button class="abtn" id="aAddCol" type="button" title="Yeni sütun (yeni sekme)"><span data-icon="plus"></span><span>Sütun</span></button>
+      </div>
       <!-- pano penceresinde (dock.html?board=1): sekme, ilerleme, arama -->
       <div class="bbar" id="bBar">
         <span class="dot" id="bDot"></span>

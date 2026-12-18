@@ -71,6 +71,8 @@ function start() {
     theme: 'night',
     gameMode: false,
     stayBehind: false,   // açıkken pencereler her zaman üstte değil, diğer pencerelerin arkasında kalabilir
+    appMode: true,       // 2.0: Sidenote normal bir uygulama penceresi (false: eski kenar çubuğu / ray)
+    appBounds: null, appMax: false,
     fonts: { panelFamily: 'ui', panelSize: 14, stickyFamily: 'print', stickySize: 15 }
   };
   const FONT_KEYS = ['ui', 'print', 'ink', 'georgia', 'bahn', 'mono'];
@@ -84,6 +86,7 @@ function start() {
 
   let settings, data, dock, quick, tray;
   let saveTimer = null, drag = null, hidden = false, quitting = false;
+  let allowClose = false;   // güncelleme kurulurken / Windows kapanırken uygulama penceresi tepsiye inmez, kapanır
   const refWins = new Set();
 
   // ---------- revizyon: ana süreçte yapılan değişikliklerin panel kaydıyla ezilmemesi ----------
@@ -190,8 +193,8 @@ function start() {
     return {
       tabs: [
         { id: id(), name: 'Başlangıç', color: '#D9BA7A', notes: [
-          { id: id(), text: 'Sidenote’a hoş geldin\n[ ] Üstteki kutuya bir şey yaz, Enter’a bas\n[ ] Bir notun üzerine gel: sabitle, kopyala ya da yapışkan not yap\n[ ] Ctrl+K ile tüm notlarda ara', pinned: true, t: now },
-          { id: id(), text: 'Rayı üstündeki tutamaçtan sürükleyip istediğin ekrana ya da kenara bırakabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: aç/kapat', pinned: false, t: now - 1000 }
+          { id: id(), text: 'Sidenote’a hoş geldin\n[ ] Bir sütunun altındaki “Kart ekle” ile not yaz\n[ ] Kartı tutup başka bir sütuna sürükle\n[ ] Ctrl+K ile kartlarda ara', pinned: true, t: now },
+          { id: id(), text: 'Her sekme bir sütun. En sağdaki “Sütun ekle” ile yeni sekme açabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: Sidenote’u öne getir', pinned: false, t: now - 1000 }
         ] },
         { id: id(), name: 'Notlar', color: '#86AED6', notes: [] }
       ],
@@ -284,7 +287,7 @@ function start() {
   }
 
   function applyLayout() {
-    if (!dock || drag) return;
+    if (!dock || drag || dock.isApp) return;
     const l = computeLayout();
     dock.setBounds(l.bounds);
     dock.webContents.send('layout', l);
@@ -299,13 +302,13 @@ function start() {
   const DOCK_LEVEL = 'screen-saver';
   const onTop = () => !settings.stayBehind;
   function setDockFocusable(v) {
-    if (!dock || dock.isDestroyed()) return;
+    if (!dock || dock.isDestroyed() || dock.isApp) return;
     dock.setFocusable(v);
     if (onTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
   }
   function keepOnTop() {
     if (!onTop()) return;
-    if (dock && !dock.isDestroyed() && dock.isVisible() && !dock.isAlwaysOnTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
+    if (dock && !dock.isDestroyed() && !dock.isApp && dock.isVisible() && !dock.isAlwaysOnTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
     for (const w of [...stickyWins.values(), ...refWins]) {
       if (w && !w.isDestroyed() && !w.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'floating');
     }
@@ -313,7 +316,7 @@ function start() {
   // ayar değişince bütün pencerelere uygula
   function applyOnTop() {
     const top = onTop();
-    if (dock && !dock.isDestroyed()) { if (top) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); } else dock.setAlwaysOnTop(false); }
+    if (dock && !dock.isDestroyed() && !dock.isApp) { if (top) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); } else dock.setAlwaysOnTop(false); }
     for (const w of [...stickyWins.values(), ...refWins]) {
       if (!w || w.isDestroyed()) continue;
       if (top) w.setAlwaysOnTop(true, 'floating'); else w.setAlwaysOnTop(false);
@@ -321,6 +324,7 @@ function start() {
   }
   // arkada kalma açıkken öne getir (odağı çalmadan)
   function raiseDock() {
+    if (isApp()) { showApp(); return; }
     if (onTop() || !dock || dock.isDestroyed()) return;
     dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); dock.setAlwaysOnTop(false);
   }
@@ -331,7 +335,93 @@ function start() {
     contextIsolation: true, nodeIntegration: false, sandbox: true
   };
 
+  // ---------- uygulama penceresi (2.0) ----------
+  // Sidenote'un ana penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (dock.html?app=1).
+  // Ana süreçte "dock" bu penceredir; ray kipine özgü işler (fare geçirgenliği, kenara yaslama) yapılmaz.
+  const APP_BAR = 38;   // üst çubuk; sağında Windows'un pencere düğmeleri
+  const isApp = () => settings.appMode !== false;
+  function appBoundsDefault() {
+    const wa = findDisplay(settings.pos).workArea;
+    const width = Math.min(1360, Math.round(wa.width * 0.84)), height = Math.min(880, Math.round(wa.height * 0.86));
+    return { x: Math.round(wa.x + (wa.width - width) / 2), y: Math.round(wa.y + (wa.height - height) / 2), width, height };
+  }
+  const onSomeDisplay = b => !!b && [b.x, b.y, b.width, b.height].every(Number.isFinite) && screen.getAllDisplays().some(d => {
+    const a = d.workArea; return b.x < a.x + a.width - 60 && b.x + b.width > a.x + 60 && b.y < a.y + a.height - 40 && b.y + 40 > a.y;
+  });
+  function createAppWindow(inactive) {
+    const b = onSomeDisplay(settings.appBounds) ? settings.appBounds : appBoundsDefault();
+    const dark = themeIsDark();
+    const w = dock = new BrowserWindow({
+      x: Math.round(b.x), y: Math.round(b.y), width: Math.max(760, Math.round(b.width)), height: Math.max(480, Math.round(b.height)),
+      minWidth: 760, minHeight: 480, title: 'Sidenote', show: false, autoHideMenuBar: true,
+      backgroundColor: dark ? '#1E222B' : '#F8F5EF',
+      titleBarStyle: 'hidden',
+      titleBarOverlay: { color: dark ? '#191C23' : '#F1ECE3', symbolColor: dark ? '#DCE1E8' : '#2B2925', height: APP_BAR },
+      icon: path.join(ASSETS, 'icon.png'), webPreferences: webPrefs
+    });
+    w.isApp = true;
+    w.loadFile(path.join(__dirname, 'dock.html'), { query: { app: '1' } });
+    w.once('ready-to-show', () => {
+      if (w.isDestroyed()) return;
+      if (settings.appMax) w.maximize();
+      if (hidden) return;                       // tepside başlaması istendi
+      if (inactive) w.showInactive(); else { w.show(); w.focus(); }
+    });
+    let t = null;
+    const remember = () => {
+      clearTimeout(t);
+      t = setTimeout(() => {
+        if (w.isDestroyed()) return;
+        try { settings.appBounds = w.getNormalBounds ? w.getNormalBounds() : w.getBounds(); settings.appMax = w.isMaximized(); saveSettings(); } catch {}
+      }, 400);
+    };
+    for (const ev of ['moved', 'resized', 'maximize', 'unmaximize']) w.on(ev, remember);
+    // kapatınca tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri, yapışkan notlar
+    w.on('query-session-end', () => { allowClose = true; });
+    w.on('session-end', () => { allowClose = true; });
+    w.on('close', e => {
+      if (quitting || allowClose || w.switching) return;
+      e.preventDefault();
+      w.hide(); hidden = true; rebuildTray();
+      if (!settings.trayHint) {
+        settings.trayHint = true; saveSettings();
+        popNotify('Sidenote tepside çalışıyor', 'Hatırlatıcılar ve ekip bildirimleri gelmeye devam eder. Tamamen kapatmak için tepsideki simgeye sağ tıkla › Çıkış.', () => showApp());
+      }
+    });
+    w.on('closed', () => { if (dock === w) dock = null; });
+    return w;
+  }
+  function showApp() {
+    if (!isApp()) return;
+    hidden = false;
+    if (!dock || dock.isDestroyed()) { createDock(); rebuildTray(); return; }
+    if (dock.isMinimized()) dock.restore();
+    dock.show(); dock.focus();
+    rebuildTray();
+  }
+  // kısayol: öndeyse gizle, değilse öne getir
+  function toggleApp() {
+    if (dock && !dock.isDestroyed() && dock.isVisible() && !dock.isMinimized() && dock.isFocused()) { dock.hide(); hidden = true; rebuildTray(); }
+    else showApp();
+  }
+  // uygulama penceresi ↔ kenar çubuğu
+  function switchMode(app) {
+    if (isApp() === !!app) return;
+    settings.appMode = !!app; saveSettings();
+    const old = dock;
+    if (old && !old.isDestroyed()) { old.switching = true; try { old.hide(); } catch {} }
+    // eski pencerenin bekleyen kaydı gitsin (panel kaydı kısa süre bekletir)
+    setTimeout(() => {
+      if (old && !old.isDestroyed()) old.destroy();
+      if (dock === old) dock = null;
+      hidden = false; drag = null;
+      createDock();
+      rebuildTray(); pushSettings();
+    }, 600);
+  }
+
   function createDock() {
+    if (isApp()) return createAppWindow(launchedAtLogin);
     const l = computeLayout();
     dock = new BrowserWindow({
       ...l.bounds,
@@ -995,7 +1085,7 @@ function start() {
 
   // Pano penceresi panelin kendisidir (dock.html?board=1). Kişisel notlarda bütün hâlini değil,
   // yalnızca kendisinde değişenleri gönderir: panelin o an yaptığı başka bir değişikliği ezmesin.
-  const SYNC_KEYS = new Set(['text', 'pinned', 't', 'done', 'col', 'ord', 'size', 'font', 'bg', 'ink', 'images', 'remind', 'urgent', 'who', 'due']);
+  const SYNC_KEYS = new Set(['text', 'pinned', 't', 'done', 'col', 'ord', 'pos', 'size', 'font', 'bg', 'ink', 'images', 'remind', 'urgent', 'who', 'due']);
   function syncNote(src) {
     const n = { id: String(src.id) };
     for (const [k, v] of Object.entries(src)) if (SYNC_KEYS.has(k)) n[k] = v;
@@ -1063,10 +1153,11 @@ function start() {
     closeOrphanStickies();
   });
   ipcMain.on('board:chrome', (e, c) => {
-    const w = boardOf(e); if (!w || !c) return;
+    const w = boardOf(e) || (dock && !dock.isDestroyed() && dock.isApp && e.sender === dock.webContents ? dock : null);
+    if (!w || !c) return;
     const ok = v => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
     if (!ok(c.color) || !ok(c.symbol)) return;
-    try { w.setTitleBarOverlay({ color: c.color, symbolColor: c.symbol, height: BOARD_BAR }); } catch {}
+    try { w.setTitleBarOverlay({ color: c.color, symbolColor: c.symbol, height: w.isApp ? APP_BAR : BOARD_BAR }); } catch {}
     if (ok(c.bg)) try { w.setBackgroundColor(c.bg); } catch {}
   });
 
@@ -1511,6 +1602,7 @@ function start() {
     if (!updater || update.state !== 'ready') return;
     // sessiz kur ve yeni sürümü aç; notlar ve pencere konumları before-quit'te kaydedilir
     startLog(`güncelleme kuruluyor: v${update.version}`);
+    allowClose = true;
     setImmediate(() => { try { updater.quitAndInstall(true, true); } catch (e) { console.error(e); } });
   }
   ipcMain.on('update:check', () => checkUpdates(true));
@@ -1522,6 +1614,7 @@ function start() {
   }
 
   function setVisible(v) {
+    if (isApp()) { if (v) showApp(); else { hidden = true; if (dock && !dock.isDestroyed()) dock.hide(); rebuildTray(); } return; }
     hidden = !v;
     if (!dock) return;
     if (v) { dock.showInactive(); applyLayout(); } else dock.hide();
@@ -1534,8 +1627,33 @@ function start() {
     const displays = sortedDisplays();
     const primaryId = screen.getPrimaryDisplay().id;
     const openAtLogin = isOpenAtLogin();
+    const tail = [
+      { label: 'Windows açılışında başlat', type: 'checkbox', checked: openAtLogin, click: m => setSetting('openAtLogin', m.checked) },
+      { label: `Açık resimleri kapat (${refWins.size})`, enabled: refWins.size > 0, click: () => [...refWins].forEach(w => w.close()) },
+      { type: 'separator' },
+      { label: 'Veri klasörünü aç', click: () => doAction('openDataDir') },
+      { label: 'Veri klasörünü değiştir…', click: () => doAction('chooseDataDir') },
+      { label: 'Yedekleri aç', click: () => doAction('openBackups') },
+      { type: 'separator' },
+      update.state === 'ready'
+        ? { label: `Güncellemeyi kur (${update.version}) ve yeniden başlat`, click: installUpdate }
+        : { label: `Güncellemeleri denetle (sürüm ${app.getVersion()})`, enabled: !!updater, click: () => checkUpdates(true) },
+      { type: 'separator' },
+      { label: 'Çıkış', click: () => app.quit() }
+    ];
+    if (isApp()) {
+      tray.setContextMenu(Menu.buildFromTemplate([
+        { label: 'Sidenote’u aç', accelerator: settings.hotkeyToggle, click: showApp },
+        { label: 'Hızlı not', accelerator: settings.hotkeyQuick, click: showQuick },
+        { type: 'separator' },
+        { label: 'Kenar çubuğu olarak kullan (eski görünüm)', type: 'checkbox', checked: false, click: () => switchMode(false) },
+        ...tail
+      ]));
+      return;
+    }
     const menu = Menu.buildFromTemplate([
       { label: 'Hızlı not', accelerator: settings.hotkeyQuick, click: showQuick },
+      { label: 'Uygulama penceresi olarak kullan', click: () => switchMode(true) },
       { type: 'separator' },
       { label: 'Ekran', submenu: [
         ...displays.map((d, i) => ({
@@ -1554,18 +1672,7 @@ function start() {
       ] },
       { label: 'Oyun modu (panel geç açılır)', type: 'checkbox', checked: !!settings.gameMode, click: m => setSetting('gameMode', m.checked) },
       { label: 'Arkada kalabilir (her zaman üstte değil)', type: 'checkbox', checked: !!settings.stayBehind, click: m => setSetting('stayBehind', m.checked) },
-      { label: 'Windows açılışında başlat', type: 'checkbox', checked: openAtLogin, click: m => setSetting('openAtLogin', m.checked) },
-      { label: `Açık resimleri kapat (${refWins.size})`, enabled: refWins.size > 0, click: () => [...refWins].forEach(w => w.close()) },
-      { type: 'separator' },
-      { label: 'Veri klasörünü aç', click: () => doAction('openDataDir') },
-      { label: 'Veri klasörünü değiştir…', click: () => doAction('chooseDataDir') },
-      { label: 'Yedekleri aç', click: () => doAction('openBackups') },
-      { type: 'separator' },
-      update.state === 'ready'
-        ? { label: `Güncellemeyi kur (${update.version}) ve yeniden başlat`, click: installUpdate }
-        : { label: `Güncellemeleri denetle (sürüm ${app.getVersion()})`, enabled: !!updater, click: () => checkUpdates(true) },
-      { type: 'separator' },
-      { label: 'Çıkış', click: () => app.quit() }
+      ...tail
     ]);
     tray.setContextMenu(menu);
   }
@@ -1688,6 +1795,7 @@ function start() {
       customTheme: settings.customTheme || null,
       gameMode: !!settings.gameMode,
       stayBehind: !!settings.stayBehind,
+      appMode: isApp(),
       fonts: { ...DEFAULT_SETTINGS.fonts, ...(settings.fonts || {}) },
       autoHide: settings.autoHide,
       openAtLogin: isOpenAtLogin(),
@@ -1724,6 +1832,8 @@ function start() {
       const cur = settings.customTheme || {}, v = value || {}, next = {};
       for (const k of ['bg', 'side', 'card', 'accent']) { const h = HEX(v[k]) || HEX(cur[k]); if (h) next[k] = h; }
       settings.customTheme = next; saveSettings(); pushSettings(); return;
+    } else if (key === 'appMode') {
+      switchMode(!!value); return;
     } else if (key === 'claudeAccess') {
       setClaudeAccess(!!value); return;
     } else if (key === 'fonts') {
@@ -1795,6 +1905,7 @@ function start() {
     globalShortcut.unregisterAll();
     const failed = [];
     if (!globalShortcut.register(settings.hotkeyToggle, () => {
+      if (isApp()) { toggleApp(); return; }
       if (hidden) setVisible(true);
       raiseDock(); dock.webContents.send('dock:toggle');
     })) failed.push(settings.hotkeyToggle);
@@ -1872,22 +1983,24 @@ function start() {
   ipcMain.on('action', (e, name) => doAction(name));
 
   ipcMain.on('dock:ignore', (e, ignore) => {
-    if (!dock || drag) return;
+    if (!dock || drag || dock.isApp) return;
     dock.setIgnoreMouseEvents(!!ignore, { forward: true });
   });
   ipcMain.handle('dock:focus', () => {
     if (!dock) return;
+    if (dock.isApp) { if (!dock.isFocused()) dock.focus(); return; }
     setDockFocusable(true);
     dock.focus();
   });
   ipcMain.on('dock:raise', () => raiseDock());   // panel açılınca öne gelsin (arkada kalma açıkken)
   ipcMain.on('dock:release', () => {
-    if (!dock || !dock.isFocused()) { setDockFocusable(false); return; }
+    if (!dock || dock.isApp) return;
+    if (!dock.isFocused()) { setDockFocusable(false); return; }
     dock.blur();
     setDockFocusable(false);
   });
-  ipcMain.on('dock:dragStart', (e, rect) => dragStart(rect));
-  ipcMain.on('dock:dragEnd', () => dragEnd());
+  ipcMain.on('dock:dragStart', (e, rect) => { if (dock && !dock.isApp) dragStart(rect); });
+  ipcMain.on('dock:dragEnd', () => { if (dock && !dock.isApp) dragEnd(); });
 
   ipcMain.on('quick:add', (e, { tabId, text }) => {
     const t = (text || '').trim();
@@ -1910,13 +2023,16 @@ function start() {
   ipcMain.on('quick:close', () => quick && quick.hide());
 
   // ---------- başlat ----------
-  app.on('second-instance', () => { setVisible(true); raiseDock(); dock && dock.webContents.send('dock:toggle'); });
+  app.on('second-instance', () => {
+    if (isApp()) { showApp(); return; }
+    setVisible(true); raiseDock(); dock && dock.webContents.send('dock:toggle');
+  });
 
   app.whenReady().then(() => {
     settings = { ...DEFAULT_SETTINGS, ...readJSON(settingsFile, {}) };
     settings.pos = { ...DEFAULT_SETTINGS.pos, ...(settings.pos || {}) };
     reconcileLogin();
-    try { require('electron').powerMonitor.on('shutdown', () => startLog('Windows kapanıyor / yeniden başlıyor')); } catch {}
+    try { require('electron').powerMonitor.on('shutdown', () => { allowClose = true; startLog('Windows kapanıyor / yeniden başlıyor'); }); } catch {}
     // ilk kurulum: varsayılan klasörde not dosyası yok (taşınmış/bulut klasörüne hiç dokunma)
     let firstRun = false; try { firstRun = !settings.dataDir && !fs.existsSync(notesFile()); } catch {}
     data = loadData();
@@ -1928,7 +2044,7 @@ function start() {
 
     createDock();
     // ilk açılışta paneli bir kez göster: ince rayı fark etmek kolay olmayabilir
-    if (firstRun) dock.webContents.once('did-finish-load', () => setTimeout(() => { if (dock && !dock.isDestroyed()) dock.webContents.send('dock:toggle'); }, 1200));
+    if (firstRun && !isApp()) dock.webContents.once('did-finish-load', () => setTimeout(() => { if (dock && !dock.isDestroyed()) dock.webContents.send('dock:toggle'); }, 1200));
     if (settings.company && settings.company.databaseURL) company.configure(settings.company);
     initUpdater();
     if (isClaudeOn()) {
@@ -1945,7 +2061,10 @@ function start() {
 
     tray = new Tray(nativeImage.createFromPath(path.join(ASSETS, 'tray.png')));
     updateTrayTip();
-    tray.on('click', () => { if (hidden) setVisible(true); else { raiseDock(); dock.webContents.send('dock:toggle'); } });
+    tray.on('click', () => {
+      if (isApp()) { showApp(); return; }
+      if (hidden) setVisible(true); else { raiseDock(); dock.webContents.send('dock:toggle'); }
+    });
     rebuildTray();
     registerHotkeys();
     // hatırlatıcılar: kapalıyken vakti gelenler de açılışta çalsın
@@ -1962,7 +2081,7 @@ function start() {
     const cursorTick = () => {
       let next = 90;
       try {
-        if (!dock || dock.isDestroyed() || !dock.isVisible()) { next = 500; return; }
+        if (!dock || dock.isDestroyed() || dock.isApp || !dock.isVisible()) { next = 500; return; }
         const c = screen.getCursorScreenPoint(), b = dock.getBounds();
         const x = c.x - b.x, y = c.y - b.y;
         const isIn = x >= 0 && y >= 0 && x < b.width && y < b.height;

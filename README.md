@@ -2,7 +2,7 @@
 
 (eski adı Kenar Notları)
 
-Ekranın kenarındaki ince bir raydan açılan, her zaman üstte duran not paneli (Windows, Electron).
+Windows için not ve pano uygulaması (Electron). 2.0'dan beri normal bir uygulama penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (Trello gibi). İsteyen eski görünümü, ekranın kenarındaki ince raydan açılan paneli de seçebilir.
 
 ## Kurulum (ekip için)
 
@@ -28,9 +28,29 @@ Sürüm numarası artırılmadan gönderilen değişiklikler yayınlanmaz; depod
 2. `Kur_ve_Baslat.bat` dosyasına çift tıkla. İlk çalıştırmada paketler indirilir. Geliştirme sürümü kendini güncellemez.
 3. Kurulum dosyasını kendi bilgisayarında oluşturmak istersen `Exe_Olustur.bat` dosyasını çalıştır. Çıktılar `dist` klasörüne yazılır.
 
-## Kullanım
+## Uygulama penceresi (2.0, 2.1'de yenilendi)
 
-Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kısa bir an bekleyince panel açılır. Panelin solunda **Kişisel | Ekip** düğmesi ve sekmeler, sağında notlar var. Ayarlar da panelin içinde açılır.
+Sidenote açılınca normal bir pencere gelir: görev çubuğunda durur, `Alt+Tab` ile gelinir, istediğin ekrana taşınıp büyütülür; yeri ve boyutu hatırlanır.
+
+| Ne | Nasıl |
+|---|---|
+| Üst çubuk | Ortada **Kartlarda ara** (`Ctrl+K` ya da `Ctrl+F`; `Esc` temizler). Arama bütün sütunlarda, katlanmış bitenler dahil arar. |
+| Sol menü | Panolar: **Kişisel**, **Ekip**, **İkonlar**. Seçili panonun altında görünümler (**Tümü**, **Acil**, **Bana atananlar** ekipte, **Bugün**, **Çöp kutusu**) ve **SÜTUNLAR** listesi: sütunun adına tıklayınca pano o sütuna kayar ve sütun kısa bir an parlar (gizliyse açılır). İkonlar'da gruplar ve **Bildirimler**. En altta profil satırı: adın ve çevrimiçi kişi sayısı; tıklayınca Ayarlar › Ekip açılır. Yanında **Ayarlar**. |
+| Pano başlığı | Pano adı, ekipte çevrimiçi olanların küçük resimleri, ilerleme çubuğu (biten / toplam), sağda **Şablon** ve **Sütun** düğmeleri. Altında **Etiketler** çubuğu. |
+| Sütunlar | Her sekme bir sütun; hepsi aynı genişlikte (Ayarlar › Görünüm › **Sütun genişliği**: Dar / Orta / Geniş). Sütunun üstünde sekmenin renginde ince bir şerit, başlıkta adı ve açık kart sayısı. Başlıktaki **«** sütunu ince bir şeride indirir (adı dikey yazılı kalır, tıklayınca açılır; seçim hatırlanır). |
+| Kartlar | İlk satır kalın başlık, gerisi sönük yazı. Bitmiş maddeler gizlenir, yalnızca bekleyenler görünür (düzenlerken hepsi). Acil ve sabit kartın sağ üst köşesinde küçük simge. Altta rozetler: **Yapılıyor**, son tarih (yaklaşınca sarı, geçince kırmızı “gecikti”), hatırlatıcı, madde ilerlemesi (ör. 2/4) ve atanan kişinin baş harfleri. Son değişiklik zamanı rozetlerin üzerine gelince görünür. Uzun kart kısaltılır; tıklayınca bütünü açılır. |
+| Kart düğmeleri | Kartın üzerine gelince yalnızca **tamamlandı** ve **⋯** çıkar (başlığı kapatmaz). **⋯** menüsünde: sütunun üstüne sabitle, metni kopyala, yapışkan not olarak ekrana al, yazı tipi ve renk, madde, kod bloğu, panodaki resim, hatırlatıcı, başka sütuna taşı, acil, kişi ve son tarih, şablon, geçmiş, ekran arkadaşına gönder, sil. |
+| Bitenler | Tamamlanan kartlar sütunun altında **Bitenler N** başlığı altında katlı durur; tıklayınca açılır (sütun başına hatırlanır). Arama yaparken bitenler de görünür. |
+| Kart taşı | Kartı tutup sürükle: aynı sütunda sıra değişir, başka sütuna bırakınca o sekmeye taşınır. Bırakılan sıra kaydedilir (ekipte herkeste aynı). Sürüklenmemiş yeni kartlar (hızlı not, Claude, eski sürümler) sütunun üstünde görünür. |
+| Kart ekle | Sütunun altındaki **Kart ekle** (ya da `Ctrl+N`, son kullandığın sütuna); boş bırakılan kart silinir. Acil görünümünde eklenen kart acil, Bana atananlar'da eklenen sana atanmış olur. **Şablon** şablondan kart açar. Sütuna metin ya da resim sürükleyip bırakmak da kart açar. |
+| Sütun düzeni | Başlıktan tutup sürükleyerek sütunun yerini değiştir. Adına çift tıklayınca yeniden adlandırılır. **⋯**: renk, yeniden adlandır, **Durum panosunda aç** (Yapılacak / Yapılıyor / Bitti, ayrı pencere), sütunu sil. En sağdaki **Sütun ekle** ya da üstteki **Sütun** yeni sütun (sekme) açar. Panonun boş yerinde fare tekerleği yana kaydırır. |
+| Görünümler | **Acil**: acil işaretli açık kartlar. **Bana atananlar**: sana atanmış açık kartlar. **Bugün**: son tarihi ya da hatırlatıcısı bugün olan (ya da geçmiş) açık kartlar. Görünümde boş kalan sütunlar gizlenir; başlıktaki görünüm adının **✕**'i ya da **Tümü** hepsini geri getirir. |
+| Kapat | Pencereyi kapatınca Sidenote tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri, yapışkan notlar sürer. `Ctrl+Alt+Space` ya da tepsi simgesi pencereyi öne getirir (öndeyken gizler). Tamamen kapatmak için tepsi simgesine sağ tıkla › **Çıkış**. |
+| Kenar çubuğu | Eski görünümü isteyen: Ayarlar › Görünüm › **Kenar çubuğu olarak kullan** (ya da tepsi menüsü). Geri dönmek için kenar çubuğunda Ayarlar › Görünüm › **Uygulama penceresi olarak kullan**. Notlar ikisinde de aynı. |
+
+## Kullanım (kenar çubuğu ve kartlar)
+
+Kenar çubuğu seçildiyse Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kısa bir an bekleyince panel açılır. Panelin solunda **Kişisel | Ekip** düğmesi ve sekmeler, sağında notlar var. Ayarlar da panelin içinde açılır.
 
 | Ne | Nasıl |
 |---|---|
@@ -142,6 +162,7 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `src/quick.html / quick.js`: hızlı not penceresi
 - `src/ref.html / ref.js`: resim görüntüleme penceresi
 - `src/sticky.html / sticky.js`: yapışkan not penceresi
+- `src/app.css`: uygulama penceresi (sol menü, her sekmenin bir sütun olduğu pano); kodu `dock.js` içinde (`?app=1`)
 - `src/iconview.js / iconview.css`: İkon sayfası (liste, ikon sayfası, dosyalar, yazışma)
 - `src/board.css`: pano kipi (pano penceresi panelin kendisidir: `dock.html?board=1`, kartlar üç sütunda)
 - `src/theme.css`: tema renkleri (panel ve pano ortak)
