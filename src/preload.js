@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('api', {
   iconCreate: fields => ipcRenderer.invoke('icons:create', fields),
   iconDelete: id => ipcRenderer.send('icons:delete', id),
   iconChat: (id, text, images) => ipcRenderer.send('icons:chat', id, text, images),
+  iconChatDelete: (id, mid) => ipcRenderer.send('icons:chatDelete', id, mid),
+  iconChatRestore: (id, m) => ipcRenderer.send('icons:chatRestore', id, m),
   iconUpload: (id, bytes, name, type) => ipcRenderer.invoke('icons:upload', id, bytes, name, type),
   iconPickUpload: id => ipcRenderer.invoke('icons:pickUpload', id),
   iconOpenFile: (id, fid) => ipcRenderer.invoke('icons:openFile', id, fid),

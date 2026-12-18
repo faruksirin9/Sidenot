@@ -66,9 +66,16 @@ body.app-mode .side-row.asub.v-urgent .ic { color: var(--danger); }
 body.app-mode .side-row.asub .dot.sm { width: 8px; height: 8px; margin: 0 3px; background: var(--icons, #8E6FD8); }
 body.app-mode .side-row .cnt:empty { display: none; }
 body.app-mode .side-row.ic-side-feed.has .cnt { background: var(--danger); color: #fff; border-radius: 8px; padding: 0 5px; }
-body.app-mode .side-label.acols-label { padding-left: 30px; margin-top: 8px; }
-body.app-mode .side-row.acolrow { height: 28px; font-size: 12.5px; }
-body.app-mode .side-row.acolrow.folded .name { opacity: .6; }
+/* panonun sütunları başlık olarak (tıklayınca kartları yan yana); kart buraya sürüklenince o sütuna taşınır */
+body.app-mode .side-row.atabrow { font-weight: 600; }
+body.app-mode .side-row.atabrow .dot.sm { width: 9px; height: 9px; margin: 0 3px; }
+body.app-mode .side-row.atabrow.folded:not(.on) .name { opacity: .6; }
+body.app-mode .side-row.atabrow.drop { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1.5px var(--accent); }
+body.space-company.app-mode .side-row.atabrow.drop { background: var(--team-soft); color: var(--team-text); box-shadow: inset 0 0 0 1.5px var(--team); }
+body.app-mode .side-row.aaddtab { height: 28px; font-size: 12.5px; color: var(--muted); }
+body.app-mode .side-row.aaddtab .ic { width: 14px; height: 14px; }
+body.app-mode .side-row.aaddtab:hover { color: var(--text); }
+body.app-mode .side-sep { height: 1px; margin: 6px 10px 6px 30px; background: var(--line); flex-shrink: 0; }
 /* sol alt: profil + ayarlar */
 body.app-mode .side-bottom { align-items: center; gap: 4px; }
 body.app-mode .aprof {
@@ -115,6 +122,23 @@ body.space-company .abar .aview { background: var(--team-soft); color: var(--tea
 .abar .abtn:hover { background: var(--hover); border-color: var(--card-line); }
 .abar .abtn .ic { width: 15px; height: 15px; color: var(--icon); }
 /* bağlı değilken, çöp kutusunda ve İkonlar'da araçlar yok */
+/* sütun sayfası: "Ekip ›", sütunun adı, Kart ekle ve ⋯ */
+.abar .aup {
+  display: inline-flex; align-items: center; gap: 1px; height: 28px; padding: 0 2px 0 8px; margin-left: -8px; flex-shrink: 0;
+  border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.abar .aup:hover { background: var(--hover); color: var(--text); }
+.abar .aup .ic { width: 15px; height: 15px; transform: rotate(-90deg); }
+.abar .aup[hidden], .abar .abtn[hidden] { display: none; }
+.abar .atitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.abar .atitle.renamable { cursor: text; }
+.abar .atitle-in {
+  width: 240px; max-width: 40vw; height: 32px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 8px; outline: none;
+  background: var(--card); color: var(--text); font: inherit; font-size: 18px; font-weight: 700;
+}
+body.space-company .abar .atitle-in { border-color: var(--team); }
+.abar .abtn.icon { width: 32px; padding: 0; justify-content: center; }
+.abar .abtn.icon .ic { width: 16px; height: 16px; }
 body.app-mode.app-plain .atop .find { visibility: hidden; }
 body.app-mode.app-plain .abar .abtn, body.app-mode.app-plain .tagbar { display: none !important; }
 body.app-mode.space-icons .abar { display: none; }
@@ -206,6 +230,35 @@ body.app-mode .acol-foot .badd { height: 34px; border-radius: 9px; }
 .acol-add[hidden] { display: none; }
 body.app-mode .notes > .aempty { flex: 0 0 auto; align-self: center; margin: 48px auto; max-width: 440px; }
 
+/* ---------- sütun sayfası: bir sütunun kartları yan yana, satır satır ---------- */
+body.app-mode .notes[data-mode="grid"] { flex-direction: column; align-items: stretch; overflow-x: hidden; overflow-y: auto; padding: 4px 20px 24px; }
+body.app-mode .notes[data-mode="grid"]::-webkit-scrollbar { width: 10px; }
+.apage {
+  --colc: var(--accent);
+  position: relative; display: flex; flex-direction: column; gap: 10px; min-width: 0; flex-shrink: 0; padding: 16px 14px 14px;
+  background: var(--side); border: 1px solid var(--line); border-radius: 14px; transition: border-color .12s;
+}
+.apage::before { content: ''; position: absolute; left: 14px; right: 14px; top: -1px; height: 3px; border-radius: 0 0 3px 3px; background: var(--colc); }
+.apage.file-over { border-color: var(--colc); }
+.alist.agrid {
+  flex: none; min-height: 0; overflow: visible; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--colw), 100%), 1fr)); align-items: start; gap: 12px;
+}
+.alist.agrid[hidden] { display: none; }
+.agadd {
+  min-height: 46px; display: flex; align-items: center; justify-content: center; gap: 8px;
+  border: 1px dashed var(--card-line); border-radius: 11px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+}
+.agadd:hover { border-style: solid; background: var(--hover); color: var(--text); }
+.agadd .ic { width: 15px; height: 15px; }
+.agadd[hidden] { display: none; }
+.apage .afold { align-self: flex-start; margin-top: 0; }
+.apnone { padding: 18px 12px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; border: 1px dashed var(--line); border-radius: 11px; }
+.apnone[hidden] { display: none; }
+.apnone b { color: var(--text); }
+.apnone .linkbtn { border: 0; background: none; padding: 0; color: var(--accent-text); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+body.space-company .apnone .linkbtn { color: var(--team-text); }
+
 /* ---------- kartlar: başlık + kısa metin + rozetler ---------- */
 body.app-mode .alist .note { flex-shrink: 0; min-width: 0; padding: 10px 12px; gap: 6px; border-radius: 11px; cursor: grab; transition: border-color .12s, opacity .12s; }
 body.app-mode .alist .note.editing, body.app-mode .alist .note.locked { cursor: default; }
@@ -270,6 +323,8 @@ body.app-mode .note.ghost {
   box-shadow: var(--shadow); will-change: transform;
 }
 body.app-mode .note.ghost .note-actions { display: none; }
+/* soldaki menüde bir sütunun adının üstünde: kart küçülür (oraya taşınacak) */
+body.app-mode .note.ghost.to-side { opacity: .85; }
 body.app-mode.bdragging, body.app-mode.bdragging * { cursor: grabbing !important; }
 body.app-mode.bdragging .note .note-actions { opacity: 0 !important; }
 

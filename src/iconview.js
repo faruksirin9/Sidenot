@@ -70,6 +70,8 @@
       },
       iconDelete: id => { st.list = st.list.filter(x => x.id !== id); setTimeout(emit); },
       iconChat: (id, text, images) => { const ic = find(id); if (!ic) return; ic.chat.push({ id: nid(), text, images: images || [], by: me().name, byUid: me().uid, at: Date.now() }); ic.t = Date.now(); setTimeout(emit); },
+      iconChatDelete: (id, mid) => { const ic = find(id); if (!ic) return; ic.chat = ic.chat.filter(m => !(m.id === mid && m.byUid === me().uid)); setTimeout(emit); },
+      iconChatRestore: (id, m) => { const ic = find(id); if (!ic || ic.chat.some(x => x.id === m.id)) return; ic.chat.push({ ...m, by: me().name, byUid: me().uid }); ic.chat.sort((a, b) => a.at - b.at); setTimeout(emit); },
       iconUpload: async (id, bytes, name, type) => {
         const ic = find(id); if (!ic) return { error: 'İkon bulunamadı' };
         let img = '';
@@ -545,6 +547,11 @@
         const b = el('div', 'ic-msg' + (m.byUid === u ? ' mine' : '') + (m.byUid !== u && m.at > s ? ' new' : ''));
         const hd = el('div', 'ic-mh'); const who = el('b'); who.textContent = m.by || 'Biri'; const tm = el('small'); tm.textContent = ago(m.at); tm.title = new Date(m.at).toLocaleString('tr-TR');
         hd.append(who, tm);
+        if (m.byUid === u && api.iconChatDelete) {
+          const x = btn('ic-mdel', '', 'trash', 'Mesajı sil');
+          x.onclick = () => deleteMsg(ic, m);
+          hd.appendChild(x);
+        }
         b.appendChild(hd);
         if (m.text) { const tx = el('div', 'ic-mt'); tx.textContent = m.text; b.appendChild(tx); }
         if (m.images.length) {
@@ -561,6 +568,12 @@
       const by = wrap.querySelector('[data-part="by"]');
       by.textContent = ic.t ? `Son değişiklik: ${ic.by || 'biri'} · ${ago(ic.t)}` : '';
       markSeen(ic);
+    }
+    // kendi mesajını sil; birkaç saniye "Geri al" ile geri getirilebilir
+    function deleteMsg(ic, m) {
+      api.iconChatDelete(ic.id, m.id);
+      const copy = { id: m.id, text: m.text, images: m.images.slice(), at: m.at };
+      toast('Mesaj silindi', 'Geri al', () => api.iconChatRestore(ic.id, copy), 8000);
     }
     function imgSlot(ic, key, label) {
       const box = el('div', 'ic-slot');

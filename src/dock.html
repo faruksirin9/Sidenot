@@ -58,6 +58,7 @@
     <div class="main-notes">
       <!-- uygulama penceresinde: pano adı, görünüm, ilerleme, arama, araçlar -->
       <div class="abar" id="aBar">
+        <button class="aup" id="aUp" type="button" hidden title="Bütün sütunlar (Tümü)"><span id="aUpName">Ekip</span><span data-icon="chev"></span></button>
         <span class="dot" id="aDot"></span>
         <h1 class="atitle" id="aTitle">Kişisel</h1>
         <span class="apeople" id="aPeople"></span>
@@ -67,6 +68,8 @@
         <span class="fill"></span>
         <button class="abtn" id="aTpl" type="button" title="Şablondan yeni kart" aria-haspopup="menu"><span data-icon="template"></span><span>Şablon</span></button>
         <button class="abtn" id="aAddCol" type="button" title="Yeni sütun (yeni sekme)"><span data-icon="plus"></span><span>Sütun</span></button>
+        <button class="abtn" id="aAddCard" type="button" hidden title="Bu sütuna yeni kart (Ctrl+N)"><span data-icon="plus"></span><span>Kart ekle</span></button>
+        <button class="abtn icon" id="aPageMore" type="button" hidden title="Sütun seçenekleri: renk, ad, durum panosu, sil" aria-label="Sütun seçenekleri" aria-haspopup="menu" data-icon="more"></button>
       </div>
       <!-- pano penceresinde (dock.html?board=1): sekme, ilerleme, arama -->
       <div class="bbar" id="bBar">

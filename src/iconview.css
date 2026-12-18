@@ -156,6 +156,14 @@ body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 .ic-msg.new { border-color: var(--danger); }
 .ic-mh { display: flex; gap: 7px; align-items: baseline; font-size: 11px; }
 .ic-mh small { color: var(--muted); }
+/* kendi mesajında sil düğmesi: üzerine gelince görünür, yeri hep ayrılı (kayma olmasın) */
+.ic-mdel {
+  align-self: center; margin: -3px -5px -3px auto; width: 22px; height: 22px; border: 0; border-radius: 6px; padding: 0;
+  background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; opacity: 0; transition: opacity .12s;
+}
+.ic-mdel .ic { width: 13px; height: 13px; }
+.ic-msg:hover .ic-mdel, .ic-mdel:focus-visible { opacity: 1; }
+.ic-mdel:hover { background: var(--danger-soft); color: var(--danger); }
 .ic-mt { font-size: 13px; white-space: pre-wrap; word-break: break-word; margin-top: 2px; }
 .ic-mimgs { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
 .ic-mimgs .ic-thumb { width: 72px; height: 72px; cursor: zoom-in; }

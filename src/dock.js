@@ -767,6 +767,7 @@
     if (sp && sp !== space) setSpace(sp, true);
     const tab = state.tabs.find(t => (t.notes || []).some(n => n.id === id));
     if (tab) state.active = tab.id;
+    if (APP && tab && pageId()) setPageId(tab.id);
     searching = false; searchInput.value = ''; view = 'notes';
     if (!panelOpen) openPanel(); else { renderPanel(); renderTabs(); }
     if (api.focus) api.focus();
@@ -925,7 +926,7 @@
   function moveNote(note, from, to) {
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
     from.notes = from.notes.filter(n => n !== note); to.notes.push(note); save(); refreshNotes(); renderTabs();
-    toast(`“${to.name}” sekmesine taşındı`, 'Geri al', () => { to.notes = to.notes.filter(n => n !== note); from.notes.push(note); save(); refreshNotes(); renderTabs(); });
+    toast(`“${to.name}” ${APP ? 'sütununa' : 'sekmesine'} taşındı`, 'Geri al', () => { to.notes = to.notes.filter(n => n !== note); from.notes.push(note); save(); refreshNotes(); renderTabs(); });
   }
   function deleteNote(note, tab) {
     if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); return; }
@@ -1594,8 +1595,8 @@
   $('newImage').onclick = () => { const t = tabById(state.active); if (t) pasteFromClipboard(null, t, null); };
 
   // panele metin sürükle-bırak
-  const dropCol = e => (APP && e.target.closest ? e.target.closest('.acol') : null);
-  const clearDropCols = () => notesEl.querySelectorAll('.acol.file-over').forEach(c => c.classList.remove('file-over'));
+  const dropCol = e => (APP && e.target.closest ? e.target.closest('.acol, .apage') : null);
+  const clearDropCols = () => notesEl.querySelectorAll('.acol.file-over, .apage.file-over').forEach(c => c.classList.remove('file-over'));
   notesEl.addEventListener('dragover', e => {
     if (searching || e.dataTransfer.types.includes(TAB_MIME)) return;
     if (APP) { const c = dropCol(e); if (!c || (isCompany() && !companyReady())) return; e.preventDefault(); if (!c.classList.contains('file-over')) { clearDropCols(); c.classList.add('file-over'); } return; }
@@ -3128,6 +3129,14 @@
   const colW = () => { try { const v = localStorage.getItem('sidenote-colw'); return COLW[v] ? v : 'orta'; } catch { return 'orta'; } };
   function setColW(v) { if (!COLW[v]) return; try { localStorage.setItem('sidenote-colw', v); } catch {} body.dataset.colw = v; aClipSoon(); }
   let aCols = null, aAddEl = null, aEmptyEl = null;
+  // başlık sayfası: soldaki menüde bir sütunun adına tıklayınca o sütunun kartları yan yana dizilir.
+  // Hangi sayfanın açık olduğu pano başına bu bilgisayarda hatırlanır (yoksa Tümü: bütün sütunlar).
+  const APAGE = 'sidenote-apage';
+  const aPageBy = (() => { try { const v = JSON.parse(localStorage.getItem(APAGE)); return v && typeof v === 'object' ? v : {}; } catch { return {}; } })();
+  const pageId = () => { const id = isIcons() ? null : aPageBy[space]; return id && tabById(id) ? id : null; };
+  function setPageId(id) { if (isIcons()) return; aPageBy[space] = id || null; try { localStorage.setItem(APAGE, JSON.stringify(aPageBy)); } catch {} }
+  const curPage = () => (!special && aView === 'all' ? tabById(pageId()) || null : null);
+  let aPg = null;
   const aSeen = new Map(); let aRankTop = 0;
   const hasPos = n => typeof n.pos === 'number' && isFinite(n.pos);
   const endOfDay = () => { const d = new Date(); d.setHours(23, 59, 59, 999); return d.getTime(); };
@@ -3138,7 +3147,7 @@
     return { all: open.length, urgent: open.filter(n => n.urgent).length, mine: isCompany() ? open.filter(isMine).length : 0,
       today: open.filter(isToday).length, trash: trashList().length };
   }
-  const appSideSig = () => JSON.stringify([space, view, aView, special, company.status, !!company.configured, companyReady(), presence.length,
+  const appSideSig = () => JSON.stringify([space, view, aView, special, pageId(), company.status, !!company.configured, companyReady(), presence.length,
     company.user ? company.user.name : '', iconView ? [iconView.group, iconView.mode, iconView.counts()] : 0, appCounts(),
     state.tabs.map(t => [t.id, t.name, t.color, t.notes.filter(n => !isComplete(n)).length, aCollapsed.has(t.id)])]);
   // sol altta: kim olduğun ve ekip bağlantısı (tıklayınca ekip ayarı)
@@ -3192,22 +3201,24 @@
       return b;
     };
     const views = () => {
-      const c = appCounts();
-      for (const [k, name, icon] of AVIEWS) {
+      const c = appCounts(), pg = notesView && !special && aView === 'all' ? pageId() : null;
+      row('asub v-all', Icons.svg('board'), 'Tümü', c.all, notesView && !special && aView === 'all' && !pg, () => appSetView('all'), 'Bütün sütunlar yan yana');
+      // panonun sütunları başlık olarak: tıklayınca o sütunun kartları yan yana açılır; kart buraya sürüklenince bu sütuna taşınır
+      for (const t of state.tabs) {
+        const open = t.notes.filter(n => !isComplete(n)).length;
+        const r = row('asub atabrow' + (aCollapsed.has(t.id) ? ' folded' : ''), '<i class="dot sm"></i>', t.name, open, pg === t.id, () => appOpenPage(t.id),
+          `${t.name}: kartları yan yana göster · kartı buraya sürükle: bu sütuna taşı · sağ tık: seçenekler`);
+        r.dataset.tab = t.id;
+        r.querySelector('.dot').style.background = tone(t.color);
+        r.oncontextmenu = e => { e.preventDefault(); openTabMenu(t.id, e.clientX, e.clientY); };
+      }
+      row('asub aaddtab', Icons.svg('plus'), 'Sütun ekle', '', false, () => aAddColumn(), 'Yeni sütun (yeni başlık)');
+      const sep = document.createElement('div'); sep.className = 'side-sep'; box.appendChild(sep);
+      for (const [k, name, icon] of AVIEWS.slice(1)) {
         if (k === 'mine' && !isCompany()) continue;
         row('asub v-' + k, Icons.svg(icon), name, c[k], notesView && !special && aView === k, () => appSetView(k));
       }
       row('asub v-trash', Icons.svg('trash'), 'Çöp kutusu', c.trash, notesView && special === 'trash', () => appSetView('trash'), 'Silinen notlar 30 gün burada durur, geri getirilebilir');
-      // panonun sütunları: tıklayınca o sütuna gider
-      if (!state.tabs.length) return;
-      const cl = document.createElement('div'); cl.className = 'side-label acols-label'; cl.textContent = 'SÜTUNLAR'; box.appendChild(cl);
-      for (const t of state.tabs) {
-        const open = t.notes.filter(n => !isComplete(n)).length;
-        const r = row('asub acolrow' + (aCollapsed.has(t.id) ? ' folded' : ''), '<i class="dot sm"></i>', t.name, open, false, () => appShowColumn(t.id),
-          aCollapsed.has(t.id) ? 'Daraltılmış sütun · tıkla: aç ve git' : 'Sütuna git');
-        r.dataset.col = t.id;
-        r.querySelector('.dot').style.background = tone(t.color);
-      }
     };
     board('personal', 'Kişisel', 'var(--accent)', '', 'Kişisel notların (bu bilgisayarda)');
     if (space === 'personal') views();
@@ -3227,22 +3238,34 @@
         () => { view = 'notes'; applyClasses(); renderPanel(); iconView.openFeed(); renderTabs(); });
     }
   }
+  // başka panoya geçince o panoda en son açık sayfa (ya da Tümü) gelir; açık panonun adına tıklamak Tümü'ye döner
   function appOpenBoard(sp) {
     if (editing) editing.finish();
     view = 'notes'; special = null; aView = 'all';
-    if (sp !== space) { bClearFilter(true); $('aFindInput').value = ''; setSpace(sp); }
-    else { renderPanel(); renderTabs(); }
-    notesEl.scrollLeft = 0;
+    if (sp !== space) { bClearFilter(true); $('aFindInput').value = ''; $('aFind').classList.remove('has'); setSpace(sp); }
+    else { setPageId(null); renderPanel(); renderTabs(); }
+    notesEl.scrollLeft = 0; notesEl.scrollTop = 0;
   }
   function appSetView(k) {
     if (editing) editing.finish();
     view = 'notes';
+    setPageId(null);
     if (k === 'trash') special = 'trash'; else { special = null; aView = k; }
     renderPanel(); renderTabs();
-    notesEl.scrollLeft = 0;
+    notesEl.scrollLeft = 0; notesEl.scrollTop = 0;
   }
-  // bir sütunu göster (çöp kutusundan geri getirilen notun sekmesi vb.)
+  // bir sütunun sayfası: kartları yan yana
+  function appOpenPage(id) {
+    if (!tabById(id)) return;
+    if (editing) editing.finish();
+    view = 'notes'; special = null; aView = 'all'; state.active = id;
+    setPageId(id);
+    renderPanel(); renderTabs();
+    notesEl.scrollLeft = 0; notesEl.scrollTop = 0;
+  }
+  // bir sütunu göster (çöp kutusundan geri getirilen notun sekmesi vb.): sayfa açıksa o sütunun sayfası
   function appShowColumn(id) {
+    if (pageId() && !special && aView === 'all') { appOpenPage(id); return; }
     view = 'notes'; special = null; aView = 'all'; state.active = id;
     if (aCollapsed.delete(id)) lsSave('sidenote-collapsed', aCollapsed);
     renderPanel(); renderTabs();
@@ -3269,23 +3292,30 @@
     if (!mod || e.shiftKey || e.altKey) return;
     const k = e.key.toLowerCase();
     if (k === 'k' || k === 'f') { e.preventDefault(); focusAppSearch(); }
-    else if (k === 'n' && view === 'notes' && !isIcons() && !special) { e.preventDefault(); aAddCard(tabById(state.active) || state.tabs[0]); }
+    else if (k === 'n' && view === 'notes' && !isIcons() && !special) { e.preventDefault(); aAddCard(curPage() || tabById(state.active) || state.tabs[0]); }
   }
 
   // ---- başlık ----
   function renderAppBar(gated) {
     const sp = space;
     const title = sp === 'company' ? 'Ekip' : sp === 'icons' ? 'İkonlar' : 'Kişisel';
-    const vname = sp === 'icons' ? '' : special === 'trash' ? 'Çöp kutusu' : aView !== 'all' ? (AVIEWS.find(v => v[0] === aView) || [])[1] || '' : '';
-    $('aDot').style.background = sp === 'company' ? 'var(--team)' : sp === 'icons' ? 'var(--icons, #8E6FD8)' : 'var(--accent)';
-    $('aTitle').textContent = title;
-    $('aViewChip').hidden = !vname;
+    const pg = !gated && sp !== 'icons' ? curPage() : null;
+    const vname = sp === 'icons' ? '' : special === 'trash' ? 'Çöp kutusu' : aView !== 'all' ? (AVIEWS.find(v => v[0] === aView) || [])[1] || '' : pg ? pg.name : '';
+    $('aDot').style.background = pg ? tone(pg.color) : sp === 'company' ? 'var(--team)' : sp === 'icons' ? 'var(--icons, #8E6FD8)' : 'var(--accent)';
+    // sütun sayfasında: "Ekip ›" (tıklayınca Tümü) ve sütunun adı (çift tıkla: yeniden adlandır)
+    $('aUp').hidden = !pg; $('aUpName').textContent = title;
+    const ttl = $('aTitle');
+    if (!ttl.querySelector('input')) ttl.textContent = pg ? pg.name : title;
+    ttl.title = pg ? 'Çift tıkla: yeniden adlandır' : '';
+    ttl.classList.toggle('renamable', !!pg);
+    $('aViewChip').hidden = !vname || !!pg;
     $('aViewName').textContent = vname;
     $('aCrumb').textContent = vname ? `${title} › ${vname}` : title;
     document.title = 'Sidenote · ' + (vname ? `${title} › ${vname}` : title);
     const plain = !!gated || special === 'trash' || sp === 'icons';
     body.classList.toggle('app-plain', plain);
-    const all = sp === 'icons' ? [] : state.tabs.flatMap(t => t.notes), done = all.filter(isComplete).length;
+    $('aAddCol').hidden = !!pg; $('aAddCard').hidden = !pg; $('aPageMore').hidden = !pg;
+    const all = sp === 'icons' ? [] : pg ? pg.notes : state.tabs.flatMap(t => t.notes), done = all.filter(isComplete).length;
     $('aProgBar').style.width = all.length ? (done / all.length * 100).toFixed(1) + '%' : '0';
     $('aProgText').textContent = all.length ? `${done}/${all.length} tamamlandı` : '';
     $('aProg').style.display = all.length && !plain ? '' : 'none';
@@ -3298,11 +3328,13 @@
   function renderApp(gated) {
     renderAppBar(gated);
     if (gated || special === 'trash') {
-      aCols = null; aAddEl = null; aEmptyEl = null;
+      aCols = null; aAddEl = null; aEmptyEl = null; aPg = null;
       notesEl.dataset.mode = 'page'; notesEl.classList.add('alist-page');
       if (gated) renderCompanyGate(); else renderSpecial();
       return;
     }
+    const pg = curPage();
+    if (pg) { renderAppPage(pg); return; }
     renderAppBoard();
   }
   const aFiltering = () => !!(bFilter.q || bFilter.tags.size || aView !== 'all');
@@ -3435,8 +3467,10 @@
       const used = state.tabs.map(t => tone(t.color));
       const color = COLORS.find(c => !used.includes(c)) || COLORS[state.tabs.length % COLORS.length];
       const t = { id: uid(), name: v, color, notes: [] };
+      const onPage = !!pageId() && aView === 'all' && !special;
       state.tabs.push(t); state.active = t.id; save();
       view = 'notes'; aView = 'all'; special = null;
+      if (onPage) setPageId(t.id);
       renderPanel(); renderTabs();
       requestAnimationFrame(() => { const c = aCols && aCols.get(t.id); if (c) c.root.scrollIntoView({ inline: 'nearest', block: 'nearest' }); });
     });
@@ -3451,7 +3485,7 @@
   function ensureAppCols() {
     if (notesEl.dataset.mode !== 'cols' || !aCols) {
       notesEl.textContent = ''; notesEl.dataset.mode = 'cols';
-      aCols = new Map(); aAddEl = null; aEmptyEl = null;
+      aCols = new Map(); aAddEl = null; aEmptyEl = null; aPg = null;
     }
     notesEl.classList.remove('alist-page');
     const ids = new Set(state.tabs.map(t => t.id));
@@ -3518,18 +3552,89 @@
     bRenderTags({ notes: state.tabs.flatMap(t => t.notes) });
     aClipSoon();
   }
+  // ---- sütun sayfası: bir sütunun kartları yan yana, satır satır (genişlik Ayarlar › Sütun genişliği) ----
+  function makeAppPage() {
+    const root = document.createElement('section'); root.className = 'apage';
+    const grid = document.createElement('div'); grid.className = 'alist agrid';
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'agadd';
+    add.innerHTML = Icons.svg('plus') + '<span>Kart ekle</span>'; add.title = 'Yeni kart (Ctrl+N)';
+    const none = document.createElement('div'); none.className = 'apnone'; none.hidden = true;
+    const fold = document.createElement('button'); fold.type = 'button'; fold.className = 'afold';
+    fold.innerHTML = Icons.svg('chev') + '<span>Bitenler</span><span class="n"></span>';
+    const done = document.createElement('div'); done.className = 'alist agrid adone';
+    root.append(grid, none, fold, done);
+    const pg = { root, grid, add, none, fold, foldN: fold.querySelector('.n'), done, tabId: null };
+    add.onclick = () => aAddCard(tabById(pg.tabId));
+    fold.onclick = () => {
+      if (aFoldOpen.has(pg.tabId)) aFoldOpen.delete(pg.tabId); else aFoldOpen.add(pg.tabId);
+      lsSave('sidenote-fold-open', aFoldOpen); refreshNotes();
+    };
+    none.onclick = e => { if (e.target.closest('[data-act="all"]')) appSetView('all'); };
+    return pg;
+  }
+  function renderAppPage(tab) {
+    if (bDrag || bPressing) { bQueued = true; return; }
+    bQueued = false;
+    if (notesEl.dataset.mode !== 'grid' || !aPg) {
+      notesEl.textContent = ''; notesEl.dataset.mode = 'grid';
+      aCols = null; aAddEl = null; aEmptyEl = null;
+      aPg = makeAppPage(); notesEl.appendChild(aPg.root);
+    }
+    notesEl.classList.remove('alist-page');
+    if (aPg.tabId !== tab.id) { aPg.tabId = tab.id; notesEl.scrollTop = 0; }
+    aPg.root.dataset.tab = tab.id;
+    aPg.root.style.setProperty('--colc', tone(tab.color));
+    aPg.root.setAttribute('aria-label', tab.name);
+    const next = new Map(), card = themeCard();
+    const searching = aSearching(), showDone = aFoldOpen.has(tab.id) || searching;
+    let shown = 0, doneShown = 0;
+    const act = [], fin = [];
+    for (const n of aSort(tab)) {
+      const el = cardFor(n, tab, false, next, card);
+      const doneN = isComplete(n), hide = !aMatches(n);
+      el.classList.toggle('filtered', hide);
+      el.classList.toggle('folded', doneN && !showDone);
+      if (!hide) { if (doneN) doneShown++; else shown++; }
+      (doneN ? fin : act).push(el);
+    }
+    cardCache = next;
+    aPg.add.hidden = searching;
+    bPlace(aPg.grid, [...act, aPg.add]);
+    bPlace(aPg.done, fin);
+    aPg.grid.hidden = searching && !shown;
+    aPg.fold.hidden = !doneShown;
+    aPg.fold.classList.toggle('open', showDone);
+    aPg.fold.setAttribute('aria-expanded', yes(showDone));
+    aPg.fold.title = showDone ? 'Biten kartları katla' : 'Biten kartları göster';
+    aPg.foldN.textContent = doneShown;
+    aPg.done.hidden = !doneShown || !showDone;
+    // arama bu sütunda bir şey bulmadı: öteki sütunlarda varsa oraya geç
+    let msg = '';
+    if (searching && !shown && !doneShown) {
+      const others = state.tabs.filter(t => t !== tab).reduce((m, t) => m + t.notes.filter(bMatches).length, 0);
+      msg = '<b>Bu sütunda eşleşen kart yok.</b>' + (others ? `<br><button type="button" class="linkbtn" data-act="all">Öteki sütunlarda ${others} kart var · göster</button>` : '');
+    }
+    if (aPg.none.dataset.msg !== msg) { aPg.none.innerHTML = msg; aPg.none.dataset.msg = msg; }
+    aPg.none.hidden = !msg;
+    bRenderTags({ notes: tab.notes });
+    aClipSoon();
+  }
   // uzun kart sütunda kısaltılır (tıklayınca bütünü açılır). Önce hepsi ölçülür, sonra işaretlenir:
   // ölçüm ve değişiklik iç içe olursa her kartta sayfa yeniden hesaplanır.
   let aClipQueued = false;
   function aClipSoon() { if (aClipQueued) return; aClipQueued = true; requestAnimationFrame(() => { aClipQueued = false; aClip(); }); }
   function aClip() {
-    if (!aCols) return;
+    const mode = notesEl.dataset.mode;
+    if (mode !== 'cols' && mode !== 'grid') return;
     const want = [];
-    for (const c of aCols.values()) for (const el of c.list.children) {
-      if (!el.classList.contains('note')) continue;
-      if (el.classList.contains('editing') || el.classList.contains('filtered') || el.classList.contains('folded') || c.root.classList.contains('collapsed')) { want.push([el, false]); continue; }
-      const b = el.querySelector(':scope > .note-body');
-      want.push([el, !!b && b.scrollHeight > b.clientHeight + 4]);
+    for (const list of notesEl.querySelectorAll('.alist')) {
+      const off = !!list.closest('.acol.collapsed') || list.hidden;
+      for (const el of list.children) {
+        if (!el.classList.contains('note')) continue;
+        if (off || el.classList.contains('editing') || el.classList.contains('filtered') || el.classList.contains('folded')) { want.push([el, false]); continue; }
+        const b = el.querySelector(':scope > .note-body');
+        want.push([el, !!b && b.scrollHeight > b.clientHeight + 4]);
+      }
     }
     for (const [el, on] of want) if (el.classList.contains('clipped') !== on) el.classList.toggle('clipped', on);
   }
@@ -3558,7 +3663,7 @@
     const ae = document.activeElement;
     if (ae && ae !== body && ae.blur) ae.blur();       // yazılan not bitsin
     if (!p.el.isConnected || !p.tab.notes.includes(p.note)) return false;
-    const col = p.el.closest('.acol'); if (!col) return false;
+    const col = p.el.closest('.acol, .apage'); if (!col) return false;
     const r = p.el.getBoundingClientRect();
     const ghost = p.el.cloneNode(true);
     ghost.classList.add('ghost'); ghost.classList.remove('editing');
@@ -3566,7 +3671,7 @@
     body.appendChild(ghost);
     const list = p.el.parentNode;
     bDrag = { ...p, app: true, ghost, dx: p.x - r.left, dy: Math.min(p.y - r.top, 300), raf: 0, v: 0, hv: 0, list: null,
-      fromTab: col.dataset.tab, fromOrder: [...list.children].map(x => x.dataset.id) };
+      fromTab: col.dataset.tab, fromOrder: [...list.children].map(x => x.dataset.id), home: list, side: null, movedAt: 0 };
     p.el.classList.add('placeholder');
     body.classList.add('bdragging');
     return true;
@@ -3581,10 +3686,30 @@
     }
     return best;
   }
+  // soldaki menüde bir sütunun adı: kart oraya bırakılınca o sütuna taşınır
+  function aSideTarget(x, y, fromTab) {
+    const box = tabsEl.getBoundingClientRect();
+    if (x < box.left || x > box.right || y < box.top || y > box.bottom) return null;
+    for (const r of tabsEl.querySelectorAll('.side-row.atabrow')) {
+      if (r.dataset.tab === fromTab) continue;
+      const b = r.getBoundingClientRect();
+      if (y >= b.top && y < b.bottom) return r;
+    }
+    return null;
+  }
+  const aClearSideDrop = () => tabsEl.querySelectorAll('.side-row.atabrow.drop').forEach(r => r.classList.remove('drop'));
   function aMoveDrag(x, y) {
-    const d = bDrag; if (!d || !aCols) return;
+    const d = bDrag; if (!d) return;
     d.x = x; d.y = y;
-    d.ghost.style.transform = `translate(${Math.round(x - d.dx)}px, ${Math.round(y - d.dy)}px) rotate(2deg)`;
+    const side = aSideTarget(x, y, d.fromTab);
+    if (side !== d.side) { aClearSideDrop(); if (side) side.classList.add('drop'); d.side = side; }
+    // menüdeki bir adın üstündeyken kart, tutulduğu noktanın çevresinde küçülür
+    d.ghost.classList.toggle('to-side', !!side);
+    d.ghost.style.transformOrigin = `${Math.round(d.dx)}px ${Math.round(d.dy)}px`;
+    d.ghost.style.transform = `translate(${Math.round(x - d.dx)}px, ${Math.round(y - d.dy)}px) rotate(2deg)${side ? ' scale(.45)' : ''}`;
+    if (side) { d.v = d.hv = 0; return; }
+    if (notesEl.dataset.mode === 'grid') { aMoveGrid(d, x, y); return; }
+    if (!aCols) return;
     const c = aColAt(x); if (!c) return;
     for (const o of aCols.values()) o.root.classList.toggle('over', o === c);
     const list = c.list;
@@ -3598,6 +3723,35 @@
     const hv = x < R.left + hedge ? -(R.left + hedge - x) / 3 : x > R.right - hedge ? (x - R.right + hedge) / 3 : 0;
     d.v = Math.max(-24, Math.min(24, Math.round(v))); d.hv = Math.max(-28, Math.min(28, Math.round(hv))); d.list = list;
     if ((d.v || d.hv) && !d.raf) d.raf = requestAnimationFrame(aStepScroll);
+  }
+  // sayfada: kartın üstüne gelince solundaysa önüne, sağındaysa arkasına geçer (satır satır sıra)
+  function aMoveGrid(d, x, y) {
+    const grid = d.home;
+    if (!grid || !grid.isConnected) return;
+    const now = performance.now();
+    if (now - d.movedAt > 60) {
+      let target = null, after = false, last = null;
+      for (const el of grid.children) {
+        if (!el.classList.contains('note') || el.classList.contains('filtered') || el.classList.contains('folded')) continue;
+        last = el;
+        if (el === d.el) continue;
+        const r = el.getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) { target = el; after = x > r.left + r.width / 2; break; }
+      }
+      let ref;
+      if (target) ref = after ? target.nextSibling : target;
+      else if (last && last !== d.el) {
+        // son kartın sağında ya da altında: en sona
+        const r = last.getBoundingClientRect();
+        if (y > r.bottom + 6 || (y >= r.top && x > r.right + 6)) ref = last.nextSibling;
+      }
+      if (ref !== undefined && ref !== d.el && d.el.nextSibling !== ref) { grid.insertBefore(d.el, ref); d.movedAt = now; }
+    }
+    // pencerenin üst / alt kenarında kendiliğinden kaydır
+    const R = notesEl.getBoundingClientRect(), edge = 50;
+    const v = y < R.top + edge ? -(R.top + edge - y) / 3 : y > R.bottom - edge ? (y - R.bottom + edge) / 3 : 0;
+    d.v = Math.max(-24, Math.min(24, Math.round(v))); d.hv = 0; d.list = notesEl;
+    if (d.v && !d.raf) d.raf = requestAnimationFrame(aStepScroll);
   }
   function aStepScroll() {
     const d = bDrag; if (!d) return;
@@ -3615,7 +3769,15 @@
     d.el.classList.remove('placeholder');
     body.classList.remove('bdragging');
     if (aCols) for (const o of aCols.values()) o.root.classList.remove('over');
-    const colEl = d.el.closest('.acol');
+    aClearSideDrop();
+    if (d.side && !cancel) {
+      const to = tabById(d.side.dataset.tab), from = tabById(d.fromTab);
+      bQueued = false;
+      if (to && from && to !== from && from.notes.includes(d.note)) aSendToTab(d.note, from, to);
+      else refreshNotes();
+      return;
+    }
+    const colEl = d.el.closest('.acol, .apage');
     const to = colEl && tabById(colEl.dataset.tab), from = tabById(d.fromTab);
     if (cancel || !to || !from || !from.notes.includes(d.note)) { bQueued = false; refreshNotes(); return; }
     const order = [...d.el.parentNode.children].map(x => x.dataset.id).filter(Boolean);
@@ -3629,6 +3791,43 @@
     order.forEach((id, i) => { const m = to.notes.find(x => x.id === id); if (m) m.pos = i + 1; });
     state.active = to.id;
     saveNow(); refreshNotes(); renderTabs();
+  }
+  // soldaki menüde bir sütunun adına bırakılan kart: o sütunun sonuna (geri alınabilir)
+  function aSendToTab(note, from, to) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); refreshNotes(); return; }
+    const had = hasPos(note), old = note.pos;
+    note.pos = to.notes.filter(hasPos).reduce((m, n) => Math.max(m, n.pos), 0) + 1;
+    from.notes = from.notes.filter(n => n !== note); to.notes.push(note);
+    saveNow(); refreshNotes(); renderTabs();
+    toast(`“${to.name}” sütununa taşındı`, 'Geri al', () => {
+      if (!to.notes.includes(note)) return;
+      to.notes = to.notes.filter(n => n !== note); from.notes.push(note);
+      if (had) note.pos = old; else delete note.pos;
+      saveNow(); refreshNotes(); renderTabs();
+    });
+  }
+  // sayfanın başlığına çift tıkla: sütunu yeniden adlandır
+  function aRenameTitle() {
+    const tab = curPage(); if (!tab) return;
+    if (isCompany() && !companyReady()) return;
+    const h = $('aTitle'); if (h.querySelector('input')) return;
+    const inp = document.createElement('input'); inp.className = 'atitle-in'; inp.value = tab.name; inp.maxLength = 24; inp.spellcheck = false;
+    inp.setAttribute('aria-label', 'Sütun adı');
+    h.textContent = ''; h.appendChild(inp);
+    focusEl(inp).then(() => inp.select());
+    let done = false;
+    const finish = ok => {
+      if (done) return; done = true;
+      const v = inp.value.trim();
+      if (ok && v && v !== tab.name) { tab.name = v; save(); }
+      inp.remove();
+      renderTabs(); renderAppBar(false);
+    };
+    inp.onkeydown = e => {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+    };
+    inp.onblur = () => finish(true);
   }
   // panonun boş yerinde tekerlek: yana kaydır (sütunun içinde dikey kalır)
   notesEl.addEventListener('wheel', e => {
@@ -3661,6 +3860,12 @@
     $('aTpl').onclick = e => openTemplateMenu(e.currentTarget);
     $('aAddCol').onclick = () => aAddColumn();
     $('aViewChip').onclick = () => appSetView('all');
+    $('aUp').onclick = () => appSetView('all');
+    $('aAddCard').onclick = () => aAddCard(curPage());
+    $('aPageMore').onclick = e => { const pg = curPage(); if (!pg) return; const r = e.currentTarget.getBoundingClientRect(); openTabMenu(pg.id, r.right - 222, r.bottom + 6); };
+    $('aTitle').ondblclick = () => aRenameTitle();
+    // sayfada kartlar pencere genişliğine yayılır: boy değişince uzun kartlar yeniden ölçülsün
+    addEventListener('resize', () => { if (notesEl.dataset.mode === 'grid') aClipSoon(); });
     // pencere arkaya geçti: yarım kalan sürüklemeyi bırak
     addEventListener('blur', () => { if (bDrag) (bDrag.app ? aEndDrag : bEndDrag)(true); if (bPressing) { bPressing = null; bStopPress(); bFlush(); } });
     applySpaceUi();

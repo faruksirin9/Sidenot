@@ -424,6 +424,23 @@ class CompanySync extends EventEmitter {
     this.afterLocal();
     return true;
   }
+  // Yalnızca kendi mesajını silebilirsin (yanlış giden mesaj). Silmek ikonun "son hareket"ini değiştirmez.
+  iconChatDelete(id, mid) {
+    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(mid)) return false;
+    const m = ((this.mirror.iconChat || {})[id] || {})[mid];
+    if (!m || typeof m !== 'object' || m.byUid !== this.auth.uid) return false;
+    this.setPending(`iconChat/${id}/${mid}`, null);
+    this.afterLocal();
+    return true;
+  }
+  // "Geri al": silinen kendi mesajını aynı kimlik ve zamanla geri yazar (yeniden bildirim gitmez)
+  iconChatRestore(id, m) {
+    if (!this.auth || !this.iconSafeId(id) || !m || typeof m !== 'object' || !this.iconSafeId(m.id)) return false;
+    if (!this.iconsState().some(x => x.id === id)) return false;   // ikon bu arada silindiyse geri getirme
+    this.setPending(`iconChat/${id}/${m.id}`, { text: String(m.text || '').slice(0, 5000), images: imagesStr(m.images), by: this.auth.name || 'Biri', byUid: this.auth.uid, at: Number(m.at) || Date.now() });
+    this.afterLocal();
+    return true;
+  }
   iconFileMeta(id, fid, meta) {
     if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid)) return false;
     this.setPending(`icons/${id}/files/${fid}`, meta ? { ...meta, by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null);

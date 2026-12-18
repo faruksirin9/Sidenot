@@ -948,6 +948,8 @@ function start() {
   ipcMain.handle('icons:create', (e, fields) => { const id = newId(); return company.iconPatch(id, { group: 'Interactables', ...(fields || {}) }) ? id : null; });
   ipcMain.on('icons:delete', (e, id) => company.iconDelete(id));
   ipcMain.on('icons:chat', (e, id, text, images) => company.iconChatAdd(id, text, images));
+  ipcMain.on('icons:chatDelete', (e, id, mid) => company.iconChatDelete(id, mid));
+  ipcMain.on('icons:chatRestore', (e, id, m) => company.iconChatRestore(id, m));
   ipcMain.handle('icons:upload', async (e, id, bytes, name, type) => {
     try { return await uploadIconFile(id, Buffer.from(bytes), String(name || 'dosya'), type); }
     catch (err) { console.error(err); return { error: 'Dosya yüklenemedi' }; }
