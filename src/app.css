@@ -294,7 +294,9 @@ body.app-mode .note .corner { position: absolute; top: 9px; right: 10px; display
 body.app-mode .note .corner .ic { width: 14px; height: 14px; }
 body.app-mode .note .corner .urg { color: var(--danger); }
 body.app-mode .note:hover .corner, body.app-mode .note.editing .corner, body.app-mode .note:focus-within .corner { opacity: 0; }
-body.app-mode .note:has(> .corner) > .note-body.ed > .blk:first-child { padding-right: 36px; }
+/* sağ üst köşe (üzerine gelince ✓ ve ⋯, bitmiş kartta ✓, acil / sabit simgesi) yazının üstüne binmesin:
+   köşede küçük bir boşluk ayrılır, ilk satır onun solunda biter (alttaki satırlar tam genişlik) */
+body.app-mode .alist .note > .note-body:not(.empty)::before { content: ''; float: right; width: 56px; height: max(1.15em, 26px); pointer-events: none; }
 /* işlem düğmeleri: üzerine gelince sağ üstte */
 body.app-mode .alist .note-foot { display: contents; }
 body.app-mode .alist .note-actions { position: absolute; top: 5px; right: 5px; z-index: 2; gap: 0; box-shadow: 0 4px 14px rgba(0, 0, 0, .18); }

@@ -3903,12 +3903,25 @@
     inp.onblur = () => finish(true);
   }
   // panonun boş yerinde tekerlek: yana kaydır (sütunun içinde dikey kalır)
+  // panoda tekerlek: kartın ya da düğmenin üstündeyken de sütunlar arasında yana kayar.
+  // Düzenlenen kartın sütununda aşağı-yukarı kayar; Shift+tekerlek imlecin altındaki sütunu aşağı-yukarı kaydırır.
+  // Pano yana taşmıyorsa (bütün sütunlar sığıyorsa) tekerlek sütunu aşağı-yukarı kaydırır.
   notesEl.addEventListener('wheel', e => {
     if (!APP || e.ctrlKey || notesEl.dataset.mode !== 'cols') return;
-    if (e.target.closest && e.target.closest('.alist') && !e.shiftKey) return;
-    if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    if (!e.shiftKey && Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;   // dokunmatik yüzeyde yana kaydırma: tarayıcı kaydırır
+    const dy = e.deltaY || (e.shiftKey ? e.deltaX : 0);
+    if (!dy) return;
+    const list = e.target.closest ? e.target.closest('.alist') : null;
+    if (list && editing && editing.el && list.contains(editing.el)) return;   // düzenlenen kartın sütunu
+    const unit = e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? notesEl.clientWidth : 1;
+    if (e.shiftKey) {
+      if (!list || list.scrollHeight <= list.clientHeight + 1) return;
+      e.preventDefault(); list.scrollTop += dy * unit;
+      return;
+    }
+    if (notesEl.scrollWidth <= notesEl.clientWidth + 1) return;
     e.preventDefault();
-    notesEl.scrollLeft += e.deltaY;
+    notesEl.scrollLeft += dy * unit;
   }, { passive: false });
 
   function startApp() {
