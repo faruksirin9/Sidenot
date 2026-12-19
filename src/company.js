@@ -369,9 +369,11 @@ class CompanySync extends EventEmitter {
         const r = sb[k];
         if (steps[k] && r && typeof r === 'object' && Number(r.at)) stepBy[k] = { by: String(r.by || ''), byUid: String(r.byUid || ''), at: Number(r.at) };
       }
+      // eski içe aktarmalar boş alanları "undefined" yazısı olarak kaydetmişti: boş say
+      const txt = x => (x == null || x === 'undefined' ? '' : String(x));
       list.push({
-        id, group: String(v.group || 'Diğer'), row: String(v.row || ''), name: String(v.name || ''), nameTr: String(v.nameTr || ''),
-        asset: String(v.asset || ''), desc: String(v.desc || ''), note: String(v.note || ''), sheetState: String(v.sheetState || ''), driveLink: String(v.driveLink || ''),
+        id, group: txt(v.group) || 'Diğer', row: txt(v.row), name: txt(v.name), nameTr: txt(v.nameTr),
+        asset: txt(v.asset), desc: txt(v.desc), note: txt(v.note), sheetState: txt(v.sheetState), driveLink: txt(v.driveLink),
         steps, stepBy,
         preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '', refs: imagesOf(v.refs),
         files, chat: msgs, ord: Number(v.ord) || 0, t: Number(v.t) || 0, by: String(v.by || '')
@@ -392,6 +394,7 @@ class CompanySync extends EventEmitter {
     if (!this.auth || !this.iconSafeId(id) || !fields || typeof fields !== 'object') return false;
     const ALLOWED = ['group', 'row', 'name', 'nameTr', 'asset', 'desc', 'note', 'sheetState', 'driveLink', 'preview', 'shot', 'refs', 'ord'];
     for (const [k, v] of Object.entries(fields)) {
+      if (v === undefined) continue;   // verilmeyen alan: dokunma ("undefined" yazısı kaydetme)
       if (k === 'steps' && v && typeof v === 'object') {
         // "Geri al": adımın eski kaydı (kim, ne zaman) aynen döner, yeniden bildirim gitmez
         const keep = fields.stepBy && typeof fields.stepBy === 'object' ? fields.stepBy : {};

@@ -365,8 +365,10 @@ body.app-mode .ic-find { max-width: 380px; }
 body.app-mode .ic-list.ic-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; gap: 6px; }
 body.app-mode .ic-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
 body.app-mode .ic-events { display: flex; max-width: 760px; }
-body.app-mode .ic-dbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; }
-body.app-mode .ic-steps, body.app-mode .ic-rev { grid-column: 1 / -1; }
 body.app-mode .ic-msgs { max-height: 460px; }
-body.app-mode .ic-sarea { height: 170px; }
-@media (max-width: 1060px) { body.app-mode .ic-dbody { grid-template-columns: minmax(0, 1fr); } }
+body.app-mode .ic-imgs { --imgh: 240px; }
+/* ikon sayfası: iki bağımsız sütun (solda görseller, dosyalar, bilgiler; sağda tasarım ve yazışma) */
+@media (min-width: 1061px) {
+  body.app-mode .ic-dcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; flex-shrink: 0; }
+  body.app-mode .ic-dcol { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+}

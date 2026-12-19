@@ -482,16 +482,26 @@
       fillRev(rev, ic);
       scroll.appendChild(rev);
 
-      // görseller
+      // geniş pencerede iki bağımsız sütun (biri uzayınca öbürünün altında boşluk kalmaz);
+      // dar görünümde sütunlar kaybolur, bölümler sırayla alt alta dizilir
+      const cols = el('div', 'ic-dcols'), colL = el('div', 'ic-dcol'), colR = el('div', 'ic-dcol');
+      cols.append(colL, colR);
+      scroll.appendChild(cols);
+      const put = (col, sec, order) => { sec.box.style.order = order; col.appendChild(sec.box); };
+
+      // görseller: iki büyük kutu, altında boy tutamağı, sonra referanslar
       const imgs = section('Görseller', 'image');
       imgs.body.classList.add('ic-imgs');
-      imgs.body.dataset.part = 'imgs';
-      scroll.appendChild(imgs.box);
+      const imgRow = el('div', 'ic-imgrow'); imgRow.dataset.part = 'imgs';
+      const refBox = el('div', 'ic-refbox'); refBox.dataset.part = 'refs';
+      imgs.body.append(imgRow, imgGrip(imgs.body), refBox);
+      applyImgH(imgs.body);
+      put(colL, imgs, 1);
 
       // tasarım notu
       const brief = section('Tasarım', 'pencil');
       brief.body.append(field(ic, 'desc', 'İkon açıklaması (yeni tasarım)', 'textarea', 'Sanatçı için: ne çizilecek, nasıl görünmeli'), field(ic, 'note', 'Not', 'textarea'));
-      scroll.appendChild(brief.box);
+      put(colR, brief, 2);
 
       // final dosyalar
       const files = section('Final dosyalar', 'upload');
@@ -504,7 +514,7 @@
       files.body.dataset.part = 'files';
       files.box.classList.add('ic-drop');
       dropZone(files.box, fs => uploadFiles(ic.id, fs));
-      scroll.appendChild(files.box);
+      put(colL, files, 3);
 
       // yazışma
       const chat = section('Yazışma', 'send');
@@ -530,7 +540,7 @@
       go.onclick = send;
       form.append(ta, pic, go, fileIn);
       chat.body.append(msgs, pend, form);
-      scroll.appendChild(chat.box);
+      put(colR, chat, 4);
 
       // bilgiler
       const info = section('Bilgiler', 'list');
@@ -544,7 +554,7 @@
       info.body.appendChild(dl);
       if (ic.sheetState) { const s = el('div', 'ic-hint'); s.textContent = 'Sheet’teki durum: ' + ic.sheetState; info.body.appendChild(s); }
       const by = el('div', 'ic-hint'); by.dataset.part = 'by'; info.body.appendChild(by);
-      scroll.appendChild(info.box);
+      put(colL, info, 5);
 
       host.replaceChildren(wrap);
       updateDetail(ic);
@@ -640,7 +650,8 @@
       const rv = wrap.querySelector('[data-part="rev"]'); if (rv) fillRev(rv, ic);
       // görseller
       const imgs = wrap.querySelector('[data-part="imgs"]');
-      imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'), refsSlot(ic));
+      imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'));
+      wrap.querySelector('[data-part="refs"]').replaceChildren(refsSlot(ic));
       // dosyalar
       const files = wrap.querySelector('[data-part="files"]');
       const fl = ic.files.slice().reverse();
@@ -722,6 +733,42 @@
       dropZone(area, pick);
       box.append(lab, area);
       return box;
+    }
+    // görsel kutularının boyu: alttaki tutamakla sürüklenir; bu bilgisayarda, görünüm başına (uygulama / pano / kenar) saklanır
+    const IMGH_KEY = 'sidenote-ic-imgh';
+    const imgMode = () => (document.body.classList.contains('app-mode') ? 'app' : document.body.classList.contains('icons-board') ? 'board' : 'rail');
+    function imgHPrefs() { try { const o = JSON.parse(localStorage.getItem(IMGH_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
+    function savedImgH() { const v = Number(imgHPrefs()[imgMode()]); return v >= 80 && v <= 4000 ? v : 0; }
+    function saveImgH(v) { const o = imgHPrefs(); if (v) o[imgMode()] = Math.round(v); else delete o[imgMode()]; try { localStorage.setItem(IMGH_KEY, JSON.stringify(o)); } catch {} }
+    function applyImgH(box, v = savedImgH()) { if (v) box.style.setProperty('--imgh', Math.round(v) + 'px'); else box.style.removeProperty('--imgh'); }
+    function imgGrip(box) {
+      const g = el('div', 'ic-imgrs');
+      g.tabIndex = 0; g.setAttribute('role', 'separator'); g.setAttribute('aria-orientation', 'horizontal'); g.setAttribute('aria-label', 'Görsellerin boyu');
+      g.title = 'Sürükle: görselleri büyüt / küçült · Çift tık: varsayılan boy';
+      const cur = () => { const a = box.querySelector('.ic-sarea'); return a ? a.getBoundingClientRect().height : 0; };
+      const set = v => { v = Math.round(Math.max(90, Math.min(Math.max(160, window.innerHeight - 140), v))); applyImgH(box, v); return v; };
+      g.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        const y0 = e.clientY, h0 = cur(); if (!h0) return;
+        e.preventDefault();
+        let h = h0;
+        try { g.setPointerCapture(e.pointerId); } catch {}
+        g.classList.add('drag'); document.body.classList.add('ic-resizing');
+        const move = ev => { h = set(h0 + ev.clientY - y0); };
+        const up = () => {
+          g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
+          g.classList.remove('drag'); document.body.classList.remove('ic-resizing');
+          if (Math.round(h) !== Math.round(h0)) saveImgH(h);
+        };
+        g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
+      });
+      g.addEventListener('dblclick', () => { saveImgH(0); applyImgH(box, 0); });
+      g.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault();
+        const h = cur(); if (h) saveImgH(set(h + (e.key === 'ArrowDown' ? 20 : -20)));
+      });
+      return g;
     }
     function refsSlot(ic) {
       const box = el('div', 'ic-slot refs');
