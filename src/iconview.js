@@ -10,14 +10,15 @@
     ['started', 'Başlandı'],
     ['drawn', 'Çizildi'],
     ['painted', 'Boyandı'],
-    ['ingame', 'Oyuna eklendi']
+    ['ingame', 'Oyuna eklendi'],
+    ['revise', 'Revize geldi']   // adım değil işaret: açıkken ikonun durumu "Revize geldi"; ikon sayfasında ayrı düğme
   ];
-  const STATUS = [['all', 'Tümü'], ['none', 'Başlanmadı'], ['ref', 'Referans'], ['started', 'Başlandı'], ['drawn', 'Çizildi'], ['painted', 'Boyandı'], ['ingame', 'Oyunda'], ['unread', 'Okunmamış']];
+  const STATUS = [['all', 'Tümü'], ['revise', 'Revize'], ['none', 'Başlanmadı'], ['ref', 'Referans'], ['started', 'Başlandı'], ['drawn', 'Çizildi'], ['painted', 'Boyandı'], ['ingame', 'Oyunda'], ['unread', 'Okunmamış']];
   const FILE_MAX = 10 * 1024 * 1024;
   const lowTr = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i');
-  const stepOf = ic => (ic.steps.ingame ? 'ingame' : ic.steps.painted ? 'painted' : ic.steps.drawn ? 'drawn' : ic.steps.started ? 'started' : ic.steps.ref ? 'ref' : 'none');
-  const STEP_LABEL = { none: 'Başlanmadı', ref: 'Referans iletildi', started: 'Başlandı', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyunda' };
-  const STEP_DONE = { ref: 'referansı iletti', started: 'çizime başladı', drawn: 'çizdi', painted: 'boyadı', ingame: 'oyuna ekledi' };
+  const stepOf = ic => (ic.steps.revise ? 'revise' : ic.steps.ingame ? 'ingame' : ic.steps.painted ? 'painted' : ic.steps.drawn ? 'drawn' : ic.steps.started ? 'started' : ic.steps.ref ? 'ref' : 'none');
+  const STEP_LABEL = { none: 'Başlanmadı', ref: 'Referans iletildi', started: 'Başlandı', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyunda', revise: 'Revize geldi' };
+  const STEP_DONE = { ref: 'referansı iletti', started: 'çizime başladı', drawn: 'çizdi', painted: 'boyadı', ingame: 'oyuna ekledi', revise: 'revize istedi' };
   // bir ikondaki olaylar: adım işaretleme, dosya yükleme, mesaj
   function eventsOf(ic) {
     const out = [];
@@ -30,8 +31,8 @@
   const titleOf = ic => realName(ic.nameTr) || realName(ic.name) || ic.row || 'Adsız ikon';
   // Türkçe ad varsa altında İngilizcesi
   const enOf = ic => { const tr = realName(ic.nameTr), en = realName(ic.name); return tr && en && en !== tr ? en : ''; };
-  // durum sırası: listede bölümler bu sırayla; Boyandı ve Oyunda kendiliğinden katlı
-  const ORDER = ['none', 'ref', 'started', 'drawn', 'painted', 'ingame'];
+  // durum sırası: listede bölümler bu sırayla (Revize geldi en üstte); Boyandı ve Oyunda kendiliğinden katlı
+  const ORDER = ['revise', 'none', 'ref', 'started', 'drawn', 'painted', 'ingame'];
   const FOLDED_DEFAULT = new Set(['painted', 'ingame']);
   const sizeText = b => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
   function ago(t) {
@@ -72,7 +73,7 @@
       },
       iconCreate: async f => {
         const id = nid();
-        st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, started: false, drawn: false, painted: false, ingame: false }, stepBy: {}, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
+        st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, started: false, drawn: false, painted: false, ingame: false, revise: false }, stepBy: {}, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
         setTimeout(emit); return id;
       },
       iconDelete: id => { st.list = st.list.filter(x => x.id !== id); setTimeout(emit); },
@@ -217,10 +218,10 @@
         }
         bar.appendChild(gs);
       }
-      const painted = inGroup.filter(ic => ic.steps.painted).length, ing = inGroup.filter(ic => ic.steps.ingame).length;
+      const painted = inGroup.filter(ic => ic.steps.painted).length, ing = inGroup.filter(ic => ic.steps.ingame).length, rev = inGroup.filter(ic => ic.steps.revise).length;
       const prog = el('div', 'ic-prog');
       prog.title = `${painted} boyandı · ${ing} oyunda · toplam ${inGroup.length}`;
-      prog.innerHTML = `<i><b style="width:${inGroup.length ? Math.round(painted / inGroup.length * 100) : 0}%"></b></i><span>${painted}/${inGroup.length} boyandı · ${ing} oyunda</span>`;
+      prog.innerHTML = `<i><b style="width:${inGroup.length ? Math.round(painted / inGroup.length * 100) : 0}%"></b></i><span>${painted}/${inGroup.length} boyandı · ${ing} oyunda${rev ? ` · <em class="rv">${rev} revize</em>` : ''}</span>`;
       bar.appendChild(prog);
       wrap.appendChild(bar);
       const rows = el('div', 'ic-list'); rows.setAttribute('role', 'list');
@@ -240,6 +241,7 @@
     }
     function renderRows() {
       const rows = host.querySelector('.ic-list'); if (!rows) return;
+      if (!dragId) host.classList.remove('ic-dragging');   // yarım kalmış sürüklemenin şeridi kalmasın
       const shown = list.filter(matches);
       const els = [];
       if (!list.length) {
@@ -308,17 +310,21 @@
       t.draggable = true;
       t.ondragstart = e => {
         e.dataTransfer.setData(DRAG_MIME, ic.id); e.dataTransfer.effectAllowed = 'move';
+        dragId = ic.id;
         // görünümü sürükleme başladıktan sonra değiştir (aynı anda değişince sürükleme iptal olabiliyor)
         setTimeout(() => {
           t.classList.add('dragging'); host.classList.add('ic-dragging');
           host.querySelectorAll('.ic-dz').forEach(z => z.classList.toggle('cur', z.dataset.st === stepOf(ic)));
         }, 0);
       };
-      t.ondragend = () => { t.classList.remove('dragging'); host.classList.remove('ic-dragging'); host.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); };
+      t.ondragend = () => { t.classList.remove('dragging'); endDrag(); };
       return t;
     }
     // kutucuğu bir durum bölümüne bırak: ikonun durumu o olur
     const DRAG_MIME = 'application/x-sidenote-icon';
+    let dragId = null;   // sürüklenen ikon (liste yeniden çizilse de üstteki şerit açık kalsın)
+    function endDrag() { dragId = null; host.classList.remove('ic-dragging'); host.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); }
+    document.addEventListener('dragend', () => { if (dragId) endDrag(); }, true);
     const isIconDrag = e => [...(e.dataTransfer && e.dataTransfer.types || [])].includes(DRAG_MIME);
     function statusDrop(sec, k) {
       sec.addEventListener('dragover', e => {
@@ -332,7 +338,7 @@
         e.preventDefault(); e.stopPropagation();
         sec.classList.remove('drop');
         const ic = byId(e.dataTransfer.getData(DRAG_MIME));
-        host.classList.remove('ic-dragging');
+        endDrag();
         if (ic) setStatus(ic, k);
       });
     }
@@ -411,7 +417,7 @@
         const l1 = el('span', 'ic-evt'); const who = el('b'); who.textContent = e.by || 'Biri'; l1.append(who, document.createTextNode(' ' + feedText(e)));
         const l2 = el('span', 'ic-meta'); l2.textContent = titleOf(e.ic) + ' · ' + ago(e.at);
         mid.append(l1, l2);
-        const ico = el('span', 'ic-evi'); ico.innerHTML = Icons.svg(e.kind === 'chat' ? 'send' : e.kind === 'file' ? 'upload' : 'check');
+        const ico = el('span', 'ic-evi'); ico.innerHTML = Icons.svg(e.kind === 'chat' ? 'send' : e.kind === 'file' ? 'upload' : e.step === 'revise' ? 'history' : 'check');
         r.append(mid, ico);
         r.onclick = () => openIcon(e.ic.id);
         return r;
@@ -464,12 +470,17 @@
       // durum adımları
       const steps = el('div', 'ic-steps'); steps.setAttribute('role', 'group'); steps.setAttribute('aria-label', 'Durum');
       for (const [k, label] of STEPS) {
+        if (k === 'revise') continue;
         const b = btn('ic-step', label, 'check'); b.dataset.step = k;
         b.setAttribute('aria-pressed', ic.steps[k] ? 'true' : 'false');
         b.onclick = () => { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on ? 'true' : 'false'); api.iconPatch(ic.id, { steps: { [k]: on } }); };
         steps.appendChild(b);
       }
       scroll.appendChild(steps);
+      // revize: işaretlenince ikon listede "Revize geldi" bölümüne geçer, sanatçıya bildirim gider
+      const rev = el('div', 'ic-rev'); rev.dataset.part = 'rev';
+      fillRev(rev, ic);
+      scroll.appendChild(rev);
 
       // görseller
       const imgs = section('Görseller', 'image');
@@ -586,6 +597,33 @@
         t.appendChild(x); return t;
       }));
     }
+    // revize kutusu: kapalıyken "Revize geldi" düğmesi; açıkken kim, ne zaman ve "Revize bitti"
+    function fillRev(box, ic) {
+      const on = !!ic.steps.revise, r = (ic.stepBy || {}).revise;
+      const sig = on ? 'on|' + (r ? r.by + '|' + r.at + '|' + ago(r.at) : '') : 'off';
+      if (box.dataset.sig === sig) return;
+      box.dataset.sig = sig;
+      box.classList.toggle('on', on);
+      box.replaceChildren();
+      if (on) {
+        const t = el('div', 'ic-revt'); t.innerHTML = Icons.svg('history');
+        const b = el('b'); b.textContent = 'Revize geldi';
+        const m = el('small'); m.textContent = r ? [r.by, ago(r.at)].filter(Boolean).join(' · ') : '';
+        t.append(b, m);
+        const done = btn('btn ic-revdone', 'Revize bitti', 'check', 'Revize bitti: ikon önceki durumuna döner');
+        done.onclick = () => { api.iconPatch(ic.id, { steps: { revise: false } }); toast('Revize bitti'); };
+        box.append(t, done);
+      } else {
+        const b = btn('ic-revbtn', 'Revize geldi', 'history', 'Revize geldi: ikon listede “Revize geldi” bölümüne geçer, sanatçıya bildirim gider');
+        b.onclick = () => {
+          api.iconPatch(ic.id, { steps: { revise: true } });
+          toast('Revize geldi · ne değişecek, Yazışma’ya yaz', null, null, 6000);
+          const ta = host.querySelector('.ic-detail .ic-chatin');
+          if (ta) { ta.placeholder = 'Revize notu: ne değişecek? (resim yapıştırabilirsin)'; ta.focus(); }
+        };
+        box.appendChild(b);
+      }
+    }
     // veri değiştiğinde ikon sayfasını yerinde güncelle (yazılan alanlara dokunmadan)
     function updateDetail(ic) {
       const wrap = host.querySelector('.ic-detail');
@@ -599,6 +637,7 @@
       if (act !== wrap.querySelector('[data-f="nameTr"]') && act !== wrap.querySelector('[data-f="name"]')) wrap.querySelector('.ic-dname').textContent = titleOf(ic);
       wrap.querySelector('.ic-dsub').textContent = [ic.group, ic.row].filter(Boolean).join(' · ');
       wrap.querySelectorAll('.ic-step').forEach(b => b.setAttribute('aria-pressed', ic.steps[b.dataset.step] ? 'true' : 'false'));
+      const rv = wrap.querySelector('[data-part="rev"]'); if (rv) fillRev(rv, ic);
       // görseller
       const imgs = wrap.querySelector('[data-part="imgs"]');
       imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'), refsSlot(ic));

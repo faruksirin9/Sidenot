@@ -932,15 +932,15 @@ function start() {
     const pop = (...a) => { if (shown++ < 3) popNotify(...a); else extra++; };
     for (const ic of list) {
       const title = ic.nameTr || ic.name || ic.row || 'İkon';
-      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && r.byUid !== me) { mark = Math.max(mark, r.at); pop(`${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, `${r.by} işaretledi`, () => revealIcon(ic.id)); }
+      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && r.byUid !== me) { mark = Math.max(mark, r.at); pop(`${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, k === 'revise' ? `${r.by} revize istedi · ne değişecek, Yazışma’da` : `${r.by} işaretledi`, () => revealIcon(ic.id)); }
       for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); pop(`💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
       for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); pop(`📥 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
     }
     if (extra) popNotify(`İkonlarda ${extra} yenilik daha`, 'Hepsi İkon › Bildirimler’de', () => { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', ':feed'); });
     if (mark !== settings.iconNotifyAt) { settings.iconNotifyAt = mark; saveSettings(); }
   }
-  const STEP_NAMES = { ref: 'Referans iletildi', started: 'Başlandı', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyuna eklendi' };
-  const STEP_EMOJI = { ref: '📎', started: '✏️', drawn: '🖊️', painted: '🎨', ingame: '🎮' };
+  const STEP_NAMES = { ref: 'Referans iletildi', started: 'Başlandı', drawn: 'Çizildi', painted: 'Boyandı', ingame: 'Oyuna eklendi', revise: 'Revize geldi' };
+  const STEP_EMOJI = { ref: '📎', started: '✏️', drawn: '🖊️', painted: '🎨', ingame: '🎮', revise: '🔁' };
   function revealIcon(id) { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', id); }
 
   ipcMain.handle('icons:get', () => company.iconsState());

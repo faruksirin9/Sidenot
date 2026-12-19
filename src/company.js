@@ -152,7 +152,8 @@ const ordOf = v => (typeof v === 'number' && isFinite(v) ? Math.round(v * 1000) 
 const styleOf = n => { const o = {}; STYLE.forEach(k => { const v = cleanStyle(k, n && n[k]); if (v) o[k] = v; }); return o; };
 
 // ikon durum adımları, sırasıyla
-const ICON_STEPS = ['ref', 'started', 'drawn', 'painted', 'ingame'];
+// revise: adım değil işaret (revize geldi); açıkken ikonun durumu "Revize geldi"
+const ICON_STEPS = ['ref', 'started', 'drawn', 'painted', 'ingame', 'revise'];
 
 class CompanySync extends EventEmitter {
   // store: { loadAuth, saveAuth, clearAuth, loadCache, saveCache }
@@ -345,7 +346,7 @@ class CompanySync extends EventEmitter {
   // her açılışta hepsi inmesin. Her kişi bir resmi yalnızca bir kez indirir (yerelde saklanır).
   canImages() { return !!(this.cfg && this.keyMode() && this.auth); }
   // ---------- ikonlar (sanatçıyla çalışma) ----------
-  // icons/{id} = { group, row, name, nameTr, asset, desc, note, sheetState, driveLink, steps:{ref,started,drawn,painted,ingame},
+  // icons/{id} = { group, row, name, nameTr, asset, desc, note, sheetState, driveLink, steps:{ref,started,drawn,painted,ingame,revise},
   //               stepBy:{adım:{by,byUid,at}} (kim, ne zaman işaretledi: bildirim için),
   //               preview, shot, refs:"a|b", files:{fid:{name,v,size,type,img,by,at}}, t, by }
   // iconChat/{id}/{mid} = { text, images:"a|b", by, byUid, at }

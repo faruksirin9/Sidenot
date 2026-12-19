@@ -62,6 +62,7 @@ body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 .st-drawn { --stc: #D9AE1E; --stt: #3A2C00; }
 .st-painted { --stc: #8466DC; --stt: #fff; }
 .st-ingame { --stc: #3E9E5C; --stt: #fff; }
+.st-revise { --stc: #D6457E; --stt: #fff; }
 .ic-chip[class*=" st-"]::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--stc); flex-shrink: 0; }
 .ic-chip.on[class*=" st-"] { background: var(--stc); color: var(--stt); }
 .ic-chip.on[class*=" st-"]::before { background: var(--stt); opacity: .7; }
@@ -145,6 +146,21 @@ body:not(.app-mode):not(.icons-board) .ic-ten { font-size: 10.5px; }
 .ic-step:hover { border-color: var(--ok); }
 .ic-step[aria-pressed="true"] { background: var(--ok); border-color: transparent; color: #fff; }
 .ic-step[aria-pressed="true"] .ic { opacity: 1; }
+/* revize: kapalıyken düğme; açıkken kim, ne zaman, "Revize bitti" */
+.ic-rev { --rv: #D6457E; display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.ic-revbtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px;
+  border: 1px dashed color-mix(in srgb, var(--rv) 60%, var(--card-line)); border-radius: 9px; background: transparent;
+  color: var(--text2); font: inherit; font-size: 12px; font-weight: 650; cursor: pointer;
+}
+.ic-revbtn:hover { border-style: solid; border-color: var(--rv); color: var(--text); }
+.ic-revbtn .ic { width: 14px; height: 14px; color: var(--rv); }
+.ic-rev.on { padding: 8px 8px 8px 11px; border-radius: 11px; background: color-mix(in srgb, var(--rv) 16%, var(--card)); border: 1px solid color-mix(in srgb, var(--rv) 55%, transparent); }
+.ic-revt { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.ic-revt .ic { width: 16px; height: 16px; color: var(--rv); flex-shrink: 0; }
+.ic-revt small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic-revdone { height: 28px; flex-shrink: 0; }
+.ic-prog .rv { font-style: normal; font-weight: 700; color: #D6457E; }
 
 .ic-sec { background: var(--card); border: 1px solid var(--card-line); border-radius: 12px; padding: 10px 11px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0; }
 .ic-sech { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--text); }
@@ -248,7 +264,7 @@ body.icons-board .ic-find { max-width: 360px; }
 body.icons-board .ic-list.ic-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; gap: 6px; }
 body.icons-board .ic-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
 body.icons-board .ic-dbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; }
-body.icons-board .ic-steps { grid-column: 1 / -1; }
+body.icons-board .ic-steps, body.icons-board .ic-rev { grid-column: 1 / -1; }
 body.icons-board .ic-msgs { max-height: 460px; }
 body.icons-board .ic-sarea { height: 170px; }
 @media (max-width: 760px) { body.icons-board .ic-dbody { grid-template-columns: minmax(0, 1fr); } }
@@ -275,6 +291,7 @@ body.icons-board .ic-sarea { height: 170px; }
 .ic-ev.k-started .ic-evi { background: rgba(214, 120, 160, .16); color: #C4618E; }
 .ic-ev.k-ingame .ic-evi { background: rgba(84, 170, 110, .18); color: var(--ok); }
 .ic-ev.k-file .ic-evi { background: rgba(98, 152, 226, .16); color: #4E86D2; }
+.ic-ev.k-revise .ic-evi { background: rgba(214, 69, 126, .18); color: #D6457E; }
 body.space-icons .side-row.ic-side-feed.has .cnt { background: var(--danger); color: #fff; border-radius: 8px; padding: 0 5px; }
 body.icons-board .ic-events { display: flex; max-width: 760px; }
 .rail-space { position: relative; }
