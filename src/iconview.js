@@ -26,7 +26,13 @@
     for (const m of ic.chat) out.push({ kind: 'chat', at: m.at, by: m.by, byUid: m.byUid, msg: m, ic });
     return out;
   }
-  const titleOf = ic => ic.nameTr || ic.name || ic.row || 'Adsız ikon';
+  const realName = v => { const t = String(v || '').trim(); return !t || /^[\s—–\-_.]*$/.test(t) || /^\(?\s*boş\s*\)?$/i.test(t) ? '' : t; };
+  const titleOf = ic => realName(ic.nameTr) || realName(ic.name) || ic.row || 'Adsız ikon';
+  // Türkçe ad varsa altında İngilizcesi
+  const enOf = ic => { const tr = realName(ic.nameTr), en = realName(ic.name); return tr && en && en !== tr ? en : ''; };
+  // durum sırası: listede bölümler bu sırayla; Boyandı ve Oyunda kendiliğinden katlı
+  const ORDER = ['none', 'ref', 'started', 'drawn', 'painted', 'ingame'];
+  const FOLDED_DEFAULT = new Set(['painted', 'ingame']);
   const sizeText = b => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
   function ago(t) {
     if (!t) return '';
@@ -57,9 +63,10 @@
       iconPatch: (id, f) => {
         const ic = find(id); if (!ic) return;
         for (const [k, v] of Object.entries(f)) {
+          if (k === 'stepBy') continue;
           if (k !== 'steps') { ic[k] = v; continue; }
           Object.assign(ic.steps, v); ic.stepBy = ic.stepBy || {};
-          for (const [s, on] of Object.entries(v)) { if (on) ic.stepBy[s] = { by: me().name, byUid: me().uid, at: Date.now() }; else delete ic.stepBy[s]; }
+          for (const [s, on] of Object.entries(v)) { if (on) ic.stepBy[s] = (f.stepBy && f.stepBy[s]) || { by: me().name, byUid: me().uid, at: Date.now() }; else delete ic.stepBy[s]; }
         }
         ic.t = Date.now(); ic.by = me().name; setTimeout(emit);
       },
@@ -119,6 +126,11 @@
       try { localStorage.setItem(SEEN, JSON.stringify(seen)); } catch {}
     }
     const lastAct = ic => Math.max(ic.t || 0, ...eventsOf(ic).map(e => e.at));
+    // bölüm katlama (bu bilgisayarda): Boyandı ve Oyunda kendiliğinden katlı
+    const FOLD = 'sidenote-ic-fold';
+    let foldPref = {}; try { foldPref = JSON.parse(localStorage.getItem(FOLD)) || {}; } catch {}
+    const isFolded = k => (k in foldPref ? !!foldPref[k] : FOLDED_DEFAULT.has(k));
+    function toggleFold(k) { foldPref[k] = !isFolded(k); try { localStorage.setItem(FOLD, JSON.stringify(foldPref)); } catch {} renderRows(); }
     const byId = id => list.find(x => x.id === id);
     const groups = () => [...new Set(list.map(x => x.group))].sort((a, b) => a.localeCompare(b, 'tr'));
     const latestImg = ic => { for (let i = ic.files.length - 1; i >= 0; i--) if (ic.files[i].img) return ic.files[i].img; return ic.preview || ''; };
@@ -142,11 +154,6 @@
       if (title) { b.title = title; b.setAttribute('aria-label', title); }
       return b;
     };
-    function dots(ic) {
-      const d = el('span', 'ic-dots');
-      for (const [k, label] of STEPS) { const i = el('i', ic.steps[k] ? 'on' : ''); i.title = label + (ic.steps[k] ? ' ✓' : ''); d.appendChild(i); }
-      return d;
-    }
     function thumb(name, cls) {
       const box = el('span', 'ic-thumb' + (cls ? ' ' + cls : ''));
       if (name) { const im = document.createElement('img'); im.alt = ''; im.loading = 'lazy'; im.dataset.name = name; im.src = thumbSrc(name); im.onerror = () => { im.remove(); box.classList.add('blank'); }; box.appendChild(im); }
@@ -195,8 +202,8 @@
       const inGroup = list.filter(ic => filter.group === 'all' || ic.group === filter.group);
       for (const [k, label] of STATUS) {
         const n = k === 'all' ? inGroup.length : k === 'unread' ? inGroup.filter(ic => unread(ic)).length : inGroup.filter(ic => stepOf(ic) === k).length;
-        if (k === 'unread' && !n && filter.status !== 'unread') continue;
-        const c = btn('ic-chip' + (filter.status === k ? ' on' : '') + (k === 'unread' ? ' unread' : ''), label + (n ? ' ' + n : ''));
+        if (k !== 'all' && !n && filter.status !== k) continue;   // boş süzgeç görünmez
+        const c = btn('ic-chip' + (filter.status === k ? ' on' : '') + (k === 'unread' ? ' unread' : ORDER.includes(k) ? ' st-' + k : ''), label + (n ? ' ' + n : ''));
         c.setAttribute('aria-pressed', filter.status === k ? 'true' : 'false');
         c.onclick = () => { filter.status = filter.status === k && k !== 'all' ? 'all' : k; render(); };
         chips.appendChild(c);
@@ -218,6 +225,15 @@
       wrap.appendChild(bar);
       const rows = el('div', 'ic-list'); rows.setAttribute('role', 'list');
       wrap.appendChild(rows);
+      // sürüklerken üstte bütün durumlar (boş olanlar da): sayfayı kaydırmadan bırakılacak yer
+      const dbar = el('div', 'ic-dropbar'); dbar.setAttribute('aria-hidden', 'true');
+      for (const k of ORDER) {
+        const z = el('div', 'ic-dz st-' + k); z.dataset.st = k;
+        z.innerHTML = '<i class="sq"></i><span></span>';
+        z.querySelector('span').textContent = (STATUS.find(x => x[0] === k) || [, STEP_LABEL[k]])[1];
+        statusDrop(z, k); dbar.appendChild(z);
+      }
+      wrap.appendChild(dbar);
       host.replaceChildren(wrap);
       renderRows();
       rows.scrollTop = listScroll;
@@ -235,31 +251,104 @@
       } else if (!shown.length) {
         els.push(el('div', 'empty', '<b>Bu süzgeçte ikon yok.</b>'));
       }
-      for (const ic of shown) {
-        const r = el('button', 'ic-row'); r.type = 'button'; r.setAttribute('role', 'listitem'); r.dataset.id = ic.id;
-        r.appendChild(thumb(latestImg(ic)));
-        const mid = el('span', 'ic-mid');
-        const nm = el('span', 'ic-name'); nm.textContent = titleOf(ic);
-        if (ic.nameTr && ic.name && ic.name !== ic.nameTr) { const en = el('small'); en.textContent = ic.name; nm.appendChild(en); }
-        const sub = el('span', 'ic-sub');
-        const pill = el('span', 'ic-pill s-' + stepOf(ic)); pill.textContent = STEP_LABEL[stepOf(ic)];
-        sub.append(pill, dots(ic));
-        const ns = newStep(ic);
-        if (ns) { const tg = el('span', 'ic-new'); tg.textContent = 'YENİ · ' + (STEPS.find(x => x[0] === ns) || [, ns])[1]; sub.insertBefore(tg, pill); r.classList.add('has-new'); }
-        else if (unread(ic)) r.classList.add('has-new');
-        const meta = el('span', 'ic-meta');
-        meta.textContent = [ic.row, filter.group === 'all' && groups().length > 1 ? ic.group : '', ic.files.length ? ic.files.length + ' dosya' : '', ic.chat.length ? ic.chat.length + ' mesaj' : ''].filter(Boolean).join(' · ');
-        sub.appendChild(meta);
-        mid.append(nm, sub);
-        const right = el('span', 'ic-right');
-        const t = el('span', 'ic-ago'); t.textContent = ago(lastAct(ic)); right.appendChild(t);
-        const u = unread(ic);
-        if (u) { const b = el('span', 'ic-badge'); b.textContent = u; b.title = u + ' yeni'; right.appendChild(b); }
-        r.append(mid, right);
-        r.onclick = () => openIcon(ic.id);
-        els.push(r);
+      // aranırken, okunmamışlar ya da tek durum seçiliyken bölümler açık
+      const allOpen = !!filter.q || filter.status !== 'all';
+      for (const k of ORDER) {
+        const items = shown.filter(ic => stepOf(ic) === k);
+        if (!items.length) continue;
+        const folded = !allOpen && isFolded(k);
+        const sec = el('section', 'ic-ssec st-' + k + (folded ? ' folded' : ''));
+        sec.dataset.st = k;
+        const head = el('button', 'ic-shead'); head.type = 'button';
+        head.innerHTML = Icons.svg('chev') + '<i class="sq"></i><span class="l"></span><span class="n"></span>';
+        head.querySelector('.l').textContent = STEP_LABEL[k];
+        head.querySelector('.n').textContent = items.length;
+        head.setAttribute('aria-expanded', folded ? 'false' : 'true');
+        head.title = allOpen ? STEP_LABEL[k] : folded ? 'Göster' : 'Katla';
+        if (!allOpen) head.onclick = () => toggleFold(k);
+        else head.classList.add('fixed');
+        sec.appendChild(head);
+        // katlı bölümde yalnız yeni olanlar görünür (ör. sanatçının yeni boyadığı ikon gözden kaçmasın)
+        const vis = folded ? items.filter(ic => newStep(ic) || unread(ic)) : items;
+        if (folded && vis.length) { const nn = el('span', 'nn'); nn.textContent = vis.length + ' yeni'; head.appendChild(nn); }
+        if (vis.length) {
+          const grid = el('div', 'ic-grid'); grid.setAttribute('aria-label', STEP_LABEL[k]);
+          for (const ic of vis) grid.appendChild(tile(ic));
+          sec.appendChild(grid);
+        }
+        statusDrop(sec, k);
+        els.push(sec);
       }
       rows.replaceChildren(...els);
+    }
+    // kutucuk: resim, Türkçe ad, altında İngilizcesi; yalnız YENİ, okunmamış sayısı ve (son 24 saatte) zaman
+    function tile(ic) {
+      // düğme değil: Chromium düğmeden başlayan sürüklemeyi yarıda kesiyor; klavyeyle Enter / Boşluk açar
+      const t = el('div', 'ic-tile'); t.tabIndex = 0; t.setAttribute('role', 'button'); t.dataset.id = ic.id;
+      t.appendChild(thumb(latestImg(ic)));
+      const nm = el('span', 'ic-tname'); nm.textContent = titleOf(ic);
+      if (!realName(ic.nameTr) && !realName(ic.name)) nm.classList.add('noname');   // adı yok: asset adı sönük
+      t.appendChild(nm);
+      const en = enOf(ic);
+      if (en) { const e = el('span', 'ic-ten'); e.textContent = en; t.appendChild(e); }
+      const la = lastAct(ic);
+      if (la && Date.now() - la < 864e5) { const w = el('span', 'ic-twhen'); w.textContent = ago(la); t.appendChild(w); }
+      const ns = newStep(ic), u = unread(ic);
+      if (ns) { const tg = el('span', 'ic-new'); tg.textContent = 'YENİ'; tg.title = 'Yeni: ' + ((STEPS.find(x => x[0] === ns) || [, ns])[1]); t.appendChild(tg); }
+      if (u) { const b = el('span', 'ic-badge'); b.textContent = u > 99 ? '99+' : u; b.title = u + ' yeni'; t.appendChild(b); }
+      if (ns || u) t.classList.add('has-new');
+      // ayrıntılar üzerine gelince
+      t.title = [titleOf(ic) + (en ? ' · ' + en : ''), 'Durum: ' + STEP_LABEL[stepOf(ic)],
+        ic.row && ic.row !== titleOf(ic) ? 'Asset: ' + ic.row : '', groups().length > 1 ? 'Grup: ' + ic.group : '',
+        [ic.files.length ? ic.files.length + ' dosya' : '', ic.chat.length ? ic.chat.length + ' mesaj' : ''].filter(Boolean).join(' · '),
+        la ? 'Son hareket: ' + ago(la) : '', 'Sürükleyip başka bir duruma bırakabilirsin'].filter(Boolean).join('\n');
+      t.onclick = () => openIcon(ic.id);
+      t.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openIcon(ic.id); } };
+      t.setAttribute('aria-label', titleOf(ic) + (en ? ', ' + en : '') + ', ' + STEP_LABEL[stepOf(ic)] + (ns || u ? ', yeni' : ''));
+      t.draggable = true;
+      t.ondragstart = e => {
+        e.dataTransfer.setData(DRAG_MIME, ic.id); e.dataTransfer.effectAllowed = 'move';
+        // görünümü sürükleme başladıktan sonra değiştir (aynı anda değişince sürükleme iptal olabiliyor)
+        setTimeout(() => {
+          t.classList.add('dragging'); host.classList.add('ic-dragging');
+          host.querySelectorAll('.ic-dz').forEach(z => z.classList.toggle('cur', z.dataset.st === stepOf(ic)));
+        }, 0);
+      };
+      t.ondragend = () => { t.classList.remove('dragging'); host.classList.remove('ic-dragging'); host.querySelectorAll('.drop').forEach(x => x.classList.remove('drop')); };
+      return t;
+    }
+    // kutucuğu bir durum bölümüne bırak: ikonun durumu o olur
+    const DRAG_MIME = 'application/x-sidenote-icon';
+    const isIconDrag = e => [...(e.dataTransfer && e.dataTransfer.types || [])].includes(DRAG_MIME);
+    function statusDrop(sec, k) {
+      sec.addEventListener('dragover', e => {
+        if (!isIconDrag(e)) return;
+        e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move';
+        if (!sec.classList.contains('drop')) { host.querySelectorAll('.ic-ssec.drop, .ic-dz.drop').forEach(x => x.classList.remove('drop')); sec.classList.add('drop'); }
+      });
+      sec.addEventListener('dragleave', e => { if (!sec.contains(e.relatedTarget)) sec.classList.remove('drop'); });
+      sec.addEventListener('drop', e => {
+        if (!isIconDrag(e)) return;
+        e.preventDefault(); e.stopPropagation();
+        sec.classList.remove('drop');
+        const ic = byId(e.dataTransfer.getData(DRAG_MIME));
+        host.classList.remove('ic-dragging');
+        if (ic) setStatus(ic, k);
+      });
+    }
+    // durumu değiştir: hedef adım işaretlenir, sonraki adımlar kalkar (öncekilere dokunulmaz); geri alınabilir
+    function setStatus(ic, k) {
+      if (stepOf(ic) === k) return;
+      const idx = STEPS.findIndex(x => x[0] === k);
+      const patch = {}, before = {}, oldBy = {};
+      STEPS.forEach(([s], i) => {
+        if (i > idx && ic.steps[s]) patch[s] = false;
+        else if (i === idx && !ic.steps[s]) patch[s] = true;
+      });
+      if (!Object.keys(patch).length) return;
+      for (const s of Object.keys(patch)) { before[s] = !!ic.steps[s]; if (ic.stepBy && ic.stepBy[s]) oldBy[s] = ic.stepBy[s]; }
+      api.iconPatch(ic.id, { steps: patch });
+      toast(`“${titleOf(ic)}”: ${STEP_LABEL[k]}`, 'Geri al', () => api.iconPatch(ic.id, { steps: before, stepBy: oldBy }), 7000);
     }
 
     // ---- diğer menüsü ----

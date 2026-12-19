@@ -343,7 +343,8 @@ body.app-mode.bdragging .note .note-actions { opacity: 0 !important; }
 /* ---------- İkonlar: geniş görünüm ---------- */
 body.app-mode .icon-view { padding: 14px 20px 16px; }
 body.app-mode .ic-find { max-width: 380px; }
-body.app-mode .ic-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; gap: 6px; }
+body.app-mode .ic-list.ic-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; gap: 6px; }
+body.app-mode .ic-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
 body.app-mode .ic-events { display: flex; max-width: 760px; }
 body.app-mode .ic-dbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; }
 body.app-mode .ic-steps { grid-column: 1 / -1; }

@@ -392,12 +392,16 @@ class CompanySync extends EventEmitter {
     const ALLOWED = ['group', 'row', 'name', 'nameTr', 'asset', 'desc', 'note', 'sheetState', 'driveLink', 'preview', 'shot', 'refs', 'ord'];
     for (const [k, v] of Object.entries(fields)) {
       if (k === 'steps' && v && typeof v === 'object') {
+        // "Geri al": adımın eski kaydı (kim, ne zaman) aynen döner, yeniden bildirim gitmez
+        const keep = fields.stepBy && typeof fields.stepBy === 'object' ? fields.stepBy : {};
+        const oldRec = r => (r && typeof r === 'object' && Number(r.at) > 0 ? { by: String(r.by || '').slice(0, 80), byUid: String(r.byUid || '').slice(0, 128), at: Number(r.at) } : null);
         for (const s of ICON_STEPS) {
           if (!(s in v)) continue;
           const on = v[s] === true;
           this.setPending(`icons/${id}/steps/${s}`, on ? true : null);
           // içe aktarma gibi toplu işlerde kimse adına bildirim üretme
-          this.setPending(`icons/${id}/stepBy/${s}`, on && !opts.quiet ? { by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null);
+          const old = on ? oldRec(keep[s]) : null;
+          this.setPending(`icons/${id}/stepBy/${s}`, on ? (old || (!opts.quiet ? { by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null)) : null);
         }
         continue;
       }

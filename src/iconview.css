@@ -30,6 +30,7 @@ body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 .ic-chip {
   height: 24px; padding: 0 9px; border: 1px solid var(--card-line); border-radius: 12px; background: transparent;
   color: var(--text2); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  display: inline-flex; align-items: center; gap: 6px;
 }
 .ic-chip:hover { background: var(--hover); }
 .ic-chip.on { background: var(--icons, #8E6FD8); border-color: transparent; color: #fff; }
@@ -40,12 +41,6 @@ body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 
 /* liste */
 .ic-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; margin-right: -8px; padding: 0 8px 6px 0; }
-.ic-row {
-  width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 9px; flex-shrink: 0;
-  background: var(--card); border: 1px solid var(--card-line); border-radius: 11px; color: var(--text);
-  font: inherit; text-align: left; cursor: pointer;
-}
-.ic-row:hover { border-color: var(--icons, #8E6FD8); }
 .ic-thumb {
   width: 44px; height: 44px; flex-shrink: 0; border-radius: 8px; background: var(--seg); overflow: hidden;
   display: grid; place-items: center; position: relative;
@@ -58,20 +53,78 @@ body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 .ic-thumb.blank::after { content: ''; width: 14px; height: 14px; border-radius: 4px; border: 1.5px dashed var(--muted); opacity: .6; }
 .ic-thumb.small { width: 38px; height: 38px; }
 .ic-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
-.ic-name { font-size: 13.5px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ic-name small { font-weight: 500; color: var(--muted); margin-left: 6px; font-size: 11.5px; }
-.ic-sub { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .ic-meta { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ic-pill { flex-shrink: 0; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: var(--seg); color: var(--muted); }
-.ic-pill.s-ref { background: rgba(98, 152, 226, .16); color: #4E86D2; }
-.ic-pill.s-drawn { background: rgba(226, 176, 98, .18); color: var(--accent-text); }
-.ic-pill.s-painted { background: rgba(142, 111, 216, .18); color: #8E6FD8; }
-.ic-pill.s-ingame { background: rgba(84, 170, 110, .18); color: var(--ok); }
-.ic-dots { display: inline-flex; gap: 3px; flex-shrink: 0; }
-.ic-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--seg); box-shadow: inset 0 0 0 1px var(--card-line); }
-.ic-dots i.on { background: var(--ok); box-shadow: none; }
-.ic-right { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex-shrink: 0; }
-.ic-ago { font-size: 11px; color: var(--muted); white-space: nowrap; }
+
+/* durum renkleri: dolu renk (yazı değil işaret renkli) — her temada okunur */
+.st-none { --stc: #8C8C8C; --stt: #fff; }
+.st-ref { --stc: #3E86D8; --stt: #fff; }
+.st-started { --stc: #E0862F; --stt: #fff; }
+.st-drawn { --stc: #D9AE1E; --stt: #3A2C00; }
+.st-painted { --stc: #8466DC; --stt: #fff; }
+.st-ingame { --stc: #3E9E5C; --stt: #fff; }
+.ic-chip[class*=" st-"]::before { content: ''; width: 8px; height: 8px; border-radius: 2px; background: var(--stc); flex-shrink: 0; }
+.ic-chip.on[class*=" st-"] { background: var(--stc); color: var(--stt); }
+.ic-chip.on[class*=" st-"]::before { background: var(--stt); opacity: .7; }
+
+/* liste: durum bölümleri */
+.ic-ssec { flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; padding: 2px 2px 8px; border-radius: 12px; transition: background .12s, box-shadow .12s; }
+.ic-shead {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 8px; flex-shrink: 0;
+  border: 0; border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 13px; font-weight: 700; text-align: left; cursor: pointer;
+}
+.ic-shead:hover { background: var(--hover); }
+.ic-shead.fixed { cursor: default; }
+.ic-shead.fixed:hover { background: transparent; }
+.ic-shead.fixed .ic { display: none; }
+.ic-shead .ic { width: 15px; height: 15px; color: var(--muted); transition: transform .15s; }
+.ic-ssec.folded .ic-shead .ic { transform: rotate(-90deg); }
+.ic-shead .sq { width: 11px; height: 11px; border-radius: 3px; background: var(--stc); flex-shrink: 0; }
+.ic-shead .n { color: var(--muted); font-weight: 600; }
+.ic-shead .nn { font-size: 10.5px; font-weight: 800; padding: 1px 7px; border-radius: 9px; background: var(--danger); color: #fff; }
+.ic-ssec.folded .ic-shead { color: var(--muted); }
+.ic-ssec.drop { background: color-mix(in srgb, var(--stc) 16%, transparent); box-shadow: inset 0 0 0 2px var(--stc); }
+.ic-dragging .ic-ssec.folded .ic-shead { box-shadow: inset 0 0 0 1px var(--card-line); }
+/* sürüklerken üstte bütün durumlar: bırakınca ikon o duruma geçer (sayfa kaymaz) */
+.ic-wrap { position: relative; }
+.ic-dropbar {
+  position: absolute; left: 0; right: 0; top: 0; z-index: 6; display: none; gap: 6px; padding: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
+  background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18);
+}
+.ic-dragging .ic-dropbar { display: grid; }
+.ic-dz {
+  height: 44px; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 0 6px;
+  border: 1.5px dashed var(--stc); border-radius: 10px; color: var(--text); font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden;
+}
+.ic-dz .sq { width: 9px; height: 9px; border-radius: 2px; background: var(--stc); flex-shrink: 0; }
+.ic-dz.drop { background: var(--stc); color: var(--stt); border-style: solid; }
+.ic-dz.drop .sq { background: var(--stt); }
+.ic-dz.cur { opacity: .4; }
+
+/* resim kutucukları */
+.ic-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.ic-tile {
+  position: relative; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 12px 8px 10px;
+  background: var(--card); border: 1px solid var(--card-line); border-radius: 12px; color: var(--text);
+  font: inherit; text-align: center; cursor: pointer;
+}
+.ic-tile:hover { border-color: var(--icons, #8E6FD8); }
+.ic-tile:focus-visible { outline: 2px solid var(--icons, #8E6FD8); outline-offset: 2px; }
+.ic-tile[draggable="true"] { -webkit-user-drag: element; user-select: none; }
+.ic-tile.has-new { border-color: var(--danger); }
+.ic-tile.dragging { opacity: .4; }
+.ic-tile .ic-thumb { width: 64px; height: 64px; border-radius: 10px; margin-bottom: 7px; }
+.ic-tname { max-width: 100%; font-size: 12.5px; font-weight: 700; line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.ic-tname.noname { font-weight: 600; color: var(--muted); }
+.ic-ten { max-width: 100%; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ic-twhen { font-size: 10.5px; font-weight: 600; color: var(--icons, #8E6FD8); margin-top: 2px; }
+.ic-tile .ic-new { position: absolute; top: 6px; left: 6px; }
+.ic-tile .ic-badge { position: absolute; top: 6px; right: 6px; }
+body:not(.app-mode):not(.icons-board) .ic-grid { grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 6px; }
+body:not(.app-mode):not(.icons-board) .ic-tile { padding: 9px 5px 8px; border-radius: 10px; }
+body:not(.app-mode):not(.icons-board) .ic-tile .ic-thumb { width: 48px; height: 48px; margin-bottom: 5px; }
+body:not(.app-mode):not(.icons-board) .ic-tname { font-size: 11.5px; }
+body:not(.app-mode):not(.icons-board) .ic-ten { font-size: 10.5px; }
 .ic-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; }
 
 /* ikon sayfası */
@@ -192,7 +245,8 @@ body.icons-board .ic-top, body.icons-board .ic-dhead {
 }
 body.icons-board .ic-top > *, body.icons-board .ic-dhead > button { -webkit-app-region: no-drag; }
 body.icons-board .ic-find { max-width: 360px; }
-body.icons-board .ic-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; gap: 6px; }
+body.icons-board .ic-list.ic-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); align-content: start; gap: 6px; }
+body.icons-board .ic-grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 10px; }
 body.icons-board .ic-dbody { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; }
 body.icons-board .ic-steps { grid-column: 1 / -1; }
 body.icons-board .ic-msgs { max-height: 460px; }
@@ -201,7 +255,6 @@ body.icons-board .ic-sarea { height: 170px; }
 
 /* yeni: başlandı adımı, YENİ etiketi, bildirimler */
 .ic-pill.s-started { background: rgba(214, 120, 160, .16); color: #C4618E; }
-.ic-row.has-new { box-shadow: inset 3px 0 0 var(--danger); }
 .ic-new { flex-shrink: 0; font-size: 10px; font-weight: 800; letter-spacing: .03em; padding: 1px 6px; border-radius: 6px; background: var(--danger); color: #fff; }
 .ic-bell { position: relative; }
 .ic-bell .ic-badge { position: absolute; top: -3px; right: -4px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px; box-shadow: 0 0 0 2px var(--panel); }
