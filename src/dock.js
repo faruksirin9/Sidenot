@@ -886,6 +886,7 @@
     };
     // uygulamada kartın üzerinde yalnızca tamamlandı ve ⋯ durur; öteki hızlı işlemler burada
     if (APP) {
+      if (!isComplete(note)) item('progress', note.col === 'doing' ? 'Yapılıyor’dan çıkar' : 'Yapılıyor olarak işaretle', () => aSetStatus(note, note.col === 'doing' ? 'todo' : 'doing'));
       item('pin', note.pinned ? 'Sabitlemeyi kaldır' : 'Sütunun üstüne sabitle', () => { note.pinned = !note.pinned; save(); refreshNotes(); });
       item('copy', 'Metni kopyala', () => copyText(note.text));
       item('sticky', 'Yapışkan not olarak ekrana al', () => { saveNow(); api.openSticky(note.id, space); if (!window.api) toast('Not ayrı pencerede açılır'); });
@@ -1986,6 +1987,7 @@
   const customTheme = () => ({ ...CT_DEFAULT, ...(settings.customTheme || {}) });
   let themeInline = [], themeSig = '';
   function applyTheme() {
+    applyStatusColors();
     const sig = theme() + JSON.stringify(theme() === 'custom' ? customTheme() : '') + (darkMq && darkMq.matches);
     if (sig === themeSig) return;
     themeSig = sig; themeCardV = null;
@@ -2008,6 +2010,23 @@
     if (panelOpen && view === 'notes' && !editing) refreshNotes();
   }
   if (darkMq && darkMq.addEventListener) darkMq.addEventListener('change', () => { if (theme() === 'system') applyTheme(); });
+  // durum renkleri: seçilmişse body'ye yazılır (yoksa temanın renkleri: gri, vurgu / ekip rengi, yeşil)
+  const ST_KEYS = ['todo', 'doing', 'done'];
+  let stSig = '';
+  function applyStatusColors() {
+    const sc = settings.statusColors || {}, sig = JSON.stringify(sc);
+    if (sig === stSig) return; stSig = sig;
+    for (const k of ST_KEYS) { if (sc[k]) body.style.setProperty('--st-' + k, sc[k]); else body.style.removeProperty('--st-' + k); }
+  }
+  // herhangi bir CSS rengi → #rrggbb (renk seçici için)
+  function toHex(c) {
+    c = String(c || '').trim();
+    if (/^#[0-9a-f]{6}$/i.test(c)) return c.toLowerCase();
+    const t = document.createElement('i'); t.style.color = c; t.style.display = 'none'; body.appendChild(t);
+    const m = getComputedStyle(t).color.match(/[\d.]+/g); t.remove();
+    return m && m.length >= 3 ? '#' + m.slice(0, 3).map(v => Math.round(+v).toString(16).padStart(2, '0')).join('') : '#888888';
+  }
+  const stColor = k => toHex(getComputedStyle(body).getPropertyValue('--st-' + k));
   const fonts = () => ({ ...KenarRender.FONT_DEFAULTS, ...(settings.fonts || {}) });
   const pretty = k => (k || '').replace('Control', 'Ctrl').split('+').join(' + ');
 
@@ -2049,6 +2068,14 @@
         <div class="ct-presets">${presets}</div>
         <p class="hint">Yazı renkleri seçtiğin renklere göre kendiliğinden ayarlanır.</p></section>`;
   }
+  function statusColorsHtml() {
+    const custom = !!(settings.statusColors && Object.keys(settings.statusColors).length);
+    const row = k => { const c = stColor(k); return `<div class="set-row"><span class="st-lbl"><i class="stdot" style="background:${c}"></i>${ST_LABEL[k]}</span><label class="ct-sw" style="background:${c}" title="${ST_LABEL[k]}: değiştirmek için tıkla"><input type="color" data-stc="${k}" value="${c}" aria-label="${ST_LABEL[k]} rengi"></label></div>`; };
+    return `<section class="set-sec"><h2>DURUM RENKLERİ</h2>
+        ${row('todo')}${row('doing')}${row('done')}
+        <p class="hint">Durum panosunda, sütun sayfasındaki bölümlerde ve kartlardaki “Yapılıyor” etiketinde kullanılır. Yalnız bu bilgisayarda.</p>
+        ${custom ? '<button class="btn" data-streset="1">Varsayılan renklere dön</button>' : ''}</section>`;
+  }
   function setLook() {
     const s = settings;
     const ct = customTheme();
@@ -2064,6 +2091,7 @@
     const edge = (k, label, ic) => `<button data-edge="${k}" aria-pressed="${yes(s.mode === k)}">${Icons.svg(ic)}${label}</button>`;
     return `<section class="set-sec"><h2>TEMA</h2><div class="tiles">${tiles}</div></section>
       ${theme() === 'custom' ? customThemeHtml() : ''}
+      ${statusColorsHtml()}
       <section class="set-sec"><h2>NOT YAZISI</h2>
         <div class="set-row"><span>Yazı tipi</span>${fontBtn('panel', 'Not yazı tipi')}</div>
         <div class="set-row"><span>Boyut</span>${stepperHtml('panel')}</div>
@@ -2221,7 +2249,24 @@
     const w = $('setBody').querySelector('.ct-warn'); if (w) w.hidden = KenarRender.themeVars(customTheme()).minContrast >= 4.5;
     clearTimeout(ctSaveT); ctSaveT = setTimeout(() => api.setSetting('customTheme', settings.customTheme), 300);
   });
-  $('setBody').addEventListener('mousedown', e => { if (e.target.closest('input[data-ct]')) busy = true; });
+  $('setBody').addEventListener('mousedown', e => { if (e.target.closest('input[data-ct], input[data-stc]')) busy = true; });
+  let stSaveT;
+  $('setBody').addEventListener('input', e => {
+    const inp = e.target.closest('input[data-stc]'); if (!inp) return;
+    settings.statusColors = { ...(settings.statusColors || {}), [inp.dataset.stc]: inp.value.toUpperCase() };
+    inp.parentElement.style.background = inp.value;
+    const dot = inp.closest('.set-row').querySelector('.stdot'); if (dot) dot.style.background = inp.value;
+    applyStatusColors();
+    clearTimeout(stSaveT); stSaveT = setTimeout(() => api.setSetting('statusColors', settings.statusColors), 300);
+  });
+  $('setBody').addEventListener('change', e => {
+    if (!e.target.closest('input[data-stc]')) return;
+    busy = false; lastInside = Date.now(); clearTimeout(stSaveT); api.setSetting('statusColors', settings.statusColors); renderSettings();
+  });
+  $('setBody').addEventListener('click', e => {
+    if (!e.target.closest('[data-streset]')) return;
+    settings.statusColors = null; applyStatusColors(); api.setSetting('statusColors', null); renderSettings();
+  });
 
   // ---------- şirket / kişisel sayfa ----------
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3584,20 +3629,31 @@
     bRenderTags({ notes: state.tabs.flatMap(t => t.notes) });
     aClipSoon();
   }
-  // ---- sütun sayfası: bir sütunun kartları yan yana, satır satır (genişlik Ayarlar › Sütun genişliği) ----
+  // ---- sütun sayfası: kartlar durumlarına göre üç bölümde (Yapılıyor, Yapılacak, Bitti), her bölümde yan yana ----
+  // Kartı bir bölüme sürükleyince durumu değişir (durum panosundaki gibi). Genişlik: Ayarlar › Sütun genişliği.
+  const ST_LABEL = { todo: 'Yapılacak', doing: 'Yapılıyor', done: 'Bitti' };
   function makeAppPage() {
     const root = document.createElement('section'); root.className = 'apage';
-    const grid = document.createElement('div'); grid.className = 'alist agrid';
+    const mkSec = (st, foldable) => {
+      const sec = document.createElement('div'); sec.className = 'apsec'; sec.dataset.st = st;
+      const head = document.createElement(foldable ? 'button' : 'div');
+      head.className = foldable ? 'afold apshead' : 'apshead';
+      if (foldable) head.type = 'button';
+      head.innerHTML = (foldable ? Icons.svg('chev') : '') + '<i class="stdot"></i><span class="l"></span><span class="n"></span>';
+      head.querySelector('.l').textContent = ST_LABEL[st];
+      const grid = document.createElement('div'); grid.className = 'alist agrid' + (st === 'done' ? ' adone' : st === 'doing' ? ' adoing' : ''); grid.dataset.st = st;
+      sec.append(head, grid);
+      return { st, root: sec, head, n: head.querySelector('.n'), grid };
+    };
+    const doing = mkSec('doing'), todo = mkSec('todo'), done = mkSec('done', true);
+    doing.grid.dataset.empty = 'Üzerinde çalıştığın kartı buraya sürükle';
     const add = document.createElement('button'); add.type = 'button'; add.className = 'agadd';
     add.innerHTML = Icons.svg('plus') + '<span>Kart ekle</span>'; add.title = 'Yeni kart (Ctrl+N)';
     const none = document.createElement('div'); none.className = 'apnone'; none.hidden = true;
-    const fold = document.createElement('button'); fold.type = 'button'; fold.className = 'afold';
-    fold.innerHTML = Icons.svg('chev') + '<span>Bitenler</span><span class="n"></span>';
-    const done = document.createElement('div'); done.className = 'alist agrid adone';
-    root.append(grid, none, fold, done);
-    const pg = { root, grid, add, none, fold, foldN: fold.querySelector('.n'), done, tabId: null };
+    root.append(doing.root, todo.root, none, done.root);
+    const pg = { root, secs: [doing, todo, done], doing, todo, done, add, none, tabId: null };
     add.onclick = () => aAddCard(tabById(pg.tabId));
-    fold.onclick = () => {
+    done.head.onclick = () => {
       if (aFoldOpen.has(pg.tabId)) aFoldOpen.delete(pg.tabId); else aFoldOpen.add(pg.tabId);
       lsSave('sidenote-fold-open', aFoldOpen); refreshNotes();
     };
@@ -3619,31 +3675,33 @@
     aPg.root.setAttribute('aria-label', tab.name);
     const next = new Map(), card = themeCard();
     const searching = aSearching(), showDone = aFoldOpen.has(tab.id) || searching;
-    let shown = 0, doneShown = 0;
-    const act = [], fin = [];
+    const parts = { doing: [], todo: [], done: [] }, cnt = { doing: 0, todo: 0, done: 0 };
     for (const n of aSort(tab)) {
       const el = cardFor(n, tab, false, next, card);
       el.classList.toggle('aopen', aOpenCards.has(n.id));
-      const doneN = isComplete(n), hide = !aMatches(n);
+      const st = colKey(n), hide = !aMatches(n);
       el.classList.toggle('filtered', hide);
-      el.classList.toggle('folded', doneN && !showDone);
-      if (!hide) { if (doneN) doneShown++; else shown++; }
-      (doneN ? fin : act).push(el);
+      el.classList.toggle('folded', st === 'done' && !showDone);
+      if (!hide) cnt[st]++;
+      parts[st].push(el);
     }
     cardCache = next;
     aPg.add.hidden = searching;
-    bPlace(aPg.grid, [...act, aPg.add]);
-    bPlace(aPg.done, fin);
-    aPg.grid.hidden = searching && !shown;
-    aPg.fold.hidden = !doneShown;
-    aPg.fold.classList.toggle('open', showDone);
-    aPg.fold.setAttribute('aria-expanded', yes(showDone));
-    aPg.fold.title = showDone ? 'Biten kartları katla' : 'Biten kartları göster';
-    aPg.foldN.textContent = doneShown;
-    aPg.done.hidden = !doneShown || !showDone;
+    bPlace(aPg.doing.grid, parts.doing);
+    bPlace(aPg.todo.grid, [...parts.todo, aPg.add]);
+    bPlace(aPg.done.grid, parts.done);
+    for (const sc of aPg.secs) sc.n.textContent = cnt[sc.st];
+    // ararken boş bölümler görünmez; Bitti katlıyken yalnız başlığı (karta bırakılabilir)
+    aPg.doing.root.hidden = searching && !cnt.doing;
+    aPg.todo.root.hidden = searching && !cnt.todo;
+    aPg.done.root.hidden = searching && !cnt.done;
+    aPg.done.head.classList.toggle('open', showDone);
+    aPg.done.head.setAttribute('aria-expanded', yes(showDone));
+    aPg.done.head.title = showDone ? 'Biten kartları katla' : 'Biten kartları göster (kartı buraya bırakınca biter)';
+    aPg.done.grid.hidden = !cnt.done || !showDone;
     // arama bu sütunda bir şey bulmadı: öteki sütunlarda varsa oraya geç
     let msg = '';
-    if (searching && !shown && !doneShown) {
+    if (searching && !cnt.doing && !cnt.todo && !cnt.done) {
       const others = state.tabs.filter(t => t !== tab).reduce((m, t) => m + t.notes.filter(bMatches).length, 0);
       msg = '<b>Bu sütunda eşleşen kart yok.</b>' + (others ? `<br><button type="button" class="linkbtn" data-act="all">Öteki sütunlarda ${others} kart var · göster</button>` : '');
     }
@@ -3651,6 +3709,38 @@
     aPg.none.hidden = !msg;
     bRenderTags({ notes: tab.notes });
     aClipSoon();
+  }
+  // kartın durumu (Yapılacak / Yapılıyor / Bitti); geri alınabilir
+  const noteLabel = n => (String(n.text || '').split('\n').map(l => l.replace(/^\s*\[[ xX]?\]\s*/, '').trim()).find(Boolean) || 'Kart').slice(0, 40);
+  function aSetStatus(note, st, opts = {}) {
+    if (lockedBy(note)) { toast(lockedBy(note) + ' bu notu düzenliyor'); refreshNotes(); return false; }
+    const was = colKey(note);
+    if (was === st) return false;
+    const prev = { col: note.col, done: note.done, text: note.text };
+    if (st === 'done') bSetComplete(note, true); else if (was === 'done') bSetComplete(note, false);
+    const cv = COLVAL[st]; if (cv) note.col = cv; else delete note.col;
+    if (opts.order) opts.order();
+    saveNow(); refreshNotes(); renderTabs();
+    toast(`“${noteLabel(note)}”: ${ST_LABEL[st]}`, 'Geri al', () => {
+      note.text = prev.text;
+      if (prev.done) note.done = prev.done; else delete note.done;
+      if (prev.col) note.col = prev.col; else delete note.col;
+      saveNow(); refreshNotes(); renderTabs();
+    }, 7000);
+    return true;
+  }
+  // sayfada bırakılan kart: durumu bölüme göre; sıra sayfadaki gibi (Yapılıyor ve Yapılacak tek sırada, Bitti ardından)
+  function aPageDrop(d, tab) {
+    const ids = g => [...g.children].map(x => x.dataset.id).filter(Boolean);
+    const st = d.secOnly || d.el.parentNode.dataset.st || d.fromSt;
+    let active = [...ids(aPg.doing.grid), ...ids(aPg.todo.grid)], fin = ids(aPg.done.grid);
+    if (d.secOnly) { active = active.filter(id => id !== d.note.id); fin = fin.filter(id => id !== d.note.id); }
+    const order = () => [...active, ...fin].forEach((id, i) => { const m = tab.notes.find(x => x.id === id); if (m && m.pos !== i + 1) m.pos = i + 1; });
+    if (st !== d.fromSt) { aSetStatus(d.note, st, { order: d.secOnly ? null : order }); return; }
+    const now = d.el.parentNode ? ids(d.el.parentNode) : [];
+    if (now.length === d.fromOrder.length && now.every((id, i) => id === d.fromOrder[i])) { refreshNotes(); return; }
+    if (lockedBy(d.note)) { toast(lockedBy(d.note) + ' bu notu düzenliyor'); refreshNotes(); return; }
+    order(); saveNow(); refreshNotes(); renderTabs();
   }
   // uzun kart sütunda kısaltılır (tıklayınca bütünü açılır). Önce hepsi ölçülür, sonra işaretlenir:
   // ölçüm ve değişiklik iç içe olursa her kartta sayfa yeniden hesaplanır.
@@ -3744,7 +3834,8 @@
     body.appendChild(ghost);
     const list = p.el.parentNode;
     bDrag = { ...p, app: true, ghost, dx: p.x - r.left, dy: Math.min(p.y - r.top, 300), raf: 0, v: 0, hv: 0, list: null,
-      fromTab: col.dataset.tab, fromOrder: [...list.children].map(x => x.dataset.id), home: list, side: null, movedAt: 0 };
+      fromTab: col.dataset.tab, fromOrder: [...list.children].map(x => x.dataset.id), home: list, side: null, movedAt: 0,
+      fromSt: colKey(p.note), secOnly: null };
     p.el.classList.add('placeholder');
     body.classList.add('bdragging');
     return true;
@@ -3797,28 +3888,43 @@
     d.v = Math.max(-24, Math.min(24, Math.round(v))); d.hv = Math.max(-28, Math.min(28, Math.round(hv))); d.list = list;
     if ((d.v || d.hv) && !d.raf) d.raf = requestAnimationFrame(aStepScroll);
   }
-  // sayfada: kartın üstüne gelince solundaysa önüne, sağındaysa arkasına geçer (satır satır sıra)
+  // sayfada: imlecin altındaki bölüm (Yapılıyor / Yapılacak / Bitti) kartın yeni durumu olur;
+  // bölümün içinde kartın soluna gelince önüne, sağına gelince arkasına geçer (satır satır sıra)
   function aMoveGrid(d, x, y) {
-    const grid = d.home;
-    if (!grid || !grid.isConnected) return;
+    if (!aPg) return;
+    let sec = null;
+    for (const sc of aPg.secs) {
+      if (sc.root.hidden) continue;
+      const r = sc.root.getBoundingClientRect();
+      if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 6 && y <= r.bottom + 6) { sec = sc; break; }
+    }
+    for (const sc of aPg.secs) sc.root.classList.toggle('over', sc === sec && sc.st !== d.fromSt);
     const now = performance.now();
-    if (now - d.movedAt > 60) {
-      let target = null, after = false, last = null;
-      for (const el of grid.children) {
-        if (!el.classList.contains('note') || el.classList.contains('filtered') || el.classList.contains('folded')) continue;
-        last = el;
-        if (el === d.el) continue;
-        const r = el.getBoundingClientRect();
-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) { target = el; after = x > r.left + r.width / 2; break; }
+    if (sec && sec.grid.hidden) d.secOnly = sec.st;   // katlı Bitti: başlığına bırakılır
+    else {
+      d.secOnly = null;
+      const grid = sec ? sec.grid : d.el.parentNode;
+      if (grid && grid !== d.el.parentNode && now - d.movedAt > 60) {
+        grid.insertBefore(d.el, grid === aPg.todo.grid ? aPg.add : null);
+        d.movedAt = now;
+      } else if (grid && now - d.movedAt > 60) {
+        let target = null, after = false, last = null;
+        for (const el of grid.children) {
+          if (!el.classList.contains('note') || el.classList.contains('filtered') || el.classList.contains('folded')) continue;
+          last = el;
+          if (el === d.el) continue;
+          const r = el.getBoundingClientRect();
+          if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) { target = el; after = x > r.left + r.width / 2; break; }
+        }
+        let ref;
+        if (target) ref = after ? target.nextSibling : target;
+        else if (last && last !== d.el) {
+          // son kartın sağında ya da altında: en sona
+          const r = last.getBoundingClientRect();
+          if (y > r.bottom + 6 || (y >= r.top && x > r.right + 6)) ref = last.nextSibling;
+        }
+        if (ref !== undefined && ref !== d.el && d.el.nextSibling !== ref) { grid.insertBefore(d.el, ref); d.movedAt = now; }
       }
-      let ref;
-      if (target) ref = after ? target.nextSibling : target;
-      else if (last && last !== d.el) {
-        // son kartın sağında ya da altında: en sona
-        const r = last.getBoundingClientRect();
-        if (y > r.bottom + 6 || (y >= r.top && x > r.right + 6)) ref = last.nextSibling;
-      }
-      if (ref !== undefined && ref !== d.el && d.el.nextSibling !== ref) { grid.insertBefore(d.el, ref); d.movedAt = now; }
     }
     // pencerenin üst / alt kenarında kendiliğinden kaydır
     const R = notesEl.getBoundingClientRect(), edge = 50;
@@ -3850,9 +3956,11 @@
       else refreshNotes();
       return;
     }
+    if (aPg) for (const sc of aPg.secs) sc.root.classList.remove('over');
     const colEl = d.el.closest('.acol, .apage');
     const to = colEl && tabById(colEl.dataset.tab), from = tabById(d.fromTab);
     if (cancel || !to || !from || !from.notes.includes(d.note)) { bQueued = false; refreshNotes(); return; }
+    if (colEl.classList.contains('apage') && aPg) { bQueued = false; aPageDrop(d, to); return; }
     const order = [...d.el.parentNode.children].map(x => x.dataset.id).filter(Boolean);
     if (to === from && order.length === d.fromOrder.length && order.every((id, i) => id === d.fromOrder[i])) { bQueued = false; refreshNotes(); return; }
     bQueued = false;

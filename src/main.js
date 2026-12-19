@@ -1795,6 +1795,7 @@ function start() {
       panelPinned: settings.panelPinned !== false,
       theme: normTheme(settings.theme),
       customTheme: settings.customTheme || null,
+      statusColors: settings.statusColors || null,
       gameMode: !!settings.gameMode,
       stayBehind: !!settings.stayBehind,
       appMode: isApp(),
@@ -1834,6 +1835,11 @@ function start() {
       const cur = settings.customTheme || {}, v = value || {}, next = {};
       for (const k of ['bg', 'side', 'card', 'accent']) { const h = HEX(v[k]) || HEX(cur[k]); if (h) next[k] = h; }
       settings.customTheme = next; saveSettings(); pushSettings(); return;
+    } else if (key === 'statusColors') {
+      // durum renkleri (Yapılacak, Yapılıyor, Bitti); boş ya da geçersiz renk: varsayılan
+      const v = value || {}, next = {};
+      for (const k of ['todo', 'doing', 'done']) { const h = HEX(v[k]); if (h) next[k] = h; }
+      settings.statusColors = Object.keys(next).length ? next : null; saveSettings(); pushSettings(); return;
     } else if (key === 'appMode') {
       switchMode(!!value); return;
     } else if (key === 'claudeAccess') {

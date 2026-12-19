@@ -212,11 +212,11 @@ body.space-company .note .pin-label { color: var(--team-text); }
 .note.editing { border-color: var(--accent); }
 body.space-company .note.editing { border-color: var(--team); }
 /* tamamlanan not: seçili not gibi çerçeveli, yeşil */
-.note.complete { border-color: var(--complete); box-shadow: 0 0 0 1px var(--complete), 0 0 14px var(--complete-soft); }
-.note.complete:hover { border-color: var(--complete); }
-.note.complete.editing { box-shadow: 0 0 0 1px var(--complete); }
-.note-actions button.done-btn.on { color: var(--complete); opacity: 1; }
-.note-actions button.done-btn.on:hover { background: var(--complete-soft); color: var(--complete); }
+.note.complete { border-color: var(--st-done); box-shadow: 0 0 0 1px var(--st-done), 0 0 14px color-mix(in srgb, var(--st-done) 28%, transparent); }
+.note.complete:hover { border-color: var(--st-done); }
+.note.complete.editing { box-shadow: 0 0 0 1px var(--st-done); }
+.note-actions button.done-btn.on { color: var(--st-done); opacity: 1; }
+.note-actions button.done-btn.on:hover { background: color-mix(in srgb, var(--st-done) 18%, transparent); color: var(--st-done); }
 /* tamamlanan notta köşedeki yeşil onay hep görünür; diğer düğmeler üzerine gelince */
 .note.complete .note-actions { opacity: 1; }
 .note.complete:not(:hover):not(:focus-within) .note-actions:not(.keep) { background: transparent; border-color: transparent; }
@@ -230,7 +230,10 @@ body.space-company .note.editing { border-color: var(--team); }
 .note-foot { display: flex; align-items: center; gap: 6px; min-height: 28px; }
 .note-meta { flex: 1; min-width: 0; font-size: 12px; line-height: 16px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .note-meta b { color: var(--text); font-weight: 600; }
-.note-meta .doing { color: var(--accent-text); font-weight: 600; }
+/* durum renkleri (Yapılacak / Yapılıyor / Bitti): Ayarlar › Görünüm › Durum renkleri ile değişir (body'ye satır içi yazılır) */
+body { --st-todo: var(--muted); --st-doing: var(--accent); --st-done: var(--complete); }
+body.space-company { --st-doing: var(--team); }
+.note-meta .doing { color: color-mix(in srgb, var(--st-doing) 72%, var(--text)); font-weight: 600; }
 .note-meta .rem { display: inline-flex; align-items: center; gap: 3px; vertical-align: -2px; color: var(--accent-text); }
 body.space-company .note-meta .rem { color: var(--team-text); }
 .note-meta .rem .ic { width: 12px; height: 12px; }
@@ -240,7 +243,6 @@ body.space-company .note-meta .rem { color: var(--team-text); }
 .menu .rem-row { display: flex; gap: 6px; padding: 6px 8px 4px; }
 .menu .rem-row input { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--text); color-scheme: inherit; }
 .menu .rem-row .btn { height: 30px; padding: 0 12px; }
-body.space-company .note-meta .doing { color: var(--team-text); }
 .note-actions {
   display: flex; gap: 2px; padding: 2px; background: var(--toolbar); border: 1px solid var(--card-line); border-radius: 10px;
   opacity: 0; transition: opacity .12s;
@@ -493,6 +495,8 @@ body.panel-open .gate.wait .gate-ic { animation: pulse 1.2s ease-in-out infinite
 .select.fontpick:hover { border-color: var(--muted); }
 .ct-sw { position: relative; width: 54px; height: 30px; border-radius: 9px; box-shadow: inset 0 0 0 1px var(--card-line), 0 0 0 1px var(--line); cursor: pointer; overflow: hidden; }
 .ct-sw input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: 0; padding: 0; }
+.set-row .st-lbl { display: inline-flex; align-items: center; gap: 8px; }
+.set-row .st-lbl .stdot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
 .ct-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .ct-preset { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 5px; border-radius: 10px; border: 1px solid var(--card-line); background: var(--card); color: var(--text); font-size: 11.5px; cursor: pointer; }
 .ct-preset .pv { display: flex; height: 16px; border-radius: 5px; overflow: hidden; }

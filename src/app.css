@@ -254,7 +254,24 @@ body.app-mode .notes[data-mode="grid"]::-webkit-scrollbar { width: 10px; }
 .agadd:hover { border-style: solid; background: var(--hover); color: var(--text); }
 .agadd .ic { width: 15px; height: 15px; }
 .agadd[hidden] { display: none; }
-.apage .afold { align-self: flex-start; margin-top: 0; }
+/* sayfanın durum bölümleri: Yapılıyor, Yapılacak, Bitti (katlı); kartı bölüme sürükle: durumu değişir */
+.apsec { --stc: var(--st-todo); display: flex; flex-direction: column; gap: 8px; padding: 4px; margin: -4px; border-radius: 12px; transition: background .12s, box-shadow .12s; }
+.apsec[data-st=doing] { --stc: var(--st-doing); }
+.apsec[data-st=done] { --stc: var(--st-done); }
+.apsec[hidden] { display: none; }
+.apsec + .apsec, .apnone + .apsec { margin-top: 6px; }
+.apshead { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 6px; font-size: 13px; font-weight: 700; color: var(--text); }
+.apshead .stdot { width: 9px; height: 9px; border-radius: 50%; background: var(--stc); flex-shrink: 0; }
+.apshead .n { font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--seg); padding: 0 7px; border-radius: 999px; line-height: 18px; }
+.apage .afold.apshead { align-self: flex-start; margin: 0; height: 28px; }
+.apsec.over { background: color-mix(in srgb, var(--stc) 12%, transparent); box-shadow: inset 0 0 0 2px var(--stc); }
+/* boş Yapılıyor: kartı buraya sürükle */
+.agrid.adoing:not(:has(> .note:not(.filtered)))::after {
+  content: attr(data-empty); grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; min-height: 52px; padding: 0 12px;
+  border: 1.5px dashed color-mix(in srgb, var(--stc) 55%, var(--line)); border-radius: 11px; color: var(--muted); font-size: 12.5px; text-align: center;
+}
+/* Yapılıyor bölümündeki kartta "Yapılıyor" rozeti gereksiz */
+.apsec[data-st=doing] .bdg.doing { display: none; }
 .apnone { padding: 18px 12px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; border: 1px dashed var(--line); border-radius: 11px; }
 .apnone[hidden] { display: none; }
 .apnone b { color: var(--text); }
@@ -316,7 +333,7 @@ body.app-mode .alist .note-meta:empty { display: none; }
 .bdg.due.late { background: var(--danger-soft); color: var(--danger); }
 .bdg.due.soon { background: var(--accent-soft); color: var(--accent-text); }
 .bdg.rem .ic { color: var(--accent-text); }
-.bdg.doing { background: var(--accent-soft); color: var(--accent-text); }
+.bdg.doing { background: color-mix(in srgb, var(--st-doing) 22%, transparent); color: color-mix(in srgb, var(--st-doing) 72%, var(--text)); }
 .bdg.ok { background: transparent; padding: 0; color: var(--complete); }
 .bdg.prog i { width: 28px; height: 4px; border-radius: 2px; background: var(--card-line); overflow: hidden; display: inline-block; }
 .bdg.prog i b { display: block; height: 100%; background: var(--complete); }

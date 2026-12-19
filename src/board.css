@@ -73,14 +73,13 @@ body.board-mode .notes {
 }
 body.board-mode .notes > .empty { grid-column: 1 / -1; align-self: center; }
 .bcol { min-height: 0; display: flex; flex-direction: column; background: var(--side); border: 1px solid var(--line); border-radius: 14px; transition: border-color .12s; }
-.bcol.over { border-color: var(--accent); }
-body.space-company .bcol.over { border-color: var(--team); }
-.bcol[data-col=done].over { border-color: var(--complete); }
+.bcol.over { border-color: var(--st-todo); }
+.bcol[data-col=doing].over { border-color: var(--st-doing); }
+.bcol[data-col=done].over { border-color: var(--st-done); }
 .bcol-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; font-weight: 700; font-size: 13px; }
-.bcol-head .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
-.bcol[data-col=doing] .bcol-head .mark { background: var(--accent); }
-body.space-company .bcol[data-col=doing] .bcol-head .mark { background: var(--team); }
-.bcol[data-col=done] .bcol-head .mark { background: var(--complete); }
+.bcol-head .mark { width: 8px; height: 8px; border-radius: 50%; background: var(--st-todo); flex-shrink: 0; }
+.bcol[data-col=doing] .bcol-head .mark { background: var(--st-doing); }
+.bcol[data-col=done] .bcol-head .mark { background: var(--st-done); }
 .bcol-head .n { font-weight: 600; font-size: 11.5px; color: var(--muted); background: var(--seg); padding: 0 7px; border-radius: 999px; line-height: 18px; }
 .blist { flex: 1; min-height: 48px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 2px 10px 10px; }
 .blist::-webkit-scrollbar { width: 8px; }
