@@ -88,6 +88,18 @@
         ic.files.push({ id: nid(), name, v, size: bytes.byteLength || bytes.length || 0, type: type || '', img, by: me().name, byUid: me().uid, at: Date.now() });
         ic.t = Date.now(); setTimeout(emit); return { ok: true, v };
       },
+      iconFileDelete: async (id, fid) => {
+        const ic = find(id), f = ic && ic.files.find(x => x.id === fid);
+        if (!f) return { error: 'Dosya bulunamadı' };
+        ic.files = ic.files.filter(x => x.id !== fid); (st.fileTrash = st.fileTrash || {})[fid] = { id, f };
+        setTimeout(emit); return { ok: true, v: f.v, name: f.name };
+      },
+      iconFileRestore: async (id, fid) => {
+        const en = st.fileTrash && st.fileTrash[fid], ic = find(id);
+        if (!en || en.id !== id || !ic) return { error: 'Artık geri alınamıyor' };
+        delete st.fileTrash[fid]; ic.files.push(en.f); ic.files.sort((a, b) => a.at - b.at);
+        setTimeout(emit); return { ok: true };
+      },
       iconPickUpload: async () => { window.__pickedUpload = true; return null; },
       iconOpenFile: async (id, fid) => { window.__openedFile = fid; return { ok: true }; },
       iconFolder: async () => ({ folder: st.folder }),
@@ -489,12 +501,17 @@
       scroll.appendChild(cols);
       const put = (col, sec, order) => { sec.box.style.order = order; col.appendChild(sec.box); };
 
-      // görseller: iki büyük kutu, altında boy tutamağı, sonra referanslar
+      // görseller: mevcut ikon, oyundan görüntü ve eklenen her görsel (referans) aynı büyük kutularda;
+      // altlarında boy tutamağı. Yeni görsel: başlıktaki düğme, panele sürükle-bırak ya da Ctrl+V.
       const imgs = section('Görseller', 'image');
       imgs.body.classList.add('ic-imgs');
+      const kbd = el('span', 'ic-kbd'); kbd.textContent = 'Ctrl+V'; kbd.title = 'Panodaki resmi yeni görsel olarak yapıştırır';
+      const addImg = btn('btn ic-up ic-addimg', 'Görsel ekle', 'plus', 'Görsel ekle (Ctrl+V ile panodan da yapıştırabilirsin)');
+      addImg.onclick = () => chooseFiles(fs => addRefs(ic.id, fs), true);
+      imgs.head.append(kbd, addImg);
       const imgRow = el('div', 'ic-imgrow'); imgRow.dataset.part = 'imgs';
-      const refBox = el('div', 'ic-refbox'); refBox.dataset.part = 'refs';
-      imgs.body.append(imgRow, imgGrip(imgs.body), refBox);
+      imgs.body.append(imgRow, imgGrip(imgs.body));
+      imgDrop(imgs.box, ic.id);
       applyImgH(imgs.body);
       put(colL, imgs, 1);
 
@@ -590,14 +607,20 @@
       box.addEventListener('drop', e => { box.classList.remove('over'); const fs = [...(e.dataTransfer.files || [])]; if (!fs.length) return; e.preventDefault(); e.stopPropagation(); onFiles(fs); });
     }
     async function uploadFiles(id, fs) {
-      let ok = 0;
+      let ok = 0, lastV = 0;
       for (const f of fs) {
         if (f.size > FILE_MAX) { toast(`${f.name} çok büyük (en fazla 10 MB). Büyük dosyayı Drive’a koyup linkini “Drive linki” alanına yapıştır.`, null, null, 7000); continue; }
         toast(`${f.name} yükleniyor…`, null, null, 60000);
         const r = await api.iconUpload(id, new Uint8Array(await f.arrayBuffer()), f.name, f.type || '');
-        if (!r || r.error) toast((r && r.error) || 'Dosya yüklenemedi', null, null, 6000); else ok++;
+        if (!r || r.error) toast((r && r.error) || 'Dosya yüklenemedi', null, null, 6000); else { ok++; lastV = r.v || lastV; }
       }
-      if (ok) toast(ok > 1 ? ok + ' dosya yüklendi' : 'Dosya yüklendi (v' + ((byId(id) || { files: [] }).files.length || 1) + ')');
+      if (ok) toast(ok > 1 ? ok + ' dosya yüklendi' : 'Dosya yüklendi' + (lastV ? ' (v' + lastV + ')' : ''));
+    }
+    // yanlış yüklenen sürümü sil (ekipten herkes); "Geri al" ile aynı sürüm geri gelir
+    async function deleteFile(id, f) {
+      const r = await api.iconFileDelete(id, f.id);
+      if (!r || r.error) { toast((r && r.error) || 'Dosya silinemedi'); return; }
+      toast(`v${f.v} · ${f.name} silindi`, 'Geri al', async () => { const x = await api.iconFileRestore(id, f.id); if (x && x.error) toast(x.error); }, 8000);
     }
     function renderPend() {
       const p = host.querySelector('[data-part="pend"]'); if (!p) return;
@@ -650,8 +673,8 @@
       const rv = wrap.querySelector('[data-part="rev"]'); if (rv) fillRev(rv, ic);
       // görseller
       const imgs = wrap.querySelector('[data-part="imgs"]');
-      imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'));
-      wrap.querySelector('[data-part="refs"]').replaceChildren(refsSlot(ic));
+      imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'), ...ic.refs.map((n, i) => refTile(ic, n, i)));
+      revealNewImg(imgs);
       // dosyalar
       const files = wrap.querySelector('[data-part="files"]');
       const fl = ic.files.slice().reverse();
@@ -666,7 +689,9 @@
         const o = btn('btn', 'Aç', null, 'Dosyayı aç');
         o.onclick = async () => { const res = await api.iconOpenFile(ic.id, f.id); if (res && res.error) toast(res.error); };
         if (f.img) { mid.style.cursor = 'zoom-in'; mid.onclick = () => ctx.api.openRef(imgSrc(f.img)); r.querySelector('.ic-thumb').onclick = mid.onclick; }
-        r.append(mid, o);
+        const d = btn('icon-btn ic-fdel', '', 'trash', `v${f.v} sürümünü sil (yanlış yüklendiyse)`);
+        d.onclick = () => deleteFile(ic.id, f);
+        r.append(mid, o, d);
         return r;
       });
       const hint = el('div', 'ic-hint ic-drophint');
@@ -718,22 +743,124 @@
       const box = el('div', 'ic-slot');
       const lab = el('span', 'ic-lab'); lab.textContent = label;
       const area = el('div', 'ic-sarea' + (ic[key] ? '' : ' empty'));
+      area.dataset.key = key;   // panele bırakılan dosya bu kutunun üstündeyse buraya gelir
       if (ic[key]) {
         const im = document.createElement('img'); im.alt = label; im.dataset.name = ic[key]; im.src = thumbSrc(ic[key]);
         im.onclick = () => ctx.api.openRef(imgSrc(ic[key]));
-        const x = btn('ic-x', '', 'x', 'Resmi kaldır'); x.onclick = e => { e.stopPropagation(); api.iconPatch(ic.id, { [key]: '' }); };
+        const x = btn('ic-x', '', 'x', 'Resmi kaldır');
+        x.onclick = e => {
+          e.stopPropagation();
+          const old = ic[key];
+          api.iconPatch(ic.id, { [key]: '' });
+          toast(label + ' kaldırıldı', 'Geri al', () => api.iconPatch(ic.id, { [key]: old }));
+        };
         area.append(im, x);
       } else {
         area.innerHTML = Icons.svg('image') + '<span>Resim ekle<br><small>tıkla, sürükle ya da yapıştır</small></span>';
         area.tabIndex = 0;
       }
-      const pick = async fs => { const f = fs.find(isImgFile); if (!f) { toast('Resim dosyası değil'); return; } const n = await readImageFile(f); if (n) api.iconPatch(ic.id, { [key]: n }); };
-      if (!ic[key]) area.onclick = () => chooseFiles(pick);
-      area.addEventListener('paste', e => { const fs = clipImageFiles(e); if (fs.length) { e.preventDefault(); pick(fs); } });
-      dropZone(area, pick);
+      if (!ic[key]) area.onclick = () => chooseFiles(fs => setSlot(ic.id, key, label, fs));
+      area.addEventListener('paste', e => { const fs = clipImageFiles(e); if (fs.length) { e.preventDefault(); setSlot(ic.id, key, label, fs); } });
       box.append(lab, area);
       return box;
     }
+    // mevcut ikon / oyundan görüntü kutusuna resim koy (doluysa değiştir, geri alınabilir)
+    async function setSlot(id, key, label, fs) {
+      const f = fs.find(isImgFile); if (!f) { toast('Resim dosyası değil'); return; }
+      const n = await readImageFile(f); if (!n) return;
+      const old = (byId(id) || {})[key] || '';
+      api.iconPatch(id, { [key]: n });
+      if (old) toast(label + ' değişti', 'Geri al', () => api.iconPatch(id, { [key]: old }));
+    }
+    // eklenen görseller (veride "refs"): mevcut ikonla aynı büyük kutularda
+    const REFS_MAX = 40;
+    let revealName = null;   // yeni eklenen görsel: görünür yere kaydırılıp kısa süre vurgulanır
+    function refTile(ic, n, i) {
+      const box = el('div', 'ic-slot');
+      const lab = el('span', 'ic-lab'); lab.textContent = 'Referans ' + (i + 1);
+      const area = el('div', 'ic-sarea');
+      const im = document.createElement('img'); im.alt = lab.textContent; im.dataset.name = n; im.src = thumbSrc(n);
+      im.onclick = () => ctx.api.openRef(imgSrc(n));
+      const x = btn('ic-x', '', 'x', 'Görseli kaldır'); x.onclick = e => { e.stopPropagation(); removeRef(ic.id, n); };
+      area.append(im, x);
+      box.append(lab, area);
+      return box;
+    }
+    async function addRefs(id, fs) {
+      const cur = (byId(id) || { refs: [] }).refs;
+      const room = REFS_MAX - cur.length;
+      if (room <= 0) { toast(`En fazla ${REFS_MAX} görsel eklenebilir`); return; }
+      const imgsIn = fs.filter(isImgFile);
+      if (!imgsIn.length) { toast('Resim dosyası değil'); return; }
+      const names = [];
+      for (const f of imgsIn.slice(0, room)) { const n = await readImageFile(f); if (n && !names.includes(n)) names.push(n); }
+      if (!names.length) return;
+      const now = (byId(id) || { refs: [] }).refs;
+      const add = names.filter(n => !now.includes(n));
+      if (!add.length) { toast('Bu görsel zaten var'); return; }
+      revealName = add[0];
+      api.iconPatch(id, { refs: [...now, ...add] });
+      toast(add.length > 1 ? add.length + ' görsel eklendi' : 'Görsel eklendi', 'Geri al',
+        () => api.iconPatch(id, { refs: (byId(id) || { refs: [] }).refs.filter(r => !add.includes(r)) }));
+    }
+    function removeRef(id, n) {
+      const cur = (byId(id) || { refs: [] }).refs, at = cur.indexOf(n);
+      if (at < 0) return;
+      api.iconPatch(id, { refs: cur.filter(r => r !== n) });
+      toast('Görsel kaldırıldı', 'Geri al', () => {
+        const now = (byId(id) || { refs: [] }).refs.filter(r => r !== n);
+        now.splice(Math.min(at, now.length), 0, n);
+        api.iconPatch(id, { refs: now });
+      });
+    }
+    function revealNewImg(row) {
+      if (!revealName) return;
+      const im = [...row.querySelectorAll('img[data-name]')].find(x => x.dataset.name === revealName);
+      if (!im) return;
+      revealName = null;
+      const slot = im.closest('.ic-slot');
+      slot.classList.add('ic-fresh');
+      requestAnimationFrame(() => { try { slot.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {} });
+      setTimeout(() => slot.classList.remove('ic-fresh'), 1600);
+    }
+    // Görseller paneline dosya bırakma: mevcut ikon / oyundan görüntü kutusunun üstüne bırakılırsa oraya, başka yere bırakılırsa yeni görsel
+    function imgDrop(box, id) {
+      let over = null;
+      const target = e => (e.target.closest && e.target.closest('.ic-sarea[data-key]')) || box;
+      const mark = t => { if (over === t) return; if (over) over.classList.remove('over'); over = t; if (t) t.classList.add('over'); };
+      box.classList.add('ic-imgdrop');
+      box.addEventListener('dragover', e => { if (![...(e.dataTransfer.types || [])].includes('Files')) return; e.preventDefault(); mark(target(e)); });
+      box.addEventListener('dragleave', e => { if (!box.contains(e.relatedTarget)) mark(null); });
+      box.addEventListener('drop', e => {
+        const t = target(e); mark(null);
+        const fs = [...(e.dataTransfer.files || [])]; if (!fs.length) return;
+        e.preventDefault(); e.stopPropagation();
+        if (t !== box) setSlot(id, t.dataset.key, t.dataset.key === 'preview' ? 'Mevcut ikon' : 'Oyundan görüntü', fs);
+        else addRefs(id, fs);
+      });
+    }
+    // Ctrl+V: ikon sayfası açıkken panodaki resim yeni görsel olur.
+    // Yazışma kutusundaysa mesaja eklenir (orada yakalanır); boş "Mevcut ikon / Oyundan görüntü" kutusunun üstündeyken o kutuya;
+    // bir yazı alanındayken panoda yazı da varsa normal yapıştırma olur.
+    document.addEventListener('paste', e => {
+      if (e.defaultPrevented || !ctx.isActive()) return;
+      const wrap = host.querySelector('.ic-detail');
+      if (!wrap || !wrap.getClientRects().length) return;
+      const ic = byId(wrap.dataset.id); if (!ic) return;
+      const t = e.target && e.target.nodeType === 1 ? e.target : null;
+      const editable = t && t.closest('input, textarea, [contenteditable]:not([contenteditable="false"])');
+      const fs = clipImageFiles(e);
+      if (editable) {
+        if (!fs.length) return;
+        const txt = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        if (txt && txt.trim()) return;
+      }
+      if (!fs.length) { toast('Panoda resim yok'); return; }
+      e.preventDefault();
+      const slot = wrap.querySelector('.ic-sarea.empty[data-key]:hover');
+      if (slot) setSlot(ic.id, slot.dataset.key, slot.dataset.key === 'preview' ? 'Mevcut ikon' : 'Oyundan görüntü', fs);
+      else addRefs(ic.id, fs);
+    });
     // görsel kutularının boyu: alttaki tutamakla sürüklenir; bu bilgisayarda, görünüm başına (uygulama / pano / kenar) saklanır
     const IMGH_KEY = 'sidenote-ic-imgh';
     const imgMode = () => (document.body.classList.contains('app-mode') ? 'app' : document.body.classList.contains('icons-board') ? 'board' : 'rail');
@@ -747,14 +874,16 @@
       g.title = 'Sürükle: görselleri büyüt / küçült · Çift tık: varsayılan boy';
       const cur = () => { const a = box.querySelector('.ic-sarea'); return a ? a.getBoundingClientRect().height : 0; };
       const set = v => { v = Math.round(Math.max(90, Math.min(Math.max(160, window.innerHeight - 140), v))); applyImgH(box, v); return v; };
+      // kaç satır kutu var: tutamak satır sayısı kadar hızlı ilerlediği için sürükleme satıra bölünür
+      const rows = () => new Set([...box.querySelectorAll('.ic-sarea')].map(a => Math.round(a.getBoundingClientRect().top))).size || 1;
       g.addEventListener('pointerdown', e => {
         if (e.button !== 0) return;
-        const y0 = e.clientY, h0 = cur(); if (!h0) return;
+        const y0 = e.clientY, h0 = cur(), n = rows(); if (!h0) return;
         e.preventDefault();
         let h = h0;
         try { g.setPointerCapture(e.pointerId); } catch {}
         g.classList.add('drag'); document.body.classList.add('ic-resizing');
-        const move = ev => { h = set(h0 + ev.clientY - y0); };
+        const move = ev => { h = set(h0 + (ev.clientY - y0) / n); };
         const up = () => {
           g.removeEventListener('pointermove', move); g.removeEventListener('pointerup', up); g.removeEventListener('pointercancel', up);
           g.classList.remove('drag'); document.body.classList.remove('ic-resizing');
@@ -769,25 +898,6 @@
         const h = cur(); if (h) saveImgH(set(h + (e.key === 'ArrowDown' ? 20 : -20)));
       });
       return g;
-    }
-    function refsSlot(ic) {
-      const box = el('div', 'ic-slot refs');
-      const lab = el('span', 'ic-lab'); lab.textContent = 'Referans görseller';
-      const area = el('div', 'ic-refs');
-      for (const n of ic.refs) {
-        const t = thumb(n); t.onclick = () => ctx.api.openRef(imgSrc(n));
-        const x = btn('ic-x', '', 'x', 'Kaldır'); x.onclick = e => { e.stopPropagation(); api.iconPatch(ic.id, { refs: ic.refs.filter(r => r !== n) }); };
-        t.appendChild(x); area.appendChild(t);
-      }
-      const add = btn('ic-thumb ic-add', '', 'plus', 'Referans ekle');
-      const addFiles = async fs => { const names = []; for (const f of fs.filter(isImgFile)) { const n = await readImageFile(f); if (n) names.push(n); } if (names.length) api.iconPatch(ic.id, { refs: [...((byId(ic.id) || ic).refs), ...names] }); };
-      add.onclick = () => chooseFiles(addFiles, true);
-      area.appendChild(add);
-      area.tabIndex = -1;
-      area.addEventListener('paste', e => { const fs = clipImageFiles(e); if (fs.length) { e.preventDefault(); addFiles(fs); } });
-      dropZone(area, addFiles);
-      box.append(lab, area);
-      return box;
     }
     function chooseFiles(cb, multiple) {
       const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = !!multiple;

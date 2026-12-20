@@ -922,7 +922,72 @@ function start() {
     finally { iconExportBusy = false; }
     if (n) toDock('icons:folder', { folder: dir, saved: n });
   }
-  setInterval(exportIcons, 5 * 60e3);   // ayrıca düzenli aralıklarla
+  setInterval(() => { exportIcons(); purgeIconFiles(); }, 5 * 60e3);   // ayrıca düzenli aralıklarla
+  // ---------- final dosya silme ----------
+  // Kaydı herkesten hemen kalkar; baytlar "Geri al" süresi geçince ekip deposundan silinir.
+  // Bekleyen silmeler ayarlarda durur: uygulama bu arada kapansa da sonraki açılışta tamamlanır.
+  const ICON_PURGE_MS = Number(process.env.KN_ICON_PURGE_MS) || 20000;
+  let iconPurgeT = null, iconPurgeBusy = false;
+  function purgeIconFilesSoon(ms = ICON_PURGE_MS + 500) { clearTimeout(iconPurgeT); iconPurgeT = setTimeout(purgeIconFiles, ms); }
+  async function purgeIconFiles() {
+    const trash = settings.iconFileTrash;
+    if (iconPurgeBusy || !trash || typeof trash !== 'object' || !Object.keys(trash).length || !company.canImages()) return;
+    iconPurgeBusy = true;
+    let changed = false, left = false;
+    try {
+      const live = new Set(company.iconsState().flatMap(ic => ic.files.map(f => f.id)));
+      for (const [fid, en] of Object.entries(trash)) {
+        if (!en || typeof en !== 'object' || live.has(fid)) { delete trash[fid]; changed = true; continue; }   // bozuk ya da geri alınmış
+        if (Date.now() - (Number(en.at) || 0) < ICON_PURGE_MS) { left = true; continue; }
+        if (await company.deleteFile(fid)) { delete trash[fid]; changed = true; }
+        else left = true;   // bağlantı yok: sonra yine dene
+      }
+    } catch (e) { console.error('İkon dosyası silinemedi:', e); left = true; }
+    finally { iconPurgeBusy = false; }
+    if (changed) saveSettings();
+    if (left) purgeIconFilesSoon(Math.min(ICON_PURGE_MS, 60e3));
+  }
+  // Silinen sürümün yerel kopyası ve kayıt klasöründeki kopyası (her bilgisayarda): klasördeki dosya değişmediyse
+  // Geri Dönüşüm Kutusu'na gider (Google Drive klasörüyse Drive çöpüne de düşer). Yalnız ikonu duran ama dosya kaydı
+  // kalkan sürümler sayılır; ekip değişince ya da veri gelmediyse hiçbir dosyaya dokunulmaz.
+  const ICON_GONE_MS = Number(process.env.KN_ICON_GONE_MS) || 60000;
+  let fileSeen = null, goneT = null;
+  const fileGone = new Map();
+  function trackIconFiles(list) {
+    const now = new Map(), icons = new Set();
+    for (const ic of list) { icons.add(ic.id); for (const f of ic.files) now.set(f.id, { icon: ic.id, size: f.size, name: f.name }); }
+    if (fileSeen) for (const [fid, o] of fileSeen) if (!now.has(fid) && icons.has(o.icon) && !fileGone.has(fid)) fileGone.set(fid, { ...o, at: Date.now() });
+    for (const fid of [...fileGone.keys()]) if (now.has(fid)) fileGone.delete(fid);   // geri alındı
+    fileSeen = now;
+    if (fileGone.size && !goneT) goneT = setTimeout(sweepGoneFiles, ICON_GONE_MS + 200);
+  }
+  function sweepGoneFiles() {
+    goneT = null;
+    const done = settings.iconExported && typeof settings.iconExported === 'object' ? settings.iconExported : {};
+    const dir = settings.iconFolder;
+    let changed = false, left = false;
+    for (const [fid, o] of [...fileGone]) {
+      if (Date.now() - o.at < ICON_GONE_MS) { left = true; continue; }
+      fileGone.delete(fid);
+      const local = localIconFile(fid, o.name);
+      let mine = null; try { mine = fs.readFileSync(local); } catch {}
+      try { fs.unlinkSync(local); } catch {}
+      const rel = done[fid];
+      if (rel === undefined) continue;
+      delete done[fid]; changed = true;
+      if (!dir || typeof rel !== 'string' || Object.values(done).includes(rel)) continue;   // aynı adı yeni sürüm aldıysa dokunma
+      const root = path.resolve(dir), p = path.resolve(root, rel);
+      if (!p.startsWith(root + path.sep)) continue;
+      try {
+        const stt = fs.statSync(p);
+        if (!stt.isFile() || stt.size !== o.size) continue;   // elle değiştirilmiş: dokunma
+        if (mine && !fs.readFileSync(p).equals(mine)) continue;
+        shell.trashItem(p).catch(() => {});
+      } catch {}
+    }
+    if (changed) saveSettings();
+    if (left) goneT = setTimeout(sweepGoneFiles, ICON_GONE_MS);
+  }
   // başkasından gelen yeni mesaj / dosya: Windows bildirimi
   function iconActivity(list) {
     const me = company.auth && company.auth.uid;
@@ -963,6 +1028,22 @@ function start() {
       try { out.push(await uploadIconFile(id, fs.readFileSync(f), path.basename(f), '')); } catch { out.push({ error: 'Dosya okunamadı: ' + path.basename(f) }); }
     }
     return out;
+  });
+  ipcMain.handle('icons:fileDelete', (e, id, fid) => {
+    const f = company.iconFileDelete(id, fid);
+    if (!f) return { error: 'Dosya bulunamadı' };
+    const trash = settings.iconFileTrash && typeof settings.iconFileTrash === 'object' ? settings.iconFileTrash : (settings.iconFileTrash = {});
+    trash[fid] = { icon: id, at: Date.now(), meta: f };
+    saveSettings();
+    purgeIconFilesSoon();
+    return { ok: true, v: f.v, name: f.name };
+  });
+  ipcMain.handle('icons:fileRestore', (e, id, fid) => {
+    const trash = settings.iconFileTrash || {}, en = trash[fid];
+    if (!en || en.icon !== id || !en.meta) return { error: 'Artık geri alınamıyor' };
+    if (!company.iconFileRestore(id, en.meta)) return { error: 'Geri alınamadı (ikon silinmiş olabilir)' };
+    delete trash[fid]; saveSettings();
+    return { ok: true };
   });
   ipcMain.handle('icons:openFile', async (e, id, fid) => {
     const ic = company.iconsState().find(x => x.id === id), f = ic && ic.files.find(x => x.id === fid);
@@ -1358,7 +1439,10 @@ function start() {
   });
   company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); });
   company.on('inbox', m => handleInbox(m));
-  company.on('icons', list => { toDock('icons:data', list); fetchTeamImageNames(iconImageNames(list)); iconActivity(list); exportIconsSoon(); });
+  company.on('icons', list => {
+    toDock('icons:data', list); fetchTeamImageNames(iconImageNames(list)); iconActivity(list); exportIconsSoon(); trackIconFiles(list);
+    if (settings.iconFileTrash && Object.keys(settings.iconFileTrash).length && !iconPurgeT) purgeIconFilesSoon(3000);   // önceki açılıştan kalan silmeler
+  });
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
 

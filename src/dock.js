@@ -1740,7 +1740,7 @@
 
   // Ctrl+V: panodaki resmi düzenlenen nota, yoksa yeni nota ekle
   document.addEventListener('paste', e => {
-    if (!panelOpen || searching) return;
+    if (!panelOpen || searching || isIcons()) return;   // ikon sayfası kendi yapıştırmasını yapar (iconview.js)
     const files = [...((e.clipboardData && e.clipboardData.items) || [])]
       .filter(i => i.kind === 'file' && /^image\//.test(i.type)).map(i => i.getAsFile()).filter(Boolean);
     if (!files.length) return;

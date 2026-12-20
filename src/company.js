@@ -449,6 +449,28 @@ class CompanySync extends EventEmitter {
     this.afterLocal();
     return true;
   }
+  // Yanlış yüklenen final dosya: kaydı herkesten hemen kalkar (baytları main, "Geri al" süresi geçince siler).
+  // Ekipte herkes silebilir; silmek ikonun "son hareket"ini değiştirmez. Geri almak için silinen kaydı döndürür.
+  iconFileDelete(id, fid) {
+    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid)) return null;
+    const ic = this.iconsState().find(x => x.id === id), f = ic && ic.files.find(x => x.id === fid);
+    if (!f) return null;
+    this.setPending(`icons/${id}/files/${fid}`, null);
+    this.afterLocal();
+    return f;
+  }
+  // "Geri al": silinen kaydı aynı sürüm, yükleyen ve zamanla geri yazar (yeniden bildirim gitmez)
+  iconFileRestore(id, f) {
+    if (!this.auth || !this.iconSafeId(id) || !f || typeof f !== 'object' || !this.iconSafeId(f.id)) return false;
+    if (!this.iconsState().some(x => x.id === id)) return false;   // ikon bu arada silindiyse geri getirme
+    this.setPending(`icons/${id}/files/${f.id}`, {
+      name: String(f.name || 'dosya').slice(0, 80), v: Number(f.v) || 1, size: Number(f.size) || 0, type: String(f.type || '').slice(0, 100),
+      ...(IMG_NAME.test(f.img || '') ? { img: f.img } : {}),
+      by: String(f.by || '').slice(0, 80), byUid: String(f.byUid || '').slice(0, 128), at: Number(f.at) || Date.now()
+    });
+    this.afterLocal();
+    return true;
+  }
   iconFileMeta(id, fid, meta) {
     if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid)) return false;
     this.setPending(`icons/${id}/files/${fid}`, meta ? { ...meta, by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null);
@@ -493,6 +515,10 @@ class CompanySync extends EventEmitter {
   async getFile(fid) {
     try { const r = await this.fileRest('GET', fid); return r.ok && r.json && typeof r.json.d === 'string' ? Buffer.from(r.json.d, 'base64') : null; }
     catch { return null; }
+  }
+  async deleteFile(fid) {
+    try { const r = await this.fileRest('DELETE', fid); return !!r.ok; }
+    catch { return false; }
   }
 
   // ---------- ekip listesi, gelen kutusu (@bahsetme, ekrana yapışkan not), geçmiş ----------

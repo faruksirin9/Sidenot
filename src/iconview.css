@@ -12,7 +12,7 @@ body.space-icons .side-row .ic { width: 15px; height: 15px; color: var(--icon); 
 body.space-icons .side-row .dot { background: var(--icons, #8E6FD8); }
 
 .ic-wrap, .ic-detail { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
-.icon-view .empty { margin-top: 12px; }
+.icon-view .empty:not(.ic-sarea) { margin-top: 12px; }
 
 /* üst çubuk */
 .ic-top { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -167,7 +167,7 @@ body:not(.app-mode):not(.icons-board) .ic-ten { font-size: 10.5px; }
 .ic-sech > .ic { width: 15px; height: 15px; color: var(--icons, #8E6FD8); }
 .ic-sech .fill { flex: 1; }
 .ic-secb { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.ic-sec.ic-drop.over { border-color: var(--icons, #8E6FD8); box-shadow: 0 0 0 2px rgba(142, 111, 216, .25); }
+.ic-sec.ic-drop.over, .ic-sec.ic-imgdrop.over { border-color: var(--icons, #8E6FD8); box-shadow: 0 0 0 2px rgba(142, 111, 216, .25); }
 .ic-up { height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
 .ic-up .ic { width: 14px; height: 14px; }
 
@@ -201,17 +201,20 @@ body:not(.app-mode):not(.icons-board) .ic-ten { font-size: 10.5px; }
 .ic-imgrs::before { content: ''; width: 38px; height: 4px; border-radius: 2px; background: var(--card-line); transition: background .15s, width .15s; }
 .ic-imgrs:hover::before, .ic-imgrs.drag::before, .ic-imgrs:focus-visible::before { background: var(--icons, #8E6FD8); width: 60px; }
 body.ic-resizing, body.ic-resizing * { cursor: ns-resize !important; user-select: none !important; }
+body.ic-resizing .ic-dbody { overflow-anchor: none; }   /* boy değişirken sayfa kaymasın, tutamak imleci izlesin */
 /* dar görünümde sütun kapları yok sayılır: bölümler sırayla alt alta */
 .ic-dcols, .ic-dcol { display: contents; }
 .ic-sarea.empty { border: 1.5px dashed var(--card-line); background: transparent; color: var(--muted); cursor: pointer; text-align: center; font-size: 12px; gap: 4px; align-content: center; }
 .ic-sarea.empty .ic { width: 20px; height: 20px; justify-self: center; }
 .ic-sarea.empty small { font-size: 10.5px; opacity: .8; }
-.ic-sarea.empty:hover, .ic-sarea.over, .ic-refs.over { border-color: var(--icons, #8E6FD8); color: var(--text); }
-.ic-refs { display: flex; flex-wrap: wrap; gap: 6px; border-radius: 9px; border: 1.5px dashed transparent; outline: 0; }
-.ic-refs .ic-thumb { width: 58px; height: 58px; cursor: zoom-in; }
-.ic-add { border: 1.5px dashed var(--card-line); background: transparent !important; color: var(--muted); cursor: pointer !important; }
-.ic-add .ic { width: 18px; height: 18px; }
-.ic-add:hover { border-color: var(--icons, #8E6FD8); color: var(--text); }
+.ic-sarea.empty:hover, .ic-sarea.over { border-color: var(--icons, #8E6FD8); color: var(--text); }
+.ic-sarea.over:not(.empty) { box-shadow: inset 0 0 0 2px var(--icons, #8E6FD8); }
+/* yeni eklenen görsel kısa süre parlar */
+.ic-slot.ic-fresh .ic-sarea { animation: icNew 1.4s ease-out; }
+@keyframes icNew { 0%, 35% { box-shadow: inset 0 0 0 2px var(--icons, #8E6FD8); } 100% { box-shadow: inset 0 0 0 2px transparent; } }
+/* Görseller başlığı: Ctrl+V ipucu ve Görsel ekle */
+.ic-kbd { font-size: 10.5px; color: var(--muted); border: 1px solid var(--card-line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; line-height: 1.4; white-space: nowrap; cursor: default; }
+.ic-addimg { flex-shrink: 0; }
 .ic-x {
   position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; border: 0; border-radius: 6px; padding: 0;
   background: rgba(0, 0, 0, .55); color: #fff; display: none; place-items: center; cursor: pointer;
@@ -226,6 +229,8 @@ body.ic-resizing, body.ic-resizing * { cursor: ns-resize !important; user-select
 .ic-fmid small { font-size: 11px; color: var(--muted); }
 .ic-latest { font-size: 9.5px; font-weight: 800; letter-spacing: .05em; padding: 1px 5px; margin-right: 6px; border-radius: 5px; background: var(--icons, #8E6FD8); color: #fff; }
 .ic-file .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.ic-file .ic-fdel { width: 28px; height: 28px; flex-shrink: 0; color: var(--muted); }
+.ic-file .ic-fdel:hover, .ic-file .ic-fdel:focus-visible { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 .ic-msgs { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
 .ic-msg { align-self: flex-start; max-width: 88%; padding: 6px 9px; border-radius: 10px; background: var(--panel); border: 1px solid var(--card-line); }
