@@ -24,16 +24,16 @@ Ekip notları, ekibin ortak kullandığı ücretsiz bir Firebase veritabanında 
 
 > İçinde `databaseURL` satırı yoksa, Realtime Database sayfasındaki `https://…firebasedatabase.app` ya da `https://…firebaseio.com` adresini de kopyala ve kodun altına ekle.
 
-## 4. Sidenote'ta ekibi kur
+## 4. NomadApp'ta ekibi kur
 
-1. Fareyi ekran kenarındaki ince Sidenote rayına getir; panel açılınca sol üstteki **Ekip** düğmesine bas.
+1. Fareyi ekran kenarındaki ince NomadApp rayına getir; panel açılınca sol üstteki **Ekip** düğmesine bas.
 2. Kopyaladığın kodu kutuya yapıştır, adını yaz ve **Bağlan** düğmesine bas.
-3. Sidenote senin için gizli bir **ekip kodu** üretir. Bu kod `SN2:` ile başlar.
+3. NomadApp senin için gizli bir **ekip kodu** üretir. Bu kod `SN2:` ile başlar.
 
 ## 5. Ekip arkadaşlarını ekle
 
 1. **Davet mesajını kopyala** düğmesine bas ve mesajı arkadaşlarına gönder; içinde indirme bağlantısı, kurulum adımları ve ekip kodu var. Bu düğme boş panoda, kurulumdan hemen sonra çıkan bildirimde ve Ayarlar › **Ekip** bölümünde var.
-2. Arkadaşların Sidenote'ta **Ekip** düğmesine basıp kodu yapıştırır, adlarını yazar ve **Bağlan** der. Hepsi bu kadar.
+2. Arkadaşların NomadApp'ta **Ekip** düğmesine basıp kodu yapıştırır, adlarını yazar ve **Bağlan** der. Hepsi bu kadar.
 
 ## Güvenlik: ekip kodu bir anahtardır
 

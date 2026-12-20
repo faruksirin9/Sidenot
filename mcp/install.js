@@ -1,4 +1,4 @@
-// Claude masaüstü uygulamasının ayar dosyasına Sidenote MCP girdisini ekler.
+// Claude masaüstü uygulamasının ayar dosyasına NomadApp MCP girdisini ekler.
 // Mevcut girdilere (ör. Unreal) dokunmaz, önce yedek alır.
 'use strict';
 const fs = require('fs');

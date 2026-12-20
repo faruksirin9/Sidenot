@@ -1,4 +1,4 @@
-// Sidenote — ray ve panel (tasarım: Odak)
+// NomadApp — ray ve panel (tasarım: Odak)
 (() => {
   Icons.hydrate();   // data-icon taşıyan butonlara SVG ikonları yerleştir (satır içi script CSP'ye takılır)
   const COLORS = KenarRender.PALETTE;
@@ -68,7 +68,7 @@
             if (/^SN1:/.test(t || '')) { co.st = { ...co.st, configured: true, keyMode: false, status: 'signedOut', code: 'SN1:onizleme' }; return { ...co.st }; }
             if (!/SN2:|apiKey|firebaseio|firebasedatabase/.test(t || '')) return { error: 'Bu metinde ekip kodu ya da Firebase bilgisi bulunamadı. Arkadaşından aldığın SN2: ile başlayan kodu ya da Firebase’deki firebaseConfig kodunu yapıştır.' };
             if (!n) return { error: 'Adını yaz; notlarda kimin yazdığı böyle görünecek.' };
-            co.st = { ...co.st, configured: true, keyMode: true, code: 'SN2:onizlemeKodu', downloadUrl: 'https://github.com/ornek/Sidenot/releases/latest/download/Sidenote-Setup.exe' };
+            co.st = { ...co.st, configured: true, keyMode: true, code: 'SN2:onizlemeKodu', downloadUrl: 'https://github.com/ornek/Sidenot/releases/latest/download/NomadApp-Setup.exe' };
             const r = login('', n); r.isOwner = false; co.st.isOwner = false; r.created = !/SN2:/.test(t); return r;
           },
           companyJoin: async n => (n ? login('', n) : { error: 'Adını yaz; notlarda görünecek.' }),
@@ -553,14 +553,17 @@
   // ekip arkadaşına gönderilecek hazır mesaj: indirme bağlantısı + 3 adım + ekip kodu
   function inviteText() {
     const link = company.downloadUrl;
+    const apk = link ? link.replace(/[^/]+$/, 'NomadApp.apk') : '';   // aynı sürümdeki Android dosyası
     return [
-      'Sidenote ekip notlarına davetlisin.',
-      link ? `1) İndir ve kur: ${link}` : '1) Sidenote kurulum dosyasını benden iste ve kur.',
+      'NomadApp ekip notlarına davetlisin.',
+      link ? `1) Bilgisayar (Windows): ${link}` : '1) NomadApp kurulum dosyasını benden iste ve kur.',
       '   Windows uyarı verirse: Ek bilgi → Yine de çalıştır.',
-      '2) Sidenote açılınca soldaki menüden Ekip’e tıkla.',
+      apk ? `   Telefon (Android): ${apk}` : '',
+      apk ? '   Telefonda indirip aç; “bilinmeyen uygulamalara izin ver” sorarsa izin ver.' : '',
+      '2) NomadApp açılınca Ekip’e gir (bilgisayarda soldaki menü, telefonda ilk ekran).',
       '3) Aşağıdaki kodu yapıştır, adını yaz ve Bağlan de:',
       company.code || ''
-    ].join('\n');
+    ].filter(Boolean).join('\n');
   }
   async function copyText(txt) {
     let ok = false;
@@ -1027,7 +1030,7 @@
     const others = (spaces.company.roster || []).filter(m => !m.me).sort((a, b) => online.has(b.uid) - online.has(a.uid) || a.name.localeCompare(b.name, 'tr'));
     if (!others.length) {
       const e = document.createElement('div'); e.className = 'label'; e.style.fontWeight = '400';
-      e.textContent = 'Ekipte henüz başka kimse görünmüyor. Arkadaşın Sidenote\'u açıp ekibe bağlanınca burada çıkar.';
+      e.textContent = 'Ekipte henüz başka kimse görünmüyor. Arkadaşın NomadApp\'u açıp ekibe bağlanınca burada çıkar.';
       noteMenu.appendChild(e);
     }
     for (const m of others) {
@@ -1880,8 +1883,8 @@
 
   // ---------- "diğer" menüsü ----------
   function quitConfirm() {
-    confirmBox('Notların kayıtlı. Tekrar açmak için Başlat menüsündeki ya da masaüstündeki Sidenote kısayolunu kullan.',
-      () => api.action('quit'), { title: 'Sidenote kapatılsın mı?', ok: 'Kapat' });
+    confirmBox('Notların kayıtlı. Tekrar açmak için Başlat menüsündeki ya da masaüstündeki NomadApp kısayolunu kullan.',
+      () => api.action('quit'), { title: 'NomadApp kapatılsın mı?', ok: 'Kapat' });
   }
   $('moreBtn').onclick = e => {
     if (moreMenu.classList.contains('show')) { hideMenus(); return; }
@@ -1901,7 +1904,7 @@
     item('monitor', 'Ekran numaralarını göster', () => api.action('identify'));
     item('folder', 'Veri klasörünü aç', () => api.action('openDataDir'));
     const sep = document.createElement('div'); sep.className = 'sep'; moreMenu.appendChild(sep);
-    item('power', 'Sidenote’u kapat', quitConfirm, 'danger');
+    item('power', 'NomadApp’ı kapat', quitConfirm, 'danger');
     const r = e.currentTarget.getBoundingClientRect();
     place(moreMenu, r.left, r.top);
     place(moreMenu, r.left, r.top - moreMenu.offsetHeight - 6);
@@ -1948,13 +1951,13 @@
     api.setSetting('stayBehind', settings.stayBehind);
     applyBehindBtn();
     if (view === 'settings') renderSettings();
-    toast(on ? 'Arkada kalabilir: başka pencereye tıklayınca Sidenote arkada kalır; kısayol ya da tepsi simgesi öne getirir' : 'Her zaman üstte', null, null, 4000);
+    toast(on ? 'Arkada kalabilir: başka pencereye tıklayınca NomadApp arkada kalır; kısayol ya da tepsi simgesi öne getirir' : 'Her zaman üstte', null, null, 4000);
   }
   function applyBehindBtn() {
     const b = $('behindBtn'), on = !!settings.stayBehind;
     b.classList.toggle('on', on);
     b.setAttribute('aria-pressed', String(on));
-    b.title = on ? 'Arkada kalabilir açık · tıkla: her zaman üstte olsun' : 'Arkada kalabilir: Sidenote her zaman üstte durmasın, diğer pencerelerin arkasında kalabilsin';
+    b.title = on ? 'Arkada kalabilir açık · tıkla: her zaman üstte olsun' : 'Arkada kalabilir: NomadApp her zaman üstte durmasın, diğer pencerelerin arkasında kalabilsin';
   }
   $('behindBtn').onclick = () => setStayBehind(!settings.stayBehind);
 
@@ -2101,14 +2104,14 @@
         <div class="set-row"><span>Boyut</span>${stepperHtml('sticky')}</div></section>
       ${APP ? `<section class="set-sec"><h2>PENCERE</h2>
         <div class="set-row"><span>Sütun genişliği</span><div class="chips">${Object.entries(COLW).map(([k, v]) => `<button data-colw="${k}" aria-pressed="${yes(colW() === k)}">${v}</button>`).join('')}</div></div>
-        ${toggleHtml('appMode', 'Kenar çubuğu olarak kullan (eski görünüm)', 'Sidenote ekranın kenarında ince bir ray olarak durur; fare üzerine gelince panel açılır. Bu pencere kapanır. Kısayol: Ctrl+Shift+G (geri dönmek için de).', false)}
-        <p class="hint">Pencereyi istediğin ekrana taşıyıp boyutlandırabilirsin; yeri ve boyutu hatırlanır. Kapatınca Sidenote tepside çalışmaya devam eder.</p></section>`
+        ${toggleHtml('appMode', 'Kenar çubuğu olarak kullan (eski görünüm)', 'NomadApp ekranın kenarında ince bir ray olarak durur; fare üzerine gelince panel açılır. Bu pencere kapanır. Kısayol: Ctrl+Shift+G (geri dönmek için de).', false)}
+        <p class="hint">Pencereyi istediğin ekrana taşıyıp boyutlandırabilirsin; yeri ve boyutu hatırlanır. Kapatınca NomadApp tepside çalışmaya devam eder.</p></section>`
       : `<section class="set-sec"><h2>KONUM</h2>
         <div class="seg3">${edge('left', 'Sol', 'edgeL')}${edge('right', 'Sağ', 'edgeR')}${edge('top', 'Üst', 'edgeT')}</div>
         ${disp ? `<div class="set-row"><span>Ekran</span><div class="chips">${disp}</div></div>` : ''}
         <button class="link-btn" data-act="identify">Ekran numaralarını göster</button>
         <p class="hint">Rayı üstündeki tutamaçtan sürükleyerek de taşıyabilirsin; kenara yakın bırakınca yapışır.${s.mode === 'float' ? ' Şu an <b>serbest</b> konumda.' : ''}</p>
-        ${toggleHtml('appMode', 'Uygulama penceresi olarak kullan', 'Sidenote normal bir pencere olur: solda menü, sağda her sekmenin bir sütun olduğu pano. Kısayol: Ctrl+Shift+G.', false)}</section>`}`;
+        ${toggleHtml('appMode', 'Uygulama penceresi olarak kullan', 'NomadApp normal bir pencere olur: solda menü, sağda her sekmenin bir sütun olduğu pano. Kısayol: Ctrl+Shift+G.', false)}</section>`}`;
   }
   // bildirimler: ekip ve ikon ayrı ayrı (main.js ile aynı varsayılanlar); hatırlatıcılar her zaman gelir
   const NOTIFY_DEF = { team: true, mention: true, sticky: true, icons: true, iconSteps: true, iconRevise: true, iconChat: true, iconFiles: true, silent: false, gameMute: false, snoozeUntil: 0 };
@@ -2149,9 +2152,9 @@
     const s = settings;
     if (APP) return `<section class="set-sec"><h2>AÇILIŞ</h2>
         ${toggleHtml('openAtLogin', 'Windows açılışında başlat', '', s.openAtLogin)}
-        <p class="hint">Pencereyi kapatınca Sidenote tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri ve yapışkan notlar sürer. Tamamen kapatmak için tepsideki simgeye sağ tıkla › Çıkış.</p></section>
+        <p class="hint">Pencereyi kapatınca NomadApp tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri ve yapışkan notlar sürer. Tamamen kapatmak için tepsideki simgeye sağ tıkla › Çıkış.</p></section>
       <section class="set-sec"><h2>KISAYOLLAR</h2><div class="keys">
-        <kbd class="k">${esc(pretty(s.hotkeyToggle))}</kbd><span>Sidenote’u öne getir / gizle</span>
+        <kbd class="k">${esc(pretty(s.hotkeyToggle))}</kbd><span>NomadApp’ı öne getir / gizle</span>
         <kbd class="k">${esc(pretty(s.hotkeyQuick))}</kbd><span>Hızlı not penceresi</span>
         <kbd class="k">Ctrl + K</kbd><span>Kartlarda ara</span>
         <kbd class="k">Ctrl + N</kbd><span>Yeni kart (son kullandığın sütuna)</span>
@@ -2160,7 +2163,7 @@
         <p class="hint">Kartta <b>[ ]</b> ile yapılacak maddesi, <b>\`\`\`</b> ile kod bloğu başlatabilirsin. Sütunu başlığından tutup sürükleyerek yerini değiştirebilirsin.</p></section>`;
     return `<section class="set-sec"><h2>AÇILIŞ</h2>
         ${toggleHtml('gameMode', 'Oyun modu', 'Panel, fare rayın üzerinde 1,5 sn bekleyince açılır; o zamana kadar tıklamalar alttaki oyuna geçer.', s.gameMode)}
-        ${toggleHtml('stayBehind', 'Arkada kalabilir', 'Sidenote ve yapışkan notlar her zaman üstte durmaz; başka pencereye tıklayınca arkada kalır. Kısayol ya da tepsi simgesi öne getirir.', s.stayBehind)}
+        ${toggleHtml('stayBehind', 'Arkada kalabilir', 'NomadApp ve yapışkan notlar her zaman üstte durmaz; başka pencereye tıklayınca arkada kalır. Kısayol ya da tepsi simgesi öne getirir.', s.stayBehind)}
         ${toggleHtml('panelPinned', 'Paneli açık tut', 'Açıkken panel fare çekilince kapanmaz; ✕ ya da Esc ile kapanır.', pinned)}
         ${toggleHtml('openAtLogin', 'Windows açılışında başlat', '', s.openAtLogin)}</section>
       <section class="set-sec"><h2>KISAYOLLAR</h2><div class="keys">
@@ -2203,7 +2206,7 @@
   }
   function updateSection() {
     const u = (settings && settings.update) || {};
-    if (u.state === 'ready') return `<div class="info"><b>Yeni sürüm ${esc(u.version)} hazır</b><span>Kurmak için Sidenote kendini yeniden başlatır.</span></div><div class="btn-row"><button class="btn primary" data-up="install">Şimdi kur</button></div>`;
+    if (u.state === 'ready') return `<div class="info"><b>Yeni sürüm ${esc(u.version)} hazır</b><span>Kurmak için NomadApp kendini yeniden başlatır.</span></div><div class="btn-row"><button class="btn primary" data-up="install">Şimdi kur</button></div>`;
     if (u.state === 'downloading') return `<div class="info"><b>Yeni sürüm ${esc(u.version || '')} iniyor… %${u.percent || 0}</b></div>`;
     if (u.state === 'checking') return '<div class="info"><b>Denetleniyor…</b></div>';
     if (u.state === 'unsupported') return `<div class="info"><span>${esc(u.error)}</span></div>`;
@@ -2215,8 +2218,8 @@
     return `<section class="set-sec"><h2>SÜRÜM ${esc(s.version || '')}</h2>${updateSection()}</section>
       <section class="set-sec"><h2>VERİLER</h2><div class="info"><b>Notların burada</b><span class="path">${esc(s.dataDir || '')}</span></div>
         <div class="btn-row"><button class="btn" data-act="openDataDir">Klasörü aç</button><button class="btn" data-act="chooseDataDir">Değiştir…</button><button class="btn" data-act="openBackups">Yedekler</button></div></section>
-      <section class="set-sec"><h2>KAPAT</h2><p class="hint">${APP ? 'Sidenote tamamen kapanır; hatırlatıcılar ve ekip bildirimleri gelmez. Notların kayıtlı kalır.' : 'Sidenote kapanınca ray ekrandan kalkar; notların kayıtlı kalır.'}</p>
-        <div class="btn-row"><button class="btn danger" data-act="quitAsk">Sidenote’u kapat</button></div></section>`;
+      <section class="set-sec"><h2>KAPAT</h2><p class="hint">${APP ? 'NomadApp tamamen kapanır; hatırlatıcılar ve ekip bildirimleri gelmez. Notların kayıtlı kalır.' : 'NomadApp kapanınca ray ekrandan kalkar; notların kayıtlı kalır.'}</p>
+        <div class="btn-row"><button class="btn danger" data-act="quitAsk">NomadApp’ı kapat</button></div></section>`;
   }
   function applyUpdateDot() {
     const ready = !!(settings && settings.update && settings.update.state === 'ready');
@@ -2588,7 +2591,7 @@
       <div class="members"></div>
       ${own ? `<div class="add-member"><input type="email" placeholder="ekip@arkadasi.com" spellcheck="false"><button class="btn primary" data-add>Ekle</button></div>
       <div class="err"></div>
-      <p class="muted">Eklediğin kişi Sidenote’ta bu e-postayla hesap oluşturunca ekip notlarını görür. Ona ayarlardaki <b>ekip kodunu</b> gönder.</p>` : ''}
+      <p class="muted">Eklediğin kişi NomadApp’ta bu e-postayla hesap oluşturunca ekip notlarını görür. Ona ayarlardaki <b>ekip kodunu</b> gönder.</p>` : ''}
       <div class="row"><button class="btn" data-x>Kapat</button></div>`;
     const box = modal.querySelector('.members'), err = modal.querySelector('.err');
     const draw = items => {
@@ -2784,7 +2787,7 @@
   if (api.onReveal) api.onReveal(r => { if (r && r.settings) { openSettings(r.settings); return; } if (r && r.id) revealNote(r.space, r.id); });
   if (api.onReminders) api.onReminders(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); });
   if (api.getReminders) Promise.resolve(api.getReminders()).then(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }).catch(() => {});
-  if (api.onUpdateReady) api.onUpdateReady(v => { toast(`Sidenote ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
+  if (api.onUpdateReady) api.onUpdateReady(v => { toast(`NomadApp ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
   addEventListener('resize', position);
   // "az önce / 5 dk önce" yazılarını dakikada bir tazele (sadece panel açıkken)
   setInterval(() => {
@@ -3444,7 +3447,7 @@
     $('aViewChip').hidden = !vname || !!pg;
     $('aViewName').textContent = vname;
     $('aCrumb').textContent = vname ? `${title} › ${vname}` : title;
-    document.title = 'Sidenote · ' + (vname ? `${title} › ${vname}` : title);
+    document.title = 'NomadApp · ' + (vname ? `${title} › ${vname}` : title);
     const plain = !!gated || special === 'trash' || sp === 'icons';
     body.classList.toggle('app-plain', plain);
     $('aAddCol').hidden = !!pg; $('aAddCard').hidden = !pg; $('aPageMore').hidden = !pg;
@@ -4091,7 +4094,7 @@
 
   function startApp() {
     body.classList.add('app-mode');
-    document.title = 'Sidenote';
+    document.title = 'NomadApp';
     let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
     if (last === 'company' || last === 'icons') setSpace(last, true);
     // sekme menüsü uygulamada sütun menüsü

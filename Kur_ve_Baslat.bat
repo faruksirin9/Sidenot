@@ -12,5 +12,5 @@ if not exist node_modules (
   call npm install
   if errorlevel 1 ( pause & exit /b 1 )
 )
-echo Sidenote baslatiliyor... (kapatmak icin tepsi simgesi ^> Cikis)
+echo NomadApp baslatiliyor... (kapatmak icin tepsi simgesi ^> Cikis)
 call npm start

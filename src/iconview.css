@@ -1,4 +1,4 @@
-/* Sidenote — İkon sayfası (iconview.js): liste + ikon sayfası */
+/* NomadApp — İkon sayfası (iconview.js): liste + ikon sayfası */
 
 .icon-view { display: none; }
 body.space-icons .panel:not(.view-settings) .icon-view { display: flex; flex: 1; min-height: 0; flex-direction: column; }

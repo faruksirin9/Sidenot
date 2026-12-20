@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Sidenote (eski adı Kenar Notları) MCP sunucusu — Claude'un notları okuyup düzenleyebilmesi için.
+// NomadApp (eski adı Kenar Notları) MCP sunucusu — Claude'un notları okuyup düzenleyebilmesi için.
 // Bağımlılık yok: sadece Node.js. Claude masaüstü uygulaması bunu stdio üzerinden çalıştırır.
-//  - Sidenote açıksa: istekleri uygulamanın yerel bağlantısına iletir (değişiklik panelde anında görünür).
+//  - NomadApp açıksa: istekleri uygulamanın yerel bağlantısına iletir (değişiklik panelde anında görünür).
 //  - Kapalıysa: notes.json dosyasını doğrudan okur/yazar (uygulama açılınca görür).
 'use strict';
 const fs = require('fs');
@@ -47,7 +47,7 @@ function callApp(op, args) {
     req.on('timeout', () => req.destroy(new Error('zaman aşımı')));
     req.on('error', e => {
       if (!alive(c.pid)) resolve(null); // uygulama kapanmış, eski control.json kalmış
-      else reject(userErr('Sidenote açık görünüyor ama bağlantı kurulamadı (' + e.message + '). Uygulamayı yeniden başlatmayı dene.'));
+      else reject(userErr('NomadApp açık görünüyor ama bağlantı kurulamadı (' + e.message + '). Uygulamayı yeniden başlatmayı dene.'));
     });
     req.end(body);
   });
@@ -55,16 +55,16 @@ function callApp(op, args) {
 
 async function exec(op, args) {
   if (readJSON(settingsFile, {}).claudeAccess === false)
-    throw userErr('Sidenote\'ta Claude bağlantısı kapalı. Kullanıcı açmak isterse uygulamadaki ⚙ menüsünden "Claude bağlantısı" anahtarını açmalı.');
+    throw userErr('NomadApp\'ta Claude bağlantısı kapalı. Kullanıcı açmak isterse uygulamadaki ⚙ menüsünden "Claude bağlantısı" anahtarını açmalı.');
   const viaApp = await callApp(op, args);
   if (viaApp) {
     if (!viaApp.ok) throw userErr(viaApp.error || 'Bilinmeyen hata');
     return { result: viaApp.result, mode: 'app' };
   }
-  if (op === 'open_sticky') throw userErr('Yapışkan not açmak için Sidenote uygulamasının açık olması gerekiyor.');
+  if (op === 'open_sticky') throw userErr('Yapışkan not açmak için NomadApp uygulamasının açık olması gerekiyor.');
   const file = notesFile();
   const data = readJSON(file, null);
-  if (!data) throw userErr('Not dosyası bulunamadı: ' + file + ' — Sidenote hiç açılmamış olabilir.');
+  if (!data) throw userErr('Not dosyası bulunamadı: ' + file + ' — NomadApp hiç açılmamış olabilir.');
   if (op === 'ping') return { result: { app: 'kapalı', file }, mode: 'file' };
   const a = MUTATING.has(op) ? prepare(op, args) : args;
   const result = run(data, op, a);
@@ -76,7 +76,7 @@ async function exec(op, args) {
 const S = (props, required = []) => ({ type: 'object', properties: props, required, additionalProperties: false });
 const str = d => ({ type: 'string', description: d });
 const TOOLS = [
-  { name: 'list_tabs', description: 'Sidenote\'taki sekmeleri listeler (ad, renk, not sayısı, biten/toplam madde).',
+  { name: 'list_tabs', description: 'NomadApp\'taki sekmeleri listeler (ad, renk, not sayısı, biten/toplam madde).',
     inputSchema: S({}), annotations: { readOnlyHint: true, title: 'Sekmeleri listele' } },
   { name: 'list_notes', description: 'Notları listeler (sabitlenenler önce, sonra en yeni). Sekme verilmezse hepsi. Her notun id\'si, metni, sekmesi, pano sütunu (Yapılacak / Yapılıyor / Bitti), etiketleri, hatırlatıcısı, resim sayısı ve madde durumu döner. Sütuna ya da etikete göre süzülebilir.',
     inputSchema: S({ tab: str('Sekme adı ya da id (isteğe bağlı)'), limit: { type: 'integer', minimum: 1, description: 'En fazla kaç not' },
@@ -95,7 +95,7 @@ const TOOLS = [
     inputSchema: S({ id: str('Not id'), item: str('Madde metni (tamamı ya da bir kısmı)'), done: { type: 'boolean', description: 'true: bitti, false: bitmedi (varsayılan true)' } }, ['id', 'item']), annotations: { title: 'Maddeyi işaretle' } },
   { name: 'set_column', description: 'Panoda kartı (notu) başka sütuna alır: Yapılacak, Yapılıyor ya da Bitti. Bitti notu tamamlar (bütün maddeler işaretlenir); Bitti\'den çıkarmak tamamlanmayı geri alır. Kart yeni sütununun en üstüne gelir.',
     inputSchema: S({ id: str('Not id'), column: str('Yapılacak, Yapılıyor ya da Bitti') }, ['id', 'column']), annotations: { title: 'Panoda sütun değiştir' } },
-  { name: 'set_reminder', description: 'Nota hatırlatıcı kurar ya da kaldırır. Zamanı gelince Sidenote Windows bildirimi gösterir, tıklayınca not açılır. Zamanı kullanıcının saat dilimiyle ISO biçiminde ver; kaldırmak için at boş bırak ya da null ver.',
+  { name: 'set_reminder', description: 'Nota hatırlatıcı kurar ya da kaldırır. Zamanı gelince NomadApp Windows bildirimi gösterir, tıklayınca not açılır. Zamanı kullanıcının saat dilimiyle ISO biçiminde ver; kaldırmak için at boş bırak ya da null ver.',
     inputSchema: S({ id: str('Not id'), at: { type: ['string', 'null'], description: 'ISO zaman, ör. 2026-12-16T09:00:00+03:00; null: kaldır' } }, ['id']), annotations: { title: 'Hatırlatıcı kur' } },
   { name: 'move_note', description: 'Notu başka bir sekmeye taşır.',
     inputSchema: S({ id: str('Not id'), tab: str('Hedef sekme adı ya da id') }, ['id', 'tab']), annotations: { title: 'Notu taşı' } },
@@ -113,7 +113,7 @@ async function callTool(name, args) {
   if (!TOOLS.some(t => t.name === name)) throw userErr('Bilinmeyen araç: ' + name);
   const { result, mode } = await exec(name, args || {});
   let text = JSON.stringify(result, null, 2);
-  if (mode === 'file' && MUTATING.has(name)) text += '\n\n(Sidenote kapalıydı; değişiklik dosyaya yazıldı, uygulama açılınca görünecek.)';
+  if (mode === 'file' && MUTATING.has(name)) text += '\n\n(NomadApp kapalıydı; değişiklik dosyaya yazıldı, uygulama açılınca görünecek.)';
   return { content: [{ type: 'text', text }] };
 }
 
@@ -132,8 +132,8 @@ async function handle(msg) {
         result = {
           protocolVersion: SUPPORTED.includes(v) ? v : SUPPORTED[0],
           capabilities: { tools: {} },
-          serverInfo: { name: 'kenar-notlari', title: 'Sidenote', version: VERSION },
-          instructions: 'Sidenote (eski adı Kenar Notları) kullanıcının masaüstü not uygulaması. Not düzenlemeden önce list_notes ya da search_notes ile doğru notun id\'sini bul. Kullanıcı açıkça istemedikçe not silme. Her sekme panoda Yapılacak / Yapılıyor / Bitti sütunlarında görünür: sütun değiştirmek için set_column, hatırlatıcı için set_reminder kullan.'
+          serverInfo: { name: 'kenar-notlari', title: 'NomadApp', version: VERSION },
+          instructions: 'NomadApp (eski adları Sidenote ve Kenar Notları) kullanıcının masaüstü not uygulaması. Not düzenlemeden önce list_notes ya da search_notes ile doğru notun id\'sini bul. Kullanıcı açıkça istemedikçe not silme. Her sekme panoda Yapılacak / Yapılıyor / Bitti sütunlarında görünür: sütun değiştirmek için set_column, hatırlatıcı için set_reminder kullan.'
         };
         break;
       }

@@ -1,0 +1,17 @@
+{
+  "appId": "com.nomadrealms.nomadapp",
+  "appName": "NomadApp",
+  "webDir": "www",
+  "android": {
+    "backgroundColor": "#1E222B"
+  },
+  "plugins": {
+    "LocalNotifications": {
+      "smallIcon": "ic_stat_nomad",
+      "iconColor": "#E2B062"
+    },
+    "SystemBars": {
+      "style": "DARK"
+    }
+  }
+}

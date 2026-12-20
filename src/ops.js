@@ -234,7 +234,7 @@ const ops = {
     return summary(note, tab);
   },
 
-  // hatırlatıcı: zamanı gelince Sidenote Windows bildirimi gösterir (uygulama açık olmalı; kapalıysa açılınca)
+  // hatırlatıcı: zamanı gelince NomadApp Windows bildirimi gösterir (uygulama açık olmalı; kapalıysa açılınca)
   set_reminder(data, { id, at }) {
     const { tab, note } = needNote(data, id);
     if (at === null || at === undefined || at === '' || at === false) { delete note.remind; return summary(note, tab); }
@@ -259,7 +259,7 @@ const ops = {
     const f = findNote(data, id);
     if (!f) return { deleted: false, id, reason: 'zaten yok' };
     f.tab.notes = f.tab.notes.filter(n => n !== f.note);
-    // çöp kutusuna: 30 gün içinde Sidenote'tan geri getirilebilir
+    // çöp kutusuna: 30 gün içinde NomadApp'tan geri getirilebilir
     data.trash = (Array.isArray(data.trash) ? data.trash : []).filter(e => e && e.id !== f.note.id);
     data.trash.unshift({ ...f.note, tab: f.tab.id, tabName: f.tab.name, at: Date.now() });
     return { deleted: true, id, tab: f.tab.name, text: f.note.text, trash: 'Çöp kutusuna taşındı (30 gün geri getirilebilir)' };

@@ -1,4 +1,4 @@
-// Sidenote (eski adı Kenar Notları) — ana süreç
+// NomadApp (eski adları Sidenote, Kenar Notları) — ana süreç
 const {
   app, BrowserWindow, ipcMain, screen, globalShortcut, Tray, Menu,
   nativeImage, shell, dialog, protocol, net, clipboard, safeStorage, nativeTheme, Notification
@@ -71,7 +71,7 @@ function start() {
     theme: 'night',
     gameMode: false,
     stayBehind: false,   // açıkken pencereler her zaman üstte değil, diğer pencerelerin arkasında kalabilir
-    appMode: true,       // 2.0: Sidenote normal bir uygulama penceresi (false: eski kenar çubuğu / ray)
+    appMode: true,       // 2.0: NomadApp normal bir uygulama penceresi (false: eski kenar çubuğu / ray)
     appBounds: null, appMax: false,
     fonts: { panelFamily: 'ui', panelSize: 14, stickyFamily: 'print', stickySize: 15 }
   };
@@ -193,8 +193,8 @@ function start() {
     return {
       tabs: [
         { id: id(), name: 'Başlangıç', color: '#D9BA7A', notes: [
-          { id: id(), text: 'Sidenote’a hoş geldin\n[ ] Bir sütunun altındaki “Kart ekle” ile not yaz\n[ ] Kartı tutup başka bir sütuna sürükle\n[ ] Ctrl+K ile kartlarda ara', pinned: true, t: now },
-          { id: id(), text: 'Her sekme bir sütun. En sağdaki “Sütun ekle” ile yeni sekme açabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: Sidenote’u öne getir', pinned: false, t: now - 1000 }
+          { id: id(), text: 'NomadApp’a hoş geldin\n[ ] Bir sütunun altındaki “Kart ekle” ile not yaz\n[ ] Kartı tutup başka bir sütuna sürükle\n[ ] Ctrl+K ile kartlarda ara', pinned: true, t: now },
+          { id: id(), text: 'Her sekme bir sütun. En sağdaki “Sütun ekle” ile yeni sekme açabilirsin.\nCtrl+Alt+N: hızlı not · Ctrl+Alt+Space: NomadApp’ı öne getir', pinned: false, t: now - 1000 }
         ] },
         { id: id(), name: 'Notlar', color: '#86AED6', notes: [] }
       ],
@@ -336,7 +336,7 @@ function start() {
   };
 
   // ---------- uygulama penceresi (2.0) ----------
-  // Sidenote'un ana penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (dock.html?app=1).
+  // NomadApp'ın ana penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (dock.html?app=1).
   // Ana süreçte "dock" bu penceredir; ray kipine özgü işler (fare geçirgenliği, kenara yaslama) yapılmaz.
   const APP_BAR = 38;   // üst çubuk; sağında Windows'un pencere düğmeleri
   const isApp = () => settings.appMode !== false;
@@ -353,7 +353,7 @@ function start() {
     const dark = themeIsDark();
     const w = dock = new BrowserWindow({
       x: Math.round(b.x), y: Math.round(b.y), width: Math.max(760, Math.round(b.width)), height: Math.max(480, Math.round(b.height)),
-      minWidth: 760, minHeight: 480, title: 'Sidenote', show: false, autoHideMenuBar: true,
+      minWidth: 760, minHeight: 480, title: 'NomadApp', show: false, autoHideMenuBar: true,
       backgroundColor: dark ? '#1E222B' : '#F8F5EF',
       titleBarStyle: 'hidden',
       titleBarOverlay: { color: dark ? '#191C23' : '#F1ECE3', symbolColor: dark ? '#DCE1E8' : '#2B2925', height: APP_BAR },
@@ -385,7 +385,7 @@ function start() {
       w.hide(); hidden = true; rebuildTray();
       if (!settings.trayHint) {
         settings.trayHint = true; saveSettings();
-        popNotify('Sidenote tepside çalışıyor', 'Hatırlatıcılar ve ekip bildirimleri gelmeye devam eder. Tamamen kapatmak için tepsideki simgeye sağ tıkla › Çıkış.', () => showApp());
+        popNotify('NomadApp tepside çalışıyor', 'Hatırlatıcılar ve ekip bildirimleri gelmeye devam eder. Tamamen kapatmak için tepsideki simgeye sağ tıkla › Çıkış.', () => showApp());
       }
     });
     w.on('closed', () => { if (dock === w) dock = null; });
@@ -1131,11 +1131,11 @@ function start() {
   ipcMain.handle('icons:import', async e => {
     if (!company.canImages()) return { error: 'Ekibe bağlı değilsin' };
     const w = BrowserWindow.fromWebContents(e.sender);
-    const r = await dialog.showOpenDialog(w, { title: 'İkon listesini içe aktar', filters: [{ name: 'Sidenote ikon listesi', extensions: ['json'] }], properties: ['openFile'] });
+    const r = await dialog.showOpenDialog(w, { title: 'İkon listesini içe aktar', filters: [{ name: 'NomadApp ikon listesi', extensions: ['json'] }], properties: ['openFile'] });
     if (r.canceled || !r.filePaths[0]) return null;
     let data;
     try { data = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8')); } catch { return { error: 'Dosya okunamadı' }; }
-    if (!data || data.kind !== 'sidenote-icons' || !Array.isArray(data.icons)) return { error: 'Bu bir Sidenote ikon listesi değil' };
+    if (!data || data.kind !== 'sidenote-icons' || !Array.isArray(data.icons)) return { error: 'Bu bir NomadApp ikon listesi değil' };
     const have = new Set(company.iconsState().map(x => x.group + '/' + x.row));
     let added = 0, skipped = 0;
     for (const [i, it] of data.icons.entries()) {
@@ -1328,7 +1328,7 @@ function start() {
       openSticky(args.id);
       return { opened: true, id: args.id };
     }
-    if (op === 'ping') return { app: 'Sidenote', version: app.getVersion() };
+    if (op === 'ping') return { app: 'NomadApp', version: app.getVersion() };
     if (!notesOps.MUTATING.has(op)) return notesOps.run(data, op, args);
     const a = notesOps.prepare(op, args);
     let result;
@@ -1613,7 +1613,7 @@ function start() {
       const y = fs.readFileSync(path.join(process.resourcesPath || '', 'app-update.yml'), 'utf8');
       const owner = (/^owner:\s*['"]?([^'"\s]+)/m.exec(y) || [])[1];
       const repo = (/^repo:\s*['"]?([^'"\s]+)/m.exec(y) || [])[1];
-      if (owner && repo) downloadUrlCache = `https://github.com/${owner}/${repo}/releases/latest/download/Sidenote-Setup.exe`;
+      if (owner && repo) downloadUrlCache = `https://github.com/${owner}/${repo}/releases/latest/download/NomadApp-Setup.exe`;
     } catch {}
     return downloadUrlCache;
   }
@@ -1698,7 +1698,7 @@ function start() {
   function updateTrayTip() {
     if (!tray) return;
     const ready = update.state === 'ready' && update.version ? ` · ${update.version} hazır, kurmak için tepsi menüsü` : '';
-    tray.setToolTip(`Sidenote ${app.getVersion()}${ready}`);
+    tray.setToolTip(`NomadApp ${app.getVersion()}${ready}`);
   }
   const updateChanged = () => { pushSettings(); rebuildTray(); updateTrayTip(); };
   function initUpdater() {
@@ -1711,7 +1711,7 @@ function start() {
     updater.on('checking-for-update', () => { update.state = 'checking'; updateChanged(); });
     updater.on('update-not-available', () => {
       update.state = 'none'; update.error = ''; updateChanged();
-      if (manualCheck) dockToast(`Sidenote güncel (sürüm ${app.getVersion()})`);
+      if (manualCheck) dockToast(`NomadApp güncel (sürüm ${app.getVersion()})`);
       manualCheck = false;
     });
     updater.on('update-available', info => {
@@ -1760,7 +1760,7 @@ function start() {
 
   // ---------- tepsi ----------
   function notify(msg) {
-    if (tray) tray.displayBalloon({ title: 'Sidenote', content: msg, iconType: 'info' });
+    if (tray) tray.displayBalloon({ title: 'NomadApp', content: msg, iconType: 'info' });
   }
 
   function setVisible(v) {
@@ -1804,7 +1804,7 @@ function start() {
     ];
     if (isApp()) {
       tray.setContextMenu(Menu.buildFromTemplate([
-        { label: 'Sidenote’u aç', accelerator: settings.hotkeyToggle, click: showApp },
+        { label: 'NomadApp’ı aç', accelerator: settings.hotkeyToggle, click: showApp },
         { label: 'Hızlı not', accelerator: settings.hotkeyQuick, click: showQuick },
         { type: 'separator' },
         { label: 'Kenar çubuğu olarak kullan (eski görünüm)', type: 'checkbox', checked: false, click: () => switchMode(false) },
@@ -2042,7 +2042,7 @@ function start() {
     saveDataNow();
     if (fs.existsSync(target)) {
       const { response } = await dialog.showMessageBox({
-        type: 'question', title: 'Sidenote',
+        type: 'question', title: 'NomadApp',
         message: 'Bu klasörde zaten notlar var.',
         buttons: ['O klasördeki notları kullan', 'Mevcut notlarımı oraya yaz', 'Vazgeç'], cancelId: 2
       });

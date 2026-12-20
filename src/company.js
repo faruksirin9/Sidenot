@@ -1,4 +1,4 @@
-// Sidenote — Şirket notları senkronu (Firebase Auth + Realtime Database, REST ve canlı akış)
+// NomadApp — Şirket notları senkronu (Firebase Auth + Realtime Database, REST ve canlı akış)
 //
 // Veri düzeni (Realtime Database):
 //   /team/meta/owner            { uid, email, name }         ilk giren kullanıcı ekip sahibi olur
@@ -19,8 +19,34 @@
 //   - Bir not, ancak arayüz onu görmüşse ve artık listede yoksa silinir (yeni gelen notlar yanlışlıkla silinmez).
 //   - İnternet yoksa yazılacaklar kuyrukta bekler ve bağlantı gelince gönderilir; veriler diskte önbelleklenir.
 'use strict';
-const { EventEmitter } = require('events');
-const crypto = require('crypto');
+// Hem masaüstünde (Node / Electron ana süreci) hem telefonda (Android WebView, tarayıcı) çalışır:
+// Node'a özgü olan yalnızca olay yayıcı ve Buffer; tarayıcıda küçük karşılıkları kullanılır.
+const HAS_NODE = typeof require === 'function' && typeof module !== 'undefined';
+const EventEmitter = HAS_NODE ? require('events').EventEmitter : class {
+  constructor() { this._ev = {}; }
+  on(e, f) { (this._ev[e] = this._ev[e] || []).push(f); return this; }
+  off(e, f) { this._ev[e] = (this._ev[e] || []).filter(x => x !== f); return this; }
+  removeAllListeners(e) { if (e) delete this._ev[e]; else this._ev = {}; return this; }
+  emit(e, ...a) { const l = (this._ev[e] || []).slice(); l.forEach(f => { try { f(...a); } catch (err) { console.error(err); } }); return l.length > 0; }
+};
+const HAS_BUFFER = typeof Buffer !== 'undefined';
+const randomBytes = n => { const b = new Uint8Array(n); globalThis.crypto.getRandomValues(b); return b; };
+// base64 yardımcıları: Node'da Buffer döner (masaüstü kodu Buffer bekler), tarayıcıda Uint8Array
+function b64FromBytes(u8) {
+  if (HAS_BUFFER) return Buffer.from(u8).toString('base64');
+  let bin = ''; const CH = 0x8000;
+  for (let i = 0; i < u8.length; i += CH) bin += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+  return btoa(bin);
+}
+function bytesFromB64(str) {
+  if (HAS_BUFFER) return Buffer.from(str, 'base64');
+  const bin = atob(str), out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+const utf8ToB64 = str => (HAS_BUFFER ? Buffer.from(str, 'utf8').toString('base64') : b64FromBytes(new TextEncoder().encode(str)));
+const b64ToUtf8 = str => (HAS_BUFFER ? Buffer.from(str, 'base64').toString('utf8') : new TextDecoder().decode(bytesFromB64(str)));
+const toBytes = buf => (buf instanceof Uint8Array ? buf : new Uint8Array(buf));
 
 const LOCK_TTL = 75e3;          // bu süre yenilenmeyen kilit sahipsiz sayılır
 const LOCK_REFRESH = 25e3;
@@ -29,8 +55,8 @@ const PRESENCE_EVERY = 30e3, PRESENCE_TTL = 75e3;
 const RETRY_MS = [1e3, 2e3, 5e3, 10e3, 20e3, 30e3];
 
 // ekip anahtarı: 24 karakter, tahmin edilemez (144 bit), Firebase anahtarlarında geçerli karakterler
-const newTeamKey = () => crypto.randomBytes(18).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
-const newDeviceId = () => 'd' + crypto.randomBytes(8).toString('hex');
+const newTeamKey = () => b64FromBytes(randomBytes(18)).replace(/\+/g, '-').replace(/\//g, '_');
+const newDeviceId = () => 'd' + Array.from(randomBytes(8), x => x.toString(16).padStart(2, '0')).join('');
 const emailKey = e => String(e || '').trim().toLowerCase().replace(/\./g, ',');
 const clone = o => (o === undefined ? undefined : JSON.parse(JSON.stringify(o)));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -59,7 +85,7 @@ function authError(code) {
 const userErr = msg => Object.assign(new Error(msg), { userError: true });
 // Firebase kimlik jetonunun (JWT) içindeki bilgiler: e-posta doğrulandı mı vb.
 function jwtClaims(tok) {
-  try { return JSON.parse(Buffer.from(String(tok).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')) || {}; }
+  try { const p = String(tok).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'); return JSON.parse(b64ToUtf8(p + '==='.slice((p.length + 3) % 4))) || {}; }
   catch { return {}; }
 }
 
@@ -70,7 +96,7 @@ function parseConnection(text) {
   const sn = /^SN([12]):\s*(\S+)/.exec(t);
   if (sn) {
     try {
-      const o = JSON.parse(Buffer.from(sn[2], 'base64').toString('utf8'));
+      const o = JSON.parse(b64ToUtf8(sn[2]));
       if (sn[1] === '2' && o.u && o.t && /^[A-Za-z0-9_-]{20,}$/.test(o.t)) return { databaseURL: String(o.u).replace(/\/+$/, ''), team: o.t };
       if (sn[1] === '1' && o.k && o.u) return { apiKey: o.k, databaseURL: o.u };
     } catch {}
@@ -84,8 +110,8 @@ function parseConnection(text) {
   return null;
 }
 function connectionCode({ apiKey, databaseURL, team }) {
-  if (team) return 'SN2:' + Buffer.from(JSON.stringify({ u: databaseURL, t: team }), 'utf8').toString('base64');
-  return 'SN1:' + Buffer.from(JSON.stringify({ k: apiKey, u: databaseURL }), 'utf8').toString('base64');
+  if (team) return 'SN2:' + utf8ToB64(JSON.stringify({ u: databaseURL, t: team }));
+  return 'SN1:' + utf8ToB64(JSON.stringify({ k: apiKey, u: databaseURL }));
 }
 
 // nota özel görünüm (yazı tipi, not rengi, yazı rengi): yalnızca geçerli değerler gider/gelir
@@ -554,11 +580,11 @@ class CompanySync extends EventEmitter {
     return { ok: false };
   }
   async putFile(fid, buf, type, name) {
-    try { const r = await this.fileRest('PUT', fid, { d: Buffer.from(buf).toString('base64'), type: String(type || ''), name: String(name || '') }); return !!r.ok; }
+    try { const r = await this.fileRest('PUT', fid, { d: b64FromBytes(toBytes(buf)), type: String(type || ''), name: String(name || '') }); return !!r.ok; }
     catch { return false; }
   }
   async getFile(fid) {
-    try { const r = await this.fileRest('GET', fid); return r.ok && r.json && typeof r.json.d === 'string' ? Buffer.from(r.json.d, 'base64') : null; }
+    try { const r = await this.fileRest('GET', fid); return r.ok && r.json && typeof r.json.d === 'string' ? bytesFromB64(r.json.d) : null; }
     catch { return null; }
   }
   async deleteFile(fid) {
@@ -675,7 +701,7 @@ class CompanySync extends EventEmitter {
   }
   async putImage(name, buf, type) {
     try {
-      const r = await this.imageRest('PUT', name, { d: Buffer.from(buf).toString('base64'), type: String(type || ''), by: this.auth.name || '', at: { '.sv': 'timestamp' } });
+      const r = await this.imageRest('PUT', name, { d: b64FromBytes(toBytes(buf)), type: String(type || ''), by: this.auth.name || '', at: { '.sv': 'timestamp' } });
       return !!r.ok;
     } catch { return false; }
   }
@@ -683,7 +709,7 @@ class CompanySync extends EventEmitter {
     try {
       const r = await this.imageRest('GET', name);
       if (!r.ok || !r.json || typeof r.json.d !== 'string') return null;
-      return Buffer.from(r.json.d, 'base64');
+      return bytesFromB64(r.json.d);
     } catch { return null; }
   }
 
@@ -727,7 +753,7 @@ class CompanySync extends EventEmitter {
       if (result && result.denied) {
         // okuma izni yok: ekipte sahip yoksa sahipliği almayı dene, yoksa "ekipte değilsin"
         if (this.keyMode()) {
-          this.setStatus('denied', 'Ekibe ulaşılamadı. Firebase’de Realtime Database → Rules sekmesine Sidenote’un güncel kurallarını (firebase/database.rules.json) yapıştırıp Publish dediğinden emin ol.');
+          this.setStatus('denied', 'Ekibe ulaşılamadı. Firebase’de Realtime Database → Rules sekmesine NomadApp’ın güncel kurallarını (firebase/database.rules.json) yapıştırıp Publish dediğinden emin ol.');
           await sleep(this.deniedRetryMs); this.deniedOnce = false; continue;
         }
         const claimed = await this.claimOwnership().catch(() => false);
@@ -1120,7 +1146,9 @@ class CompanySync extends EventEmitter {
     if (this.status === 'online') {
       try {
         // koşullu yazma: kilit o arada başkası tarafından alındıysa reddedilir
-        const g = await this.rest('GET', `locks/${noteId}`, undefined, { 'X-Firebase-ETag': 'true' });
+        let g;
+        try { g = await this.rest('GET', `locks/${noteId}`, undefined, { 'X-Firebase-ETag': 'true' }); }
+        catch { g = await this.rest('GET', `locks/${noteId}`); }   // telefonda (tarayıcı) bu başlık engellenirse koşulsuz devam
         const cur = g && g.json;
         if (cur && cur.uid !== this.auth.uid) {
           const seenKey = noteId + ':' + cur.at;
@@ -1177,4 +1205,5 @@ class CompanySync extends EventEmitter {
   saveCacheSoon() { clearTimeout(this.cacheT); this.cacheT = setTimeout(() => this.saveCache(), 500); }
 }
 
-module.exports = { CompanySync, parseConnection, connectionCode, emailKey, newTeamKey };
+const API = { CompanySync, parseConnection, connectionCode, emailKey, newTeamKey };
+if (HAS_NODE) module.exports = API; else globalThis.KenarCompany = API;

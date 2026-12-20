@@ -7,3 +7,12 @@ Thumbs.db
 
 # ikon içe aktarma dosyaları oyun görselleri içerir: depoya girmez
 *.sidenote.json
+
+# Android (telefon): derleme çıktıları ve imza anahtarı depoya girmez
+mobile/node_modules/
+mobile/package-lock.json
+mobile/www/
+mobile/android/
+*.jks
+*.keystore
+NomadApp-imza*

@@ -1,10 +1,10 @@
 {
   "name": "sidenote",
-  "productName": "Sidenote",
-  "version": "2.9.0",
-  "description": "Ekran kenarına yapışan, her zaman üstte duran not çubuğu",
+  "productName": "NomadApp",
+  "version": "3.0.0",
+  "description": "NomadApp — ekip notları ve ikon takibi (Windows ve Android)",
   "main": "src/main.js",
-  "author": "Sidenote",
+  "author": "NomadApp",
   "license": "UNLICENSED",
   "private": true,
   "scripts": {
@@ -20,8 +20,8 @@
   },
   "build": {
     "appId": "com.kenarnotlari.app",
-    "productName": "Sidenote",
-    "executableName": "Sidenote",
+    "productName": "NomadApp",
+    "executableName": "NomadApp",
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -44,11 +44,11 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "shortcutName": "Sidenote",
-      "artifactName": "Sidenote-Setup.${ext}"
+      "shortcutName": "NomadApp",
+      "artifactName": "NomadApp-Setup.${ext}"
     },
     "portable": {
-      "artifactName": "Sidenote-Portable-${version}.${ext}"
+      "artifactName": "NomadApp-Portable-${version}.${ext}"
     },
     "asarUnpack": [
       "mcp/**",

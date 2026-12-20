@@ -1,0 +1,21 @@
+{
+  "name": "nomadapp-mobile",
+  "private": true,
+  "description": "NomadApp Android uygulaması (Capacitor). APK, GitHub Actions'ta derlenir; burada elle bir şey kurmak gerekmez.",
+  "scripts": {
+    "web": "node build-web.js",
+    "android": "node build-web.js --native && npx cap add android && node patch-android.js"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/core": "^8.0.0",
+    "@capacitor/app": "latest-8",
+    "@capacitor/browser": "latest-8",
+    "@capacitor/filesystem": "latest-8",
+    "@capacitor/local-notifications": "latest-8",
+    "@capacitor/share": "latest-8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0"
+  }
+}

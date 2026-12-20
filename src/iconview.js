@@ -144,7 +144,8 @@
     try { const b = Number(localStorage.getItem(BASE)); if (b) base = b; else localStorage.setItem(BASE, String(base)); } catch {}
     const me = () => ctx.myUid() || 'me';
     const seenAt = ic => seen[ic.id] || base;
-    const fromOthers = e => e.byUid && e.byUid !== me();
+    // telefonda aynı kişinin bilgisayardaki hareketi de "kendisinin" sayılır (cihaz kimliği farklı, adı aynı)
+    const fromOthers = e => e.byUid && e.byUid !== me() && !(ctx.myName && e.by && e.by === ctx.myName());
     const newEvents = ic => { const s = seenAt(ic); return eventsOf(ic).filter(e => fromOthers(e) && e.at > s); };
     const unread = ic => newEvents(ic).length;
     // listede “YENİ · Boyandı” gibi: okunmamış en ileri adım
@@ -220,10 +221,13 @@
       const bell = btn('icon-btn ic-bell' + (total ? ' has' : ''), '', 'bell', total ? `Bildirimler: ${total} yeni` : 'Bildirimler');
       if (total) { const b = el('span', 'ic-badge'); b.textContent = total > 99 ? '99+' : total; bell.appendChild(b); }
       bell.onclick = () => openFeed();
-      const more = btn('icon-btn', '', 'more', 'Diğer: içe aktar, kayıt klasörü');
-      more.onclick = e => openMore(e.currentTarget);
-      top.append(find, bell, add, more);
-      if (!ctx.BOARD) { const big = btn('icon-btn', '', 'board', 'Büyük pencerede aç'); big.onclick = () => ctx.openBig(); top.insertBefore(big, more); }
+      top.append(find, bell, add);
+      if (!ctx.mobile) {   // telefonda içe aktarma, kayıt klasörü ve büyük pencere yok
+        const more = btn('icon-btn', '', 'more', 'Diğer: içe aktar, kayıt klasörü');
+        more.onclick = e => openMore(e.currentTarget);
+        top.appendChild(more);
+        if (!ctx.BOARD) { const big = btn('icon-btn', '', 'board', 'Büyük pencerede aç'); big.onclick = () => ctx.openBig(); top.insertBefore(big, more); }
+      }
       wrap.appendChild(top);
       // durum çipleri + ilerleme
       const bar = el('div', 'ic-bar');
@@ -583,7 +587,7 @@
       const kbd = el('span', 'ic-kbd'); kbd.textContent = 'Ctrl+V'; kbd.title = 'Panodaki resmi yeni görsel olarak yapıştırır';
       const addImg = btn('btn ic-up ic-addimg', 'Görsel ekle', 'plus', 'Görsel ekle (Ctrl+V ile panodan da yapıştırabilirsin)');
       addImg.onclick = () => chooseFiles(fs => addRefs(ic.id, fs), true);
-      imgs.head.append(kbd, addImg);
+      if (ctx.mobile) imgs.head.append(addImg); else imgs.head.append(kbd, addImg);
       const imgRow = el('div', 'ic-imgrow'); imgRow.dataset.part = 'imgs';
       imgs.body.append(imgRow, imgGrip(imgs.body));
       imgDrop(imgs.box, ic.id);
@@ -770,14 +774,16 @@
         return r;
       });
       const hint = el('div', 'ic-hint ic-drophint');
-      hint.innerHTML = fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas ya da dosyayı buraya sürükle.' : '<b>Henüz final dosya yok.</b> Sanatçı <b>Yükle</b>’ye basar ya da dosyayı buraya sürükler; her yükleme yeni sürüm olur (v1, v2…).';
+      hint.innerHTML = ctx.mobile
+        ? (fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas.' : '<b>Henüz final dosya yok.</b> <b>Yükle</b>’ye basıp dosya seç; her yükleme yeni sürüm olur (v1, v2…).')
+        : (fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas ya da dosyayı buraya sürükle.' : '<b>Henüz final dosya yok.</b> Sanatçı <b>Yükle</b>’ye basar ya da dosyayı buraya sürükler; her yükleme yeni sürüm olur (v1, v2…).');
       const fold = el('div', 'ic-hint');
       fold.innerHTML = folder.folder
         ? (folder.missing ? '⚠ Kayıt klasörü bulunamadı: ' + esc(folder.folder) : 'Bu bilgisayarda kendiliğinden kaydediliyor: <span class="ic-path"></span>')
         : 'İstersen <a href="#" data-act="folder">kayıt klasörü seç</a>: yeni dosyalar oraya kendiliğinden kaydedilir. Google Drive masaüstü klasörünü seçersen Drive’a da gider.';
       const pathEl = fold.querySelector('.ic-path'); if (pathEl) pathEl.textContent = folder.folder;
       const a = fold.querySelector('[data-act="folder"]'); if (a) a.onclick = e => { e.preventDefault(); pickFolder(); };
-      files.replaceChildren(...fe, hint, fold);
+      files.replaceChildren(...fe, hint, ...(ctx.mobile ? [] : [fold]));   // telefonda kayıt klasörü yok
       // yazışma
       const msgs = wrap.querySelector('[data-part="chat"]');
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
@@ -1028,7 +1034,13 @@
     api.onIconProgress(p => { if (p) toast(`İçe aktarılıyor… ${p.done}/${p.total}`, null, null, 4000); });
     api.onIconReveal(id => { ctx.show(); if (id === ':feed') openFeed(); else if (byId(id)) openIcon(id); else pendingOpen = id; });
     // ekip resmi indi: o resmi gösteren küçük resimleri yenile
-    function imageReady(name) { host.querySelectorAll('img[data-name]').forEach(im => { if (im.dataset.name === name) im.src = thumbSrc(name) + '?r=' + Date.now(); }); }
+    function imageReady(name) {
+      host.querySelectorAll('img[data-name]').forEach(im => {
+        if (im.dataset.name !== name) return;
+        const u = thumbSrc(name);
+        im.src = /^(blob|data):/.test(u) ? u : u + '?r=' + Date.now();   // blob/data adresine ek yapılmaz
+      });
+    }
 
     return {
       render, setGroup, imageReady,

@@ -1,4 +1,4 @@
-/* Sidenote — pano kipi: panelin kendisi (aynı not kartları) üç dikey sütunda.
+/* NomadApp — pano kipi: panelin kendisi (aynı not kartları) üç dikey sütunda.
    dock.html?board=1 ile açılır; buradaki kurallar yalnızca body.board-mode altında çalışır. */
 
 .bbar, .tagbar { display: none; }

@@ -1,24 +1,28 @@
-# Sidenote
+# NomadApp
 
-(eski adı Kenar Notları)
+(eski adları Sidenote ve Kenar Notları)
 
 Windows için not ve pano uygulaması (Electron). 2.0'dan beri normal bir uygulama penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (Trello gibi). İsteyen eski görünümü, ekranın kenarındaki ince raydan açılan paneli de seçebilir.
+
+3.0'dan beri Android uygulaması da var (APK). Telefonda ekip notları ve İkonlar bulunur; veriler bilgisayardakiyle aynı yerden gelir. Ayrıntılar: [Android (telefon)](#android-telefon).
 
 ## Kurulum (ekip için)
 
 Kurulum dosyası GitHub'daki son sürümden indirilir:
 
-`https://github.com/faruksirin9/Sidenot/releases/latest/download/Sidenote-Setup.exe`
+`https://github.com/faruksirin9/Sidenot/releases/latest/download/NomadApp-Setup.exe`
 
 Windows "bilgisayarınızı korudu" derse **Ek bilgi → Yine de çalıştır**. Bu uyarı yalnızca ilk kurulumda çıkar.
 
-Kurulu Sidenote yeni sürümleri kendiliğinden indirir. İndirme bitince "Sidenote x.y.z hazır · Yeniden başlat" bildirimi çıkar; basılmazsa güncelleme uygulama kapanırken kurulur. Hazır bir güncelleme varken sol alttaki ayarlar düğmesinde yeşil nokta görünür. Elle denetlemek için Ayarlar › **Hakkında** › **Güncellemeleri denetle** ya da tepsi simgesi → **Güncellemeleri denetle**.
+Kurulu NomadApp yeni sürümleri kendiliğinden indirir. İndirme bitince "NomadApp x.y.z hazır · Yeniden başlat" bildirimi çıkar; basılmazsa güncelleme uygulama kapanırken kurulur. Hazır bir güncelleme varken sol alttaki ayarlar düğmesinde yeşil nokta görünür. Elle denetlemek için Ayarlar › **Hakkında** › **Güncellemeleri denetle** ya da tepsi simgesi → **Güncellemeleri denetle**.
+
+Telefon (Android) için: `https://github.com/faruksirin9/Sidenot/releases/latest/download/NomadApp.apk`
 
 ## Yeni sürüm yayınlama
 
 1. `package.json` içindeki `"version"` değerini artır (örnek: `1.3.0` → `1.3.1`).
 2. Değişiklikleri GitHub'a gönder (GitHub Desktop: **Commit to main** → **Push origin**).
-3. GitHub, `.github/workflows/release.yml` ile kurulum dosyasını kendi bilgisayarlarında oluşturur ve sürümü yayınlar (5-10 dakika). İlerlemeyi deponun **Actions** sekmesinde görebilirsin.
+3. GitHub, `.github/workflows/release.yml` ile kurulum dosyasını kendi bilgisayarlarında oluşturur ve sürümü yayınlar (5-10 dakika). Ardından Android dosyası (`NomadApp.apk`) derlenip aynı sürüme eklenir (5-10 dakika daha). İlerlemeyi deponun **Actions** sekmesinde görebilirsin.
 
 Sürüm numarası artırılmadan gönderilen değişiklikler yayınlanmaz; depoda durur ve bir sonraki sürüme girer.
 
@@ -30,13 +34,13 @@ Sürüm numarası artırılmadan gönderilen değişiklikler yayınlanmaz; depod
 
 ## Uygulama penceresi (2.0; 2.1 ve 2.2'de yenilendi)
 
-Sidenote açılınca normal bir pencere gelir: görev çubuğunda durur, `Alt+Tab` ile gelinir, istediğin ekrana taşınıp büyütülür; yeri ve boyutu hatırlanır.
+NomadApp açılınca normal bir pencere gelir: görev çubuğunda durur, `Alt+Tab` ile gelinir, istediğin ekrana taşınıp büyütülür; yeri ve boyutu hatırlanır.
 
 | Ne | Nasıl |
 |---|---|
 | Üst çubuk | Ortada **Kartlarda ara** (`Ctrl+K` ya da `Ctrl+F`; `Esc` temizler). Arama bütün sütunlarda, katlanmış bitenler dahil arar. |
 | Sol menü | Panolar: **Kişisel**, **Ekip**, **İkonlar**. Seçili panonun altında önce **Tümü** (bütün sütunlar yan yana), sonra sütunların adları başlık olarak (ör. Alibugra, Ferdi, Faruk; yanında açık kart sayısı), **Sütun ekle**, sonra görünümler: **Acil**, **Bana atananlar** (ekipte), **Bugün**, **Çöp kutusu**. Bir ada sağ tık: sütun seçenekleri. İkonlar'da gruplar ve **Bildirimler**. En altta profil satırı: adın ve çevrimiçi kişi sayısı; tıklayınca Ayarlar › Ekip açılır. Yanında **Ayarlar**. |
-| Sütun sayfası | Sol menüde bir sütunun adına tıkla: o sütunun kartları durumlarına göre üç bölümde, her bölümde pencerenin genişliğine yan yana dizilir: **Yapılıyor**, **Yapılacak**, **Bitti** (katlı; tıkla: aç / katla). Kaç kart sığacağı Ayarlar › Görünüm › **Sütun genişliği**'ne göre. Kartı başka bir bölüme sürükle: durumu değişir (Yapılıyor boşken orada “kartı buraya sürükle” alanı durur; katlı Bitti'nin başlığına bırakınca kart biter, maddeleri işaretlenir); birkaç saniye **Geri al** ile geri döner. Bölümlerdeki sıra Tümü'deki sütunun sırası da olur (önce Yapılıyor, sonra Yapılacak). Başlıkta **Ekip ›** (tıklayınca Tümü), sütunun adı (çift tıkla: yeniden adlandır), ilerleme, **Kart ekle** (`Ctrl+N`) ve **⋯** (renk, ad, durum panosu, sil). Kartların ardındaki **Kart ekle** kutusu da yeni kart açar. Kartı tutup başka bir kartın soluna ya da sağına bırakarak sırasını değiştir. Kartı sol menüdeki başka bir adın üstüne bırakınca o sütuna taşınır (sona eklenir, **Geri al** ile geri gelir). Arama ve etiketler bu sütunun kartlarını süzer; eşleşen kart başka sütundaysa **göster** ile Tümü'de açılır. Açık sayfa pano başına hatırlanır: Sidenote yeniden açılınca ya da başka panodan dönünce aynı sayfa gelir; panonun adına tıklamak Tümü'ye döner. |
+| Sütun sayfası | Sol menüde bir sütunun adına tıkla: o sütunun kartları durumlarına göre üç bölümde, her bölümde pencerenin genişliğine yan yana dizilir: **Yapılıyor**, **Yapılacak**, **Bitti** (katlı; tıkla: aç / katla). Kaç kart sığacağı Ayarlar › Görünüm › **Sütun genişliği**'ne göre. Kartı başka bir bölüme sürükle: durumu değişir (Yapılıyor boşken orada “kartı buraya sürükle” alanı durur; katlı Bitti'nin başlığına bırakınca kart biter, maddeleri işaretlenir); birkaç saniye **Geri al** ile geri döner. Bölümlerdeki sıra Tümü'deki sütunun sırası da olur (önce Yapılıyor, sonra Yapılacak). Başlıkta **Ekip ›** (tıklayınca Tümü), sütunun adı (çift tıkla: yeniden adlandır), ilerleme, **Kart ekle** (`Ctrl+N`) ve **⋯** (renk, ad, durum panosu, sil). Kartların ardındaki **Kart ekle** kutusu da yeni kart açar. Kartı tutup başka bir kartın soluna ya da sağına bırakarak sırasını değiştir. Kartı sol menüdeki başka bir adın üstüne bırakınca o sütuna taşınır (sona eklenir, **Geri al** ile geri gelir). Arama ve etiketler bu sütunun kartlarını süzer; eşleşen kart başka sütundaysa **göster** ile Tümü'de açılır. Açık sayfa pano başına hatırlanır: NomadApp yeniden açılınca ya da başka panodan dönünce aynı sayfa gelir; panonun adına tıklamak Tümü'ye döner. |
 | Pano başlığı | Pano adı, ekipte çevrimiçi olanların küçük resimleri, ilerleme çubuğu (biten / toplam), sağda **Şablon** ve **Sütun** düğmeleri. Altında **Etiketler** çubuğu. |
 | Sütunlar | Her sekme bir sütun; hepsi aynı genişlikte (Ayarlar › Görünüm › **Sütun genişliği**: Dar / Orta / Geniş). Sütunun üstünde sekmenin renginde ince bir şerit, başlıkta adı ve açık kart sayısı. Başlıktaki **«** sütunu ince bir şeride indirir (adı dikey yazılı kalır, tıklayınca açılır; seçim hatırlanır). |
 | Kartlar | İlk satır kalın başlık, gerisi sönük yazı. Bitmiş maddeler gizlenir, yalnızca bekleyenler görünür (düzenlerken hepsi). Acil ve sabit kartın sağ üst köşesinde küçük simge. Altta rozetler: **Yapılıyor**, son tarih (yaklaşınca sarı, geçince kırmızı “gecikti”), hatırlatıcı, madde ilerlemesi (ör. 2/4) ve atanan kişinin baş harfleri. Son değişiklik zamanı rozetlerin üzerine gelince görünür. Uzun kart 9 satırda kısaltılır; altındaki **Devamı** bütününü açar. Açtığın ya da içine tıklayıp yazdığın kart, sen altındaki **Daralt**'a basana kadar açık kalır (bu bilgisayarda hatırlanır). |
@@ -46,13 +50,13 @@ Sidenote açılınca normal bir pencere gelir: görev çubuğunda durur, `Alt+Ta
 | Kart ekle | Sütunun altındaki **Kart ekle** (ya da `Ctrl+N`, son kullandığın sütuna); boş bırakılan kart silinir. Acil görünümünde eklenen kart acil, Bana atananlar'da eklenen sana atanmış olur. **Şablon** şablondan kart açar. Sütuna metin ya da resim sürükleyip bırakmak da kart açar. |
 | Sütun düzeni | Başlıktan tutup sürükleyerek sütunun yerini değiştir. Adına çift tıklayınca yeniden adlandırılır. **⋯**: renk, yeniden adlandır, **Durum panosunda aç** (Yapılacak / Yapılıyor / Bitti, ayrı pencere), sütunu sil. En sağdaki **Sütun ekle** ya da üstteki **Sütun** yeni sütun (sekme) açar. Fare tekerleği panoda sütunlar arasında yana kaydırır (kartların ve düğmelerin üstündeyken de). Düzenlediğin kartın sütununda aşağı-yukarı kaydırır; **Shift+tekerlek** imlecin altındaki sütunu aşağı-yukarı kaydırır. Bütün sütunlar ekrana sığıyorsa tekerlek sütunu aşağı-yukarı kaydırır. |
 | Görünümler | **Acil**: acil işaretli açık kartlar. **Bana atananlar**: sana atanmış açık kartlar. **Bugün**: son tarihi ya da hatırlatıcısı bugün olan (ya da geçmiş) açık kartlar. Görünümde boş kalan sütunlar gizlenir; başlıktaki görünüm adının **✕**'i ya da **Tümü** hepsini geri getirir. |
-| Kapat | Pencereyi kapatınca Sidenote tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri, yapışkan notlar sürer. `Ctrl+Alt+Space` ya da tepsi simgesi pencereyi öne getirir (öndeyken gizler). Tamamen kapatmak için tepsi simgesine sağ tıkla › **Çıkış**. |
+| Kapat | Pencereyi kapatınca NomadApp tepside çalışmaya devam eder: hatırlatıcılar, ekip bildirimleri, yapışkan notlar sürer. `Ctrl+Alt+Space` ya da tepsi simgesi pencereyi öne getirir (öndeyken gizler). Tamamen kapatmak için tepsi simgesine sağ tıkla › **Çıkış**. |
 | Kartın durumu | **Yapılacak**, **Yapılıyor**, **Bitti**. Sütun sayfasında kartı bölüme sürükle; Tümü'de kartın **⋯** menüsünde **Yapılıyor olarak işaretle** / **Yapılıyor’dan çıkar**; durum panosunda (sütunun ⋯ › Durum panosunda aç) sütunlar arasında sürükle. Yapılıyor kartlarında renkli “Yapılıyor” etiketi. Renkler: Ayarlar › Görünüm › **Durum renkleri** (Yapılacak, Yapılıyor, Bitti; **Varsayılan renklere dön** ile geri); durum panosunda, sayfa bölümlerinde, “Yapılıyor” etiketinde ve bitmiş kartın onay işaretinde kullanılır, yalnız bu bilgisayarda. |
 | Kenar çubuğu | Eski görünüme geçiş: `Ctrl+Shift+G`, sol alttaki kenar çubuğu düğmesi (ayarların yanında), **⋯** menüsü › **Kenar çubuğuna geç**, Ayarlar › Görünüm ya da tepsi menüsü. Kenar çubuğundan geri dönmek için de `Ctrl+Shift+G` (panel açıkken) ya da **⋯** › **Uygulama penceresine geç**. Geçince yeni görünüm nasıl dönüleceğini bir kez söyler. Notlar ikisinde de aynı. |
 
 ## Kullanım (kenar çubuğu ve kartlar)
 
-Kenar çubuğu seçildiyse Sidenote ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kısa bir an bekleyince panel açılır. Panelin solunda **Kişisel | Ekip** düğmesi ve sekmeler, sağında notlar var. Ayarlar da panelin içinde açılır.
+Kenar çubuğu seçildiyse NomadApp ekranın kenarında ince bir ray olarak durur. Fareyi raya getirip kısa bir an bekleyince panel açılır. Panelin solunda **Kişisel | Ekip** düğmesi ve sekmeler, sağında notlar var. Ayarlar da panelin içinde açılır.
 
 | Ne | Nasıl |
 |---|---|
@@ -71,13 +75,13 @@ Kenar çubuğu seçildiyse Sidenote ekranın kenarında ince bir ray olarak duru
 | Ayarlar | Sol alttaki ayar düğmesi: **Görünüm**, **Davranış**, **Ekip**, **Claude**, **Hakkında**. **Notlara dön** ile çıkılır. |
 | Tema | Ayarlar › Görünüm: **Gece** (varsayılan), **Açık**, **Sistem** (Windows'un temasını izler) ya da **Özel**. |
 | Özel tema | Ayarlar › Görünüm › **Özel**: arka plan, kenar sütunu, not kartı ve vurgu rengini kendin seç ya da hazır karışımlardan birini al (Grafit, Orman, Okyanus, Mor gece, Kahve, Kum, Nane, Gül). Yazı renkleri okunaklı kalacak şekilde kendiliğinden ayarlanır; seçtiğin renklerde yazılar zor okunacaksa uyarı çıkar. Hızlı not penceresi de bu renkleri kullanır. |
-| Yazı tipi | Ayarlar › Görünüm: not ve yapışkan not için ayrı yazı tipi ve boyut (**A− / A+**). Listede hazırların yanında bilgisayarında kurulu bütün yazı tipleri var. Yeni kurduğun yazı tipleri Sidenote yeniden başlayınca listeye girer. |
+| Yazı tipi | Ayarlar › Görünüm: not ve yapışkan not için ayrı yazı tipi ve boyut (**A− / A+**). Listede hazırların yanında bilgisayarında kurulu bütün yazı tipleri var. Yeni kurduğun yazı tipleri NomadApp yeniden başlayınca listeye girer. |
 | Rayı taşı | Rayın üstündeki tutamacı sürükleyip herhangi bir ekranda bırak; kenara yakın bırakırsan yapışır. Ya da Ayarlar › Görünüm › Konum: **Sol / Sağ / Üst** ve **Ekran 1 / 2 / 3** ("Ekran numaralarını göster" hangisinin hangisi olduğunu gösterir). |
 | Oyun modu | Sol alttaki oyun kolu düğmesi (ya da Ayarlar › Davranış). Açıkken panel ancak fare rayda 1,5 sn bekleyince açılır, ray bu sürede dolar; o zamana kadar tıklamalar oyuna geçer. |
-| Arkada kalabilir | Sol alttaki katman düğmesi (ya da Ayarlar › Davranış, ya da tepsi menüsü). Açıkken Sidenote, yapışkan notlar ve büyük resim pencereleri her zaman üstte durmaz: başka bir pencereye tıklayınca onların arkasında kalır (PureRef'teki "Always on top" kapalıyken olduğu gibi). Panel açılınca, kısayolla (`Ctrl+Alt+Space`) ya da tepsi simgesine tıklayınca bir kez öne gelir. Kapatınca her şey yine en üstte durur. |
+| Arkada kalabilir | Sol alttaki katman düğmesi (ya da Ayarlar › Davranış, ya da tepsi menüsü). Açıkken NomadApp, yapışkan notlar ve büyük resim pencereleri her zaman üstte durmaz: başka bir pencereye tıklayınca onların arkasında kalır (PureRef'teki "Always on top" kapalıyken olduğu gibi). Panel açılınca, kısayolla (`Ctrl+Alt+Space`) ya da tepsi simgesine tıklayınca bir kez öne gelir. Kapatınca her şey yine en üstte durur. |
 | Kod bloğu | **⋯ → Kod bloğu ekle** ya da satıra ```` ``` ```` yazıp `Enter` (dil adı da yazılabilir: ```` ```js ````). Bloğun içinde `Enter` yeni satır, en sonda iki kez `Enter` bloktan çıkar. **Kopyala** düğmesi içeriği panoya alır. Satır içinde `` `komut` `` yazarsan tıklayınca kopyalanır (yazarken `Ctrl`+tık). |
 | Linkler | http(s) ile başlayan adresler tıklanabilir, tarayıcıda açılır. Notu yazarken bağlantıyı açmak için `Ctrl`+tık. |
-| Pano | Panel başlığındaki sütun düğmesi (ya da sekmenin **⋯** menüsünde **Pano olarak aç**): sekmenin notları ayrı bir pencerede **Yapılacak / Yapılıyor / Bitti** sütunlarında açılır (Trello gibi). Kartlar paneldeki notların aynısıdır: sabitle, kopyala, yapışkan not, tamamlandı, **⋯** menüsü (yazı tipi, not ve yazı rengi, madde, kod bloğu, resim, hatırlatıcı, başka sekmeye taşı, sil), yazarken araç çubuğu, resim şeridi, ekipte kilit. Panele eklenen her özellik panoda da olur. Pencereyi istediğin monitöre taşı, büyüt; açık panolar Sidenote yeniden açılınca aynı yerde gelir. Kartı tutup başka sütuna ya da sıraya sürükle; bırakılan sıra kaydedilir. **Bitti**'ye bırakılan kart tamamlanır (maddeleri işaretlenir), Bitti'den çıkarılınca önceki hâline döner. Son maddesi işaretlenen kart kendiliğinden Bitti'ye geçer. Karta tıklayınca tıkladığın yerde yazarsın; kutuya tıklamak yalnızca işaretler. **Kart ekle** sütunun altında yeni kart açar (`Ctrl+N` Yapılacak'a; boş bırakılan kart silinir). Üstteki sekme adına tıklayıp başka sekmenin panosuna geç. Ekip sekmelerinde de çalışır. Panelde **Yapılıyor** sütunundaki notlar "Yapılıyor" etiketiyle görünür. |
+| Pano | Panel başlığındaki sütun düğmesi (ya da sekmenin **⋯** menüsünde **Pano olarak aç**): sekmenin notları ayrı bir pencerede **Yapılacak / Yapılıyor / Bitti** sütunlarında açılır (Trello gibi). Kartlar paneldeki notların aynısıdır: sabitle, kopyala, yapışkan not, tamamlandı, **⋯** menüsü (yazı tipi, not ve yazı rengi, madde, kod bloğu, resim, hatırlatıcı, başka sekmeye taşı, sil), yazarken araç çubuğu, resim şeridi, ekipte kilit. Panele eklenen her özellik panoda da olur. Pencereyi istediğin monitöre taşı, büyüt; açık panolar NomadApp yeniden açılınca aynı yerde gelir. Kartı tutup başka sütuna ya da sıraya sürükle; bırakılan sıra kaydedilir. **Bitti**'ye bırakılan kart tamamlanır (maddeleri işaretlenir), Bitti'den çıkarılınca önceki hâline döner. Son maddesi işaretlenen kart kendiliğinden Bitti'ye geçer. Karta tıklayınca tıkladığın yerde yazarsın; kutuya tıklamak yalnızca işaretler. **Kart ekle** sütunun altında yeni kart açar (`Ctrl+N` Yapılacak'a; boş bırakılan kart silinir). Üstteki sekme adına tıklayıp başka sekmenin panosuna geç. Ekip sekmelerinde de çalışır. Panelde **Yapılıyor** sütunundaki notlar "Yapılıyor" etiketiyle görünür. |
 | Acil | Notun üzerindeki bayrak düğmesi ya da **⋯ › Acil olarak işaretle**: not kırmızı şeritli ve **ACİL** etiketli olur, kendi sekmesinde kalır. Sol sütunun en üstündeki **Acil** sayfası bütün sekmelerdeki acil notları tek yerde gösterir (her kartta hangi sekmeden geldiği yazar). Oraya not eklenmez; orada yapılan düzeltme, işaretleme ve tamamlama notun kendisinde yapılır. Ekip notunda acil işareti herkeste görünür. Eskiden açtığın "Acil" adlı bir sekme varsa Acil sayfasındaki **Hepsini işaretle** ile notlarını işaretleyebilirsin. |
 | Kişi ve son tarih | Notun **⋯ › Kişi ve son tarih…**: kim yapacak (ekipte ekip listesinden seç ya da ad yaz) ve son tarih (Bugün / Yarın / Cuma / Gelecek hafta ya da istediğin tarih-saat). Notun altında kişinin baş harfleri ve son tarih görünür; son tarihi geçen, tamamlanmamış not kırmızı çerçeveli olur ve "gecikti" yazar. **Son tarihte bana hatırlat** işaretliyse (varsayılan) aynı zamana hatırlatıcı kurulur. Panoda **Bana atananlar** süzgeci yalnızca sana atanan kartları gösterir. |
 | @bahsetme | Ekip notunda `@Ali` (ya da tam adı `@Ali Veli`) yaz: yazmayı bitirince (birkaç saniye sonra) Ali'ye Windows bildirimi gider, tıklayınca not açılır. Aynı kişiden aynı notta ikinci kez bahsetmek yeniden bildirim göndermez. Ali o an kapalıysa açınca alır. |
@@ -87,34 +91,34 @@ Kenar çubuğu seçildiyse Sidenote ekranın kenarında ince bir ray olarak duru
 | Çöp kutusu | Silinen not (ve silinen sekmenin notları) 30 gün sol sütunun altındaki **Çöp kutusu**'nda durur: hangi sekmeden, ne zaman (ekipte kimin) sildiği ve kaç gün kaldığı yazar. **Geri getir** notu eski sekmesine (sekme yoksa açık sekmeye) koyar. Tek tek **kalıcı sil** ya da **Boşalt**. 30 gün dolunca kendiliğinden silinir. Ekip notlarının çöp kutusu ortaktır: ekipte herkes görür ve geri getirebilir. Claude'un sildiği notlar da buraya gelir. |
 | Etiket | Notun herhangi bir yerine `#bug`, `#arayüz` gibi yaz: renkli etiket olur (her etiketin rengi sabit, ekipte herkeste aynı). Harfle başlamalı (`#12` etiket değil); büyük/küçük harf fark etmez. Panelde etikete tıklayınca o etiketi arar; panoda tıklayınca o etiketli kartları süzer. |
 | Panoda arama ve süzgeç | Panonun üstündeki **Kartlarda ara** kutusu (`Ctrl+F`): yazdıkça yalnızca eşleşen kartlar kalır. Altındaki **Etiketler** çubuğundan bir ya da birkaç etiket seç: seçilenlerden herhangi birini taşıyan kartlar görünür, sütun sayıları "görünen/toplam" olur. **Süzgeci temizle** ya da `Esc` hepsini geri getirir. Süzgeç açıkken de kart sürüklenebilir. |
-| Hatırlatıcı | Notun **⋯ › Hatırlatıcı kur…** menüsü ya da panodaki kartın zil düğmesi: **1 saat sonra**, **Bu akşam 20:00**, **Yarın 09:00**, **Pazartesi 09:00** ya da istediğin tarih ve saat. Notun altında zil ve zaman görünür. Vakti gelince Windows bildirimi çıkar (panelde de yazar); bildirime tıklayınca panel açılıp not gösterilir. Hatırlatıcı bir kez çalar. Sidenote kapalıyken vakti gelenler açılışta çalar. Ekip notundaki hatırlatıcı yalnızca senin bilgisayarında durur, ekibe gitmez. |
+| Hatırlatıcı | Notun **⋯ › Hatırlatıcı kur…** menüsü ya da panodaki kartın zil düğmesi: **1 saat sonra**, **Bu akşam 20:00**, **Yarın 09:00**, **Pazartesi 09:00** ya da istediğin tarih ve saat. Notun altında zil ve zaman görünür. Vakti gelince Windows bildirimi çıkar (panelde de yazar); bildirime tıklayınca panel açılıp not gösterilir. Hatırlatıcı bir kez çalar. NomadApp kapalıyken vakti gelenler açılışta çalar. Ekip notundaki hatırlatıcı yalnızca senin bilgisayarında durur, ekibe gitmez. |
 | Yapışkan not | Notun üzerindeki yapışkan not düğmesi: not her zaman üstte duran küçük bir pencerede açılır, panelle anlık eşitlenir. Konumu hatırlanır. Kapatmak notu silmez. |
 | Hızlı not | `Ctrl+Alt+N` (`Tab`: sekme değiştir, `Enter`: kaydet, `Esc`: kapat) |
 | Resim | Resmi panele, bir nota ya da sol sütundaki bir sekmeye sürükle, ya da `Ctrl+V`. Yazma kutusundaki resim düğmesi panodaki resmi yeni not yapar. |
 | Küçük resim boyutu | Notun resim başlığındaki **− / +** (satırda 5 / 3 / 2 / 1 resim). |
 | Büyük görme | Resme tıkla: ayrı pencerede açılır. Tekerlek ya da − / + ile büyüt-küçült, sürükleyerek kaydır, çift tık ya da `0` ile sığdır, `%` yazısına tıkla ya da `1` ile gerçek boyut. |
 | Resmi kaldır | Resme sağ tıkla (Geri al ile geri gelir). |
-| Kapat | **⋯ → Sidenote’u kapat** ya da Ayarlar › Hakkında. Notlar kayıtlı kalır. |
+| Kapat | **⋯ → NomadApp’ı kapat** ya da Ayarlar › Hakkında. Notlar kayıtlı kalır. |
 
 ## Ekip notları (ekiple ortak)
 
 Sol üstteki **Kişisel | Ekip** düğmesi kişisel notlarla ekip notları arasında geçiş yapar. Raydaki kişi simgesi de aynı işi görür: tek kişi kişisel, iki kişi ekip notlarının gösterildiğini söyler; tıklayınca diğerine geçer. Ekip sayfasında ray ve yazma kutusu yeşil-mavi olur, başlıkta **EKİP** yazar. **Ekip** düğmesinin yanındaki nokta bağlantıyı gösterir: yeşil bağlı, sarı bekliyor.
 
 - Ekip notları ekibin ortak Firebase projesinde durur. Biri yazdığında not birkaç saniye içinde herkeste görünür.
-- Sol altta **ÇEVRİMİÇİ** listesinde o an Sidenote'u açık olan ekip arkadaşların görünür (ekip koduyla kullanımda).
+- Sol altta **ÇEVRİMİÇİ** listesinde o an NomadApp'ı açık olan ekip arkadaşların görünür (ekip koduyla kullanımda).
 - Biri bir notu düzenlerken not başkalarına kilitlenir ve üzerinde "Ahmet düzenliyor…" yazar.
 - Her notun altında son değiştirenin adı görünür.
 - Ekip notlarına da resim eklenir: düzenlerken `Ctrl+V`, sürükle-bırak ya da **⋯ › Panodaki resmi ekle**. Resim gönderilmeden önce küçültülür (en uzun kenar 2560 px, büyük olanlar JPEG) ve ekibin Firebase'inde panodan ayrı bir yerde durur; her arkadaşın bilgisayarına bir kez iner. İnternet yokken eklenen resim bağlantı gelince gönderilir. Tek resim en fazla 4 MB.
 - Ekip notu da yapışkan not olarak ekrana alınabilir. Yapışkanda yazmaya başlayınca not kilitlenir; başkası düzenliyorsa yapışkanda "Ahmet düzenliyor…" yazar ve yazılamaz.
 - İnternet yokken yazılanlar bekler ve bağlantı gelince gönderilir.
 - Kişisel notlar Firebase'e hiç gitmez.
-- Hesap gerekmez: ekibi kuran kişi Firebase kodunu yapıştırır, Sidenote gizli bir ekip kodu (`SN2:…`) üretir. Bu kodu yapıştırıp adını yazan ekibe katılır. Kodu yalnızca ekibinle paylaş.
+- Hesap gerekmez: ekibi kuran kişi Firebase kodunu yapıştırır, NomadApp gizli bir ekip kodu (`SN2:…`) üretir. Bu kodu yapıştırıp adını yazan ekibe katılır. Kodu yalnızca ekibinle paylaş.
 - Ekibe katılım için Ayarlar › **Ekip** › **Davet mesajını kopyala**: indirme bağlantısı, 3 adım ve ekip kodu tek mesajda.
 - Kurulum için `firebase/FIREBASE_KURULUM.md` dosyasına bak. Bu kurulumu yalnızca ekibi kuran kişi bir kez yapar.
 
 ## İkon sayfası (ikon sanatçısıyla çalışma)
 
-Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir listede durur; ikon sanatçısı da Sidenote'u kurup aynı ekip koduyla katılır.
+Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir listede durur; ikon sanatçısı da NomadApp'ı kurup aynı ekip koduyla katılır.
 
 - **Liste (2.3):** ikonlar durumlarına göre bölümlerde: önce **Başlanmadı**, **Referans iletildi**, **Başlandı**, **Çizildi**; **Boyandı** ve **Oyunda** altta katlı (başlığa tıkla: aç / katla, seçim hatırlanır). Katlı bölümde yalnızca yeni olanlar görünür, başlıkta “N yeni” yazar (sanatçının yeni boyadığı ikon gözden kaçmaz). Her ikon bir kutucuk: önizleme, Türkçe ad, altında İngilizcesi. Kutucukta yalnızca **YENİ**, okunmamış sayısı ve son 24 saatte değiştiyse zamanı durur; durum, asset adı, grup, dosya ve mesaj sayısı üzerine gelince görünür. Her durumun kendi rengi var (gri, mavi, turuncu, sarı, mor, yeşil). Üstte arama, durum süzgeçleri (yalnız içinde ikon olanlar; arama ya da süzgeç açıkken bütün bölümler açık) ve ilerleme çubuğu. Sol sütunda gruplar (Interactables, NPC…).
 - **Revize geldi (2.5):** bitmiş ya da yolda bir ikon için revize gelince işaretle: ikon sayfasında adımların altındaki **Revize geldi** düğmesi (ya da kutucuğu sürüklerken üstteki şeritte **Revize**). İkon listede en üstteki pembe **Revize geldi** bölümüne geçer (adımları korunur); üstte **Revize** süzgeci ve ilerleme satırında “N revize” çıkar. Karşı tarafa Windows bildirimi gider (“Faruk revize istedi”), zilde ve bildirimlerde görünür. İşaretleyince mesaj kutusu açılır: ne değişeceğini **Yazışma**'ya yaz. İkon sayfasında kimin ne zaman istediği yazar; revize bitince **Revize bitti**'ye bas (ya da kutucuğu eski bölümüne sürükle), ikon önceki durumuna döner.
@@ -146,6 +150,26 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 - Hatırlatıcılar her zaman gelir; susturmak onları etkilemez.
 - Tepsideki simgeye sağ tıklayıp **Bildirimler**'den de Ekip / İkon bildirimlerini açıp kapatabilir, susturabilir ya da ayarları açabilirsin.
 
+## Android (telefon)
+
+Google Play yok; uygulama doğrudan APK dosyasıyla kurulur ve yalnızca ekip içinde kullanılır.
+
+- **Telefonda olanlar:** ekip notları (sütunlar, kartlar, maddeler, durum, acil, kime atandığı, son tarih, resimler, çöp kutusu) ve İkonlar (adımlar, görseller, final dosyalar, yazışma, bildirimler, çöp kutusu). Kişisel notlar telefonda yok.
+- **Kurulum:** telefonda APK bağlantısını aç, dosyayı indir ve aç. Telefon “bilinmeyen uygulamalar” için izin isterse tarayıcıya izin ver. Sonra bilgisayardaki NomadApp'te Ayarlar › Ekip › **Yalnızca kodu kopyala** ile alınan kodu telefona gönder ve uygulamaya yapıştır.
+- **Güncelleme:** yeni sürüm çıkınca uygulamanın üstünde “NomadApp x.y.z hazır · İndir” çıkar; indirip açınca üstüne kurulur, veriler kalır. Ayarlar › Sürüm › **Güncellemeleri denetle** ile elle de bakılabilir.
+- **Bildirimler:** @bahsetmeler, sana gönderilen notlar ve ikon olayları (adım, revize, yazışma, yeni dosya). Uygulama açıkken ya da arka planda çalışırken gelir; telefon uygulamayı tamamen kapatınca gelmez (sunucu yok, ücretsiz plan yeterli). Ayarlar'dan ekip ve ikon bildirimleri ayrı ayrı kapatılabilir.
+- **Final dosyalar:** resimler uygulamada açılır; PSD gibi diğer dosyalar **Aç** ile telefonun paylaş menüsünden başka bir uygulamaya ya da Dosyalar'a gönderilir.
+
+### İmza anahtarı (bir kez)
+
+Telefonların güncellemeyi eski sürümün üstüne kurabilmesi için her APK aynı anahtarla imzalanır. Anahtar depoda **durmaz**; GitHub'ın gizli ayarlarında durur:
+
+1. GitHub'da depo › **Settings** › **Secrets and variables** › **Actions** › **New repository secret**.
+2. `ANDROID_KEYSTORE_B64` ve `ANDROID_KEYSTORE_PASSWORD` adlarıyla iki gizli değer ekle (değerler, anahtarla birlikte verilen metin dosyasında).
+3. Anahtar dosyasının (`.jks`) bir yedeğini depo dışında sakla. Kaybolursa yeni anahtarla çıkan sürüm eskisinin üstüne kurulmaz; herkesin uygulamayı silip yeniden kurması gerekir.
+
+Anahtar eklenmeden gönderilen sürümde Windows kurulumu yine yayınlanır; yalnızca Android işi “imza anahtarı eklenmemiş” hatasıyla durur. Anahtarı ekleyince Actions › **Sürüm yayınla** › **Run workflow** ile APK eklenir.
+
 ## Claude ile kullanım (MCP)
 
 Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle", "shader maddesini bitti işaretle", "notlarımda LOD geçenleri bul" gibi. Panoyu da bilir: "Yapılıyor'da ne var?", "kuyruk kartını Bitti'ye al", "#bug etiketli kartları listele", "yarın 10'da bana bu notu hatırlat" diyebilirsin.
@@ -155,7 +179,7 @@ Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle"
 
 - Anahtar kapalıyken Claude notlara hiçbir şekilde erişemez (ne okuyabilir ne yazabilir). Kapatmak anında etkilidir.
 - Bağlantı uygulamanın kendi exe'si ile çalışır: Node.js ya da proje klasörü gerekmez.
-- Sidenote açıksa değişiklikler panelde anında görünür. Kapalıysa dosyaya yazılır, uygulama açılınca görünür.
+- NomadApp açıksa değişiklikler panelde anında görünür. Kapalıysa dosyaya yazılır, uygulama açılınca görünür.
 - Yerel bağlantı sadece bu bilgisayardan (127.0.0.1) ve her açılışta değişen bir anahtarla çalışır.
 - Araçlar: list_tabs, list_notes (sütuna / etikete göre süzülebilir), get_note, search_notes, add_note, update_note, set_task, set_column (panoda Yapılacak / Yapılıyor / Bitti), set_reminder (hatırlatıcı), move_note, delete_note, add_tab, update_tab, open_sticky. Yanıtlarda her notun sütunu, etiketleri ve hatırlatıcısı da var.
 - Claude bağlantısı yalnızca kişisel notlarda çalışır (ekip notlarında değil).
@@ -163,7 +187,7 @@ Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle"
 
 ## Veriler
 
-Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınmadan aynen kullanılıyor.
+Ad NomadApp olsa da veri klasörü eski adla kalıyor, böylece notlar taşınmadan aynen kullanılıyor.
 
 
 - Notlar: `%APPDATA%\KenarNotlari\notes.json`
@@ -193,4 +217,7 @@ Ad Sidenote olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `src/preload.js`: arayüz ile ana süreç arasındaki köprü
 - `src/company.js`: ekip notları senkronu (Firebase Realtime Database, canlı akış, kilit, kim çevrimiçi, çevrimdışı kuyruk)
 - `firebase/database.rules.json`: Firebase güvenlik kuralları · `firebase/FIREBASE_KURULUM.md`: kurulum rehberi
-- `.github/workflows/release.yml`: GitHub'da kurulum dosyasını oluşturup sürümü yayınlayan otomatik iş
+- `.github/workflows/release.yml`: GitHub'da kurulum dosyasını ve Android APK'sını oluşturup sürümü yayınlayan otomatik iş
+- `mobile/web/`: Android uygulamasının arayüzü (`index.html`, `mobile.js`, `mobile.css`). Ekip eşitlemesi (`src/company.js`) ve İkon sayfası (`src/iconview.js`) bilgisayardakiyle aynı dosyalardır
+- `mobile/build-web.js`: telefon arayüzünü `mobile/www` klasörüne toplar · `mobile/patch-android.js`: Android projesini ayarlar (sürüm, simgeler, imza)
+- `mobile/capacitor.config.json`, `mobile/package.json`: Android paketi (Capacitor) ayarları · `mobile/res/`: uygulama ve bildirim simgeleri

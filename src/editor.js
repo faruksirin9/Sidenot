@@ -1,4 +1,4 @@
-// Sidenote — not düzenleyici
+// NomadApp — not düzenleyici
 // Not her zaman göründüğü gibi düzenlenir: tıklanan yere imleç gelir, sürükleyince seçilir.
 // Yapılacaklar yazarken de onay kutusu olarak kalır; kod blokları kod olarak kalır.
 // Notun metin biçimi değişmez (ekip, yapışkan not ve Claude aynı biçimi okur):
