@@ -2360,6 +2360,7 @@
     isReady: () => companyReady(),
     isActive: () => isIcons() && panelOpen && view === 'notes',
     goTeam: () => openSettings('team'),
+    confirm: (msg, cb, o) => confirmBox(msg, cb, o),
     show: () => { if (!isIcons()) setSpace('icons', true); view = 'notes'; if (!panelOpen) openPanel(); else renderPanel(); },
     openBig: () => api.openBoard('icons', 'icons'),
     onChange: () => { updateIconDot(); if (isIcons() || APP) renderTabsIfChanged(); }
@@ -2380,7 +2381,7 @@
     const c = iconView.counts(), cur = iconView.group;
     const row = (key, label, cnt, icon) => {
       const b = document.createElement('button');
-      b.className = 'side-row' + (view === 'notes' && cur === key && iconView.mode !== 'feed' ? ' on' : '');
+      b.className = 'side-row' + (view === 'notes' && cur === key && iconView.mode !== 'feed' && iconView.mode !== 'trash' ? ' on' : '');
       b.title = label;
       b.innerHTML = (icon ? Icons.svg(icon) : '<i class="dot"></i>') + '<span class="name"></span><span class="cnt"></span>';
       b.querySelector('.name').textContent = label;
@@ -2398,6 +2399,14 @@
     f.querySelector('.cnt').textContent = c.events || '';
     f.onclick = () => { view = 'notes'; if (!panelOpen) openPanel(); iconView.openFeed(); };
     tabsEl.appendChild(f);
+    // çöp kutusu: silinen ikonlar 30 gün
+    const tr = document.createElement('button');
+    tr.className = 'side-row special ic-side-trash' + (view === 'notes' && iconView.mode === 'trash' ? ' on' : '');
+    tr.title = 'Silinen ikonlar 30 gün burada durur, geri getirilebilir';
+    tr.innerHTML = Icons.svg('trash') + '<span class="name">Çöp kutusu</span><span class="cnt"></span>';
+    tr.querySelector('.cnt').textContent = c.trash || '';
+    tr.onclick = () => { view = 'notes'; if (!panelOpen) openPanel(); iconView.openTrash(); };
+    tabsEl.appendChild(tr);
   }
   $('railSpace').addEventListener('click', () => {
     // ikonlarda yenilik varsa kırmızı noktalı düğme bildirimleri açar
@@ -3353,10 +3362,13 @@
     if (space === 'icons' && companyReady() && iconView) {
       const cur = iconView.group, mode = iconView.mode;
       const open = g => { view = 'notes'; applyClasses(); iconView.setGroup(g); renderPanel(); renderTabs(); };
-      row('asub', Icons.svg('palette'), 'Tümü', ic.all, notesView && cur === 'all' && mode !== 'feed', () => open('all'));
-      for (const g of iconView.groups()) row('asub', '<i class="dot sm"></i>', g, ic['g:' + g], notesView && cur === g && mode !== 'feed', () => open(g));
+      const listMode = mode !== 'feed' && mode !== 'trash';
+      row('asub', Icons.svg('palette'), 'Tümü', ic.all, notesView && cur === 'all' && listMode, () => open('all'));
+      for (const g of iconView.groups()) row('asub', '<i class="dot sm"></i>', g, ic['g:' + g], notesView && cur === g && listMode, () => open(g));
       row('asub ic-side-feed' + (ic.events ? ' has' : ''), Icons.svg('bell'), 'Bildirimler', ic.events, notesView && mode === 'feed',
         () => { view = 'notes'; applyClasses(); renderPanel(); iconView.openFeed(); renderTabs(); });
+      row('asub ic-side-trash', Icons.svg('trash'), 'Çöp kutusu', ic.trash, notesView && mode === 'trash',
+        () => { view = 'notes'; applyClasses(); renderPanel(); iconView.openTrash(); renderTabs(); }, 'Silinen ikonlar 30 gün burada durur, geri getirilebilir');
     }
   }
   // başka panoya geçince o panoda en son açık sayfa (ya da Tümü) gelir; açık panonun adına tıklamak Tümü'ye döner

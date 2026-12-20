@@ -965,6 +965,22 @@ function start() {
   // Bekleyen silmeler ayarlarda durur: uygulama bu arada kapansa da sonraki açılışta tamamlanır.
   const ICON_PURGE_MS = Number(process.env.KN_ICON_PURGE_MS) || 20000;
   let iconPurgeT = null, iconPurgeBusy = false;
+  // kalıcı silinen ikonun dosyaları: baytlar aynı bekleyen silme listesinden silinir (bağlantı yoksa sonra)
+  function queueFileBytes(icon, fids) {
+    if (!fids || !fids.length) return;
+    const trash = settings.iconFileTrash && typeof settings.iconFileTrash === 'object' ? settings.iconFileTrash : (settings.iconFileTrash = {});
+    for (const fid of fids) trash[fid] = { icon, at: 0 };
+    saveSettings();
+    purgeIconFilesSoon(500);
+  }
+  // çöpte 30 günü dolan ikonlar kalıcı silinir (ekipte açık olan herhangi bir bilgisayar yapar; saatte bir bakılır)
+  let iconTrashCheckedAt = 0;
+  const ICON_TRASH_CHECK_MS = process.env.KN_ICON_TRASH_CHECK_MS !== undefined ? Number(process.env.KN_ICON_TRASH_CHECK_MS) : 3600e3;
+  function purgeOldIconTrash() {
+    if (Date.now() - iconTrashCheckedAt < ICON_TRASH_CHECK_MS || !company.canImages()) return;
+    iconTrashCheckedAt = Date.now();
+    for (const id of company.iconTrashExpired(30)) queueFileBytes(id, company.iconPurge(id));
+  }
   function purgeIconFilesSoon(ms = ICON_PURGE_MS + 500) { clearTimeout(iconPurgeT); iconPurgeT = setTimeout(purgeIconFiles, ms); }
   async function purgeIconFiles() {
     const trash = settings.iconFileTrash;
@@ -1048,8 +1064,16 @@ function start() {
 
   ipcMain.handle('icons:get', () => company.iconsState());
   ipcMain.on('icons:patch', (e, id, fields) => company.iconPatch(id, fields));
-  ipcMain.handle('icons:create', (e, fields) => { const id = newId(); return company.iconPatch(id, { group: 'Interactables', ...(fields || {}) }) ? id : null; });
+  ipcMain.handle('icons:create', (e, fields) => { const id = newId(); return company.iconPatch(id, { group: 'Interactables', ...(fields || {}) }, { create: true }) ? id : null; });
+  // silmek çöp kutusuna taşır; oradan geri getirilir ya da kalıcı silinir (dosya baytları da)
   ipcMain.on('icons:delete', (e, id) => company.iconDelete(id));
+  ipcMain.handle('icons:trash', () => company.iconTrashState());
+  ipcMain.handle('icons:restore', (e, id) => (company.iconRestore(id) ? { ok: true } : { error: 'Geri getirilemedi' }));
+  ipcMain.handle('icons:purge', (e, ids) => {
+    let n = 0;
+    for (const id of Array.isArray(ids) ? ids.slice(0, 2000) : [ids]) { const fids = company.iconPurge(id); if (fids) { n++; queueFileBytes(id, fids); } }
+    return n ? { ok: true, n } : { error: 'Bulunamadı' };
+  });
   ipcMain.on('icons:chat', (e, id, text, images) => company.iconChatAdd(id, text, images));
   ipcMain.on('icons:chatDelete', (e, id, mid) => company.iconChatDelete(id, mid));
   ipcMain.on('icons:chatRestore', (e, id, m) => company.iconChatRestore(id, m));
@@ -1123,7 +1147,7 @@ function start() {
         steps: Object.fromEntries(['ref', 'started', 'drawn', 'painted', 'ingame'].map(k => [k, !!(it.steps && it.steps[k])])),
         preview: await img(it.preview), shot: await img(it.shot)
       };
-      company.iconPatch(newId(), fields, { quiet: true });
+      company.iconPatch(newId(), fields, { quiet: true, create: true });
       added++;
       if (i % 10 === 9) toDock('icons:progress', { done: i + 1, total: data.icons.length });
     }
@@ -1477,8 +1501,10 @@ function start() {
   });
   company.on('locks', l => { toDock('company:locks', l); teamStickiesLocks(l); });
   company.on('inbox', m => handleInbox(m));
-  company.on('icons', list => {
-    toDock('icons:data', list); fetchTeamImageNames(iconImageNames(list)); iconActivity(list); exportIconsSoon(); trackIconFiles(list);
+  company.on('icons', (list, trash) => {
+    toDock('icons:data', list, trash || []);
+    fetchTeamImageNames([...iconImageNames(list), ...(trash || []).flatMap(t => [t.preview, t.shot])].filter(Boolean));
+    iconActivity(list); exportIconsSoon(); trackIconFiles(list); purgeOldIconTrash();
     if (settings.iconFileTrash && Object.keys(settings.iconFileTrash).length && !iconPurgeT) purgeIconFilesSoon(3000);   // önceki açılıştan kalan silmeler
   });
   company.on('presence', l => toDock('company:presence', l));

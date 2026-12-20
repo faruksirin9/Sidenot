@@ -306,6 +306,18 @@ body.icons-board .ic-imgs { --imgh: 240px; }
 .ic-ev.k-ingame .ic-evi { background: rgba(84, 170, 110, .18); color: var(--ok); }
 .ic-ev.k-file .ic-evi { background: rgba(98, 152, 226, .16); color: #4E86D2; }
 .ic-ev.k-revise .ic-evi { background: rgba(214, 69, 126, .18); color: #D6457E; }
+/* çöp kutusu */
+.ic-trinfo { font-size: 12px; line-height: 1.45; color: var(--muted); padding: 2px 2px 6px; grid-column: 1 / -1; }
+.ic-trash .ic-events > .empty { grid-column: 1 / -1; }
+.ic-ev.ic-tr { opacity: 1; cursor: default; align-items: center; }
+.ic-ev.ic-tr .ic-meta { white-space: normal; line-height: 1.4; }
+.ic-ev.ic-tr:hover { border-color: var(--card-line); }
+.ic-tra { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.ic-tra .btn { height: 28px; padding: 0 10px; font-size: 12px; }
+.ic-tra .icon-btn { width: 28px; height: 28px; color: var(--muted); }
+.ic-tra .icon-btn:hover { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.ic-empty { height: 28px; padding: 0 9px; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; flex-shrink: 0; }
+.ic-empty .ic { width: 13px; height: 13px; }
 body.space-icons .side-row.ic-side-feed.has .cnt { background: var(--danger); color: #fff; border-radius: 8px; padding: 0 5px; }
 body.icons-board .ic-events { display: flex; max-width: 760px; }
 .rail-space { position: relative; }

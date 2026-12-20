@@ -52,7 +52,7 @@
   // tarayıcı önizlemesi için sahte veri deposu (gerçeği ekip verisinde)
   function fakeApi(api) {
     const st = window.__iconStore = window.__iconStore || { list: [], cbs: [], folder: '', imports: null };
-    const emit = () => { const cp = JSON.parse(JSON.stringify(st.list)); st.cbs.forEach(cb => cb(cp)); };
+    const emit = () => { const cp = JSON.parse(JSON.stringify(st.list)), tr = JSON.parse(JSON.stringify(st.trash || [])); st.cbs.forEach(cb => cb(cp, tr)); };
     const me = () => (window.__co && window.__co.st.user) || { uid: 'me', name: 'Ben' };
     const find = id => st.list.find(x => x.id === id);
     const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -76,7 +76,21 @@
         st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, started: false, drawn: false, painted: false, ingame: false, revise: false }, stepBy: {}, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
         setTimeout(emit); return id;
       },
-      iconDelete: id => { st.list = st.list.filter(x => x.id !== id); setTimeout(emit); },
+      iconDelete: id => {
+        const ic = find(id); if (!ic) return;
+        st.list = st.list.filter(x => x.id !== id);
+        st.trash = [{ ...ic, files: ic.files.length, chat: ic.chat.length, delAt: Date.now(), delBy: me().name, delByUid: me().uid, _rec: ic }, ...(st.trash || [])];
+        setTimeout(emit);
+      },
+      iconTrashGet: async () => JSON.parse(JSON.stringify(st.trash || [])),
+      iconRestore: async id => {
+        const e = (st.trash || []).find(x => x.id === id); if (!e) return { error: 'Geri getirilemedi' };
+        st.trash = st.trash.filter(x => x.id !== id); st.list.push(e._rec); setTimeout(emit); return { ok: true };
+      },
+      iconPurge: async ids => {
+        const set = new Set(Array.isArray(ids) ? ids : [ids]), n = (st.trash || []).filter(x => set.has(x.id)).length;
+        st.trash = (st.trash || []).filter(x => !set.has(x.id)); setTimeout(emit); return n ? { ok: true, n } : { error: 'Bulunamadı' };
+      },
       iconChat: (id, text, images) => { const ic = find(id); if (!ic) return; ic.chat.push({ id: nid(), text, images: images || [], by: me().name, byUid: me().uid, at: Date.now() }); ic.t = Date.now(); setTimeout(emit); },
       iconChatDelete: (id, mid) => { const ic = find(id); if (!ic) return; ic.chat = ic.chat.filter(m => !(m.id === mid && m.byUid === me().uid)); setTimeout(emit); },
       iconChatRestore: (id, m) => { const ic = find(id); if (!ic || ic.chat.some(x => x.id === m.id)) return; ic.chat.push({ ...m, by: me().name, byUid: me().uid }); ic.chat.sort((a, b) => a.at - b.at); setTimeout(emit); },
@@ -120,6 +134,8 @@
     let listScroll = 0;
     let pendingChatImgs = [];
     let delArm = null;
+    let trash = [], restoreOpen = null;   // çöp kutusu (30 gün) ve geri alınınca açılacak ikon
+    const TRASH_DAYS = 30;
 
     // ---- okundu bilgisi (bu bilgisayarda) ----
     const SEEN = 'sidenote-icon-seen', BASE = 'sidenote-icon-base';
@@ -393,6 +409,63 @@
       toast(`${r.added} ikon eklendi` + (r.skipped ? ` · ${r.skipped} zaten vardı` : ''), null, null, 5000);
     }
 
+    // ---- çöp kutusu: silinen ikonlar 30 gün durur; ekipte herkes görür, geri getirir ya da kalıcı siler ----
+    function openTrash() {
+      const scrollEl = host.querySelector('.ic-list'); if (scrollEl) listScroll = scrollEl.scrollTop;
+      flushPatches(); mode = 'trash'; openId = null; ctx.onChange(); render();
+    }
+    async function restoreIcon(id, open) {
+      const r = await api.iconRestore(id);
+      if (!r || r.error) { toast((r && r.error) || 'Geri getirilemedi'); return; }
+      if (open) restoreOpen = id;
+      toast('İkon geri getirildi');
+    }
+    function purgeIcons(items) {
+      if (!items.length) return;
+      const one = items.length === 1;
+      ctx.confirm(one ? `“${titleOf(items[0])}” kalıcı olarak silinsin mi? Yazışması ve dosyaları da gider, geri getirilemez.`
+        : `Çöp kutusundaki ${items.length} ikon kalıcı olarak silinsin mi? Yazışmaları ve dosyaları da gider, geri getirilemez.`,
+      async () => {
+        const r = await api.iconPurge(items.map(x => x.id));
+        if (!r || r.error) toast((r && r.error) || 'Silinemedi');
+        else toast(one ? 'Kalıcı olarak silindi' : `${r.n} ikon kalıcı olarak silindi`);
+      }, { title: one ? 'Kalıcı olarak sil' : 'Çöp kutusunu boşalt', ok: one ? 'Kalıcı sil' : 'Boşalt' });
+    }
+    function trashLeft(e) { return Math.max(1, Math.ceil((e.delAt + TRASH_DAYS * 864e5 - Date.now()) / 864e5)); }
+    function renderTrash() {
+      const wrap = el('div', 'ic-detail ic-feed ic-trash');
+      const head = el('div', 'ic-dhead');
+      const back = btn('icon-btn', '', 'back', 'Listeye dön (Esc)'); back.onclick = backToList;
+      const title = el('div', 'ic-dtitle');
+      const h = el('b', 'ic-dname'); h.textContent = 'Çöp kutusu';
+      const sm = el('small', 'ic-dsub'); sm.textContent = trash.length ? trash.length + ' ikon' : 'Boş';
+      title.append(h, sm);
+      head.append(back, title);
+      if (trash.length) { const em = btn('btn ic-empty', 'Boşalt', 'trash'); em.onclick = () => purgeIcons(trash.slice()); head.appendChild(em); }
+      wrap.appendChild(head);
+      const body = el('div', 'ic-list ic-events');
+      const info = el('div', 'ic-trinfo', `Silinen ikonlar ${TRASH_DAYS} gün burada kalır, sonra yazışması ve dosyalarıyla tamamen silinir. Ekipte herkes görür ve geri getirebilir.`);
+      const rows = trash.map(e => {
+        const r = el('div', 'ic-ev ic-tr');
+        r.appendChild(thumb(e.preview || e.shot, 'small'));
+        const mid = el('span', 'ic-mid');
+        const l1 = el('span', 'ic-evt'); const nm = el('b'); nm.textContent = titleOf(e); l1.append(nm, document.createTextNode(' · ' + e.group));
+        const extra = [e.files ? e.files + ' dosya' : '', e.chat ? e.chat + ' mesaj' : ''].filter(Boolean).join(', ');
+        const l2 = el('span', 'ic-meta'); l2.textContent = [(e.delBy ? e.delBy + ' sildi · ' : '') + ago(e.delAt), trashLeft(e) + ' gün sonra tamamen silinir', extra].filter(Boolean).join(' · ');
+        mid.append(l1, l2);
+        const acts = el('span', 'ic-tra');
+        const rb = btn('btn primary', 'Geri getir'); rb.onclick = () => restoreIcon(e.id, false);
+        const pb = btn('icon-btn', '', 'trash', 'Kalıcı olarak sil'); pb.onclick = () => purgeIcons([e]);
+        acts.append(rb, pb);
+        r.append(mid, acts);
+        return r;
+      });
+      if (!rows.length) rows.push(el('div', 'empty', '<b>Çöp kutusu boş.</b><br>Sildiğin ikonlar burada görünür.'));
+      body.replaceChildren(info, ...rows);
+      wrap.appendChild(body);
+      host.replaceChildren(wrap);
+    }
+
     // ---- bildirimler: başkalarının adım işaretlemesi, dosyası ve mesajı ----
     function openFeed() {
       const scrollEl = host.querySelector('.ic-list'); if (scrollEl) listScroll = scrollEl.scrollTop;
@@ -469,10 +542,12 @@
       const h = el('b', 'ic-dname'); h.textContent = titleOf(ic);
       const sm = el('small', 'ic-dsub'); sm.textContent = [ic.group, ic.row].filter(Boolean).join(' · ');
       title.append(h, sm);
-      const del = btn('icon-btn ic-del', '', 'trash', 'İkonu sil');
+      const del = btn('icon-btn ic-del', '', 'trash', `Çöp kutusuna taşı (${TRASH_DAYS} gün durur, geri getirilebilir)`);
       del.onclick = () => {
-        if (delArm !== ic.id) { delArm = ic.id; del.classList.add('armed'); del.innerHTML = '<span>Silinsin mi?</span>'; setTimeout(() => { if (delArm === ic.id) { delArm = null; render(); } }, 3500); return; }
-        api.iconDelete(ic.id); toast('İkon silindi'); backToList();
+        const id = ic.id, name = titleOf({ ...(byId(id) || ic), ...(patchBuf[id] || {}) });   // yazılıp henüz gitmemiş ad da sayılır
+        flushPatches();
+        api.iconDelete(id); backToList();
+        toast(`“${name}” çöp kutusuna taşındı`, 'Geri al', () => restoreIcon(id, true), 8000);
       };
       head.append(back, title, del);
       wrap.appendChild(head);
@@ -917,6 +992,7 @@
       }
       if (!loaded) { host.replaceChildren(el('div', 'empty', 'Yükleniyor…')); return; }
       if (mode === 'feed') { renderFeed(); return; }
+      if (mode === 'trash') { renderTrash(); return; }
       if (mode === 'detail') {
         const ic = byId(openId);
         if (!ic) { mode = 'list'; openId = null; ctx.onChange(); }
@@ -924,9 +1000,11 @@
       }
       renderList();
     }
-    function setGroup(g) { filter.group = g; if (mode === 'detail' || mode === 'feed') { flushPatches(); mode = 'list'; openId = null; } ctx.onChange(); render(); }
-    function setList(l) {
+    function setGroup(g) { filter.group = g; if (mode === 'detail' || mode === 'feed' || mode === 'trash') { flushPatches(); mode = 'list'; openId = null; } ctx.onChange(); render(); }
+    function setList(l, tr) {
       list = Array.isArray(l) ? l : []; loaded = true;
+      if (Array.isArray(tr)) trash = tr;
+      if (restoreOpen && byId(restoreOpen)) { const id = restoreOpen; restoreOpen = null; if (ctx.isActive() && mode !== 'detail') { openIcon(id); return; } }
       if (pendingOpen && byId(pendingOpen)) { const id = pendingOpen; pendingOpen = null; if (ctx.isActive()) { openIcon(id, true); return; } }
       ctx.onChange();
       if (!ctx.isActive()) return;
@@ -939,6 +1017,7 @@
     }
     api.onIcons(setList);
     api.iconsGet().then(l => { if (Array.isArray(l) && (l.length || !loaded)) setList(l); }).catch(() => {});
+    if (api.iconTrashGet) api.iconTrashGet().then(t => { if (!Array.isArray(t)) return; trash = t; ctx.onChange(); if (ctx.isActive() && mode === 'trash') render(); }).catch(() => {});
     api.iconFolder().then(f => { if (f) folder = f; }).catch(() => {});
     api.onIconFolder(f => {
       if (!f) return;
@@ -955,13 +1034,13 @@
       render, setGroup, imageReady,
       get mode() { return mode; },
       groups, counts: () => {
-        const out = { all: list.length, unread: list.filter(ic => unread(ic)).length, events: list.reduce((n, ic) => n + unread(ic), 0) };
+        const out = { all: list.length, unread: list.filter(ic => unread(ic)).length, events: list.reduce((n, ic) => n + unread(ic), 0), trash: trash.length };
         for (const g of groups()) out['g:' + g] = list.filter(ic => ic.group === g).length;
         return out;
       },
       get group() { return filter.group; },
-      escape() { if (mode === 'detail' || mode === 'feed') { flushPatches(); backToList(); return true; } return false; },
-      openFeed,
+      escape() { if (mode === 'detail' || mode === 'feed' || mode === 'trash') { flushPatches(); backToList(); return true; } return false; },
+      openFeed, openTrash,
       flush: flushPatches,
       // önizleme/test için
       _state: () => ({ mode, openId, filter: { ...filter }, n: list.length })

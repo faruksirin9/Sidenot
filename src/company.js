@@ -382,16 +382,17 @@ class CompanySync extends EventEmitter {
     return list.sort((a, b) => (a.group.localeCompare(b.group, 'tr')) || (a.ord - b.ord) || a.row.localeCompare(b.row));
   }
   emitIcons(force) {
-    const list = this.iconsState();
-    const sig = JSON.stringify(list);
+    const list = this.iconsState(), trash = this.iconTrashState();
+    const sig = JSON.stringify([list, trash]);
     if (!force && sig === this.lastIconsSig) return;
     this.lastIconsSig = sig;
-    this.emit('icons', list);
+    this.emit('icons', list, trash);
   }
   iconSafeId(id) { return typeof id === 'string' && /^[\w-]{1,64}$/.test(id); }
   // alan alan yazılır: iki kişi aynı ikonun farklı alanlarını değiştirse ikisi de kalır
   iconPatch(id, fields, opts = {}) {
     if (!this.auth || !this.iconSafeId(id) || !fields || typeof fields !== 'object') return false;
+    if (!opts.create && !this.iconExists(id)) return false;   // yeni ikon yalnız create ile
     const ALLOWED = ['group', 'row', 'name', 'nameTr', 'asset', 'desc', 'note', 'sheetState', 'driveLink', 'preview', 'shot', 'refs', 'ord'];
     for (const [k, v] of Object.entries(fields)) {
       if (v === undefined) continue;   // verilmeyen alan: dokunma ("undefined" yazısı kaydetme)
@@ -418,14 +419,58 @@ class CompanySync extends EventEmitter {
     this.afterLocal();
     return true;
   }
+  // ---------- ikon çöp kutusu ----------
+  // Silinen ikon teams/{kod}/iconTrash/{id} altına taşınır (tek istekte; yazışması iconChat'te kalır) ve 30 gün durur.
+  // Ekipte herkes görür, geri getirebilir ya da kalıcı silebilir. Eski sürümler iconTrash'i bilmez: onlarda ikon yalnızca kaybolur.
   iconDelete(id) {
     if (!this.auth || !this.iconSafeId(id)) return false;
-    this.setPending(`icons/${id}`, null); this.setPending(`iconChat/${id}`, null);
+    const v = (this.mirror.icons || {})[id];
+    if (!v || typeof v !== 'object') return false;
+    this.setPending(`iconTrash/${id}`, { ...clone(v), delAt: Date.now(), delBy: this.auth.name || 'Biri', delByUid: this.auth.uid });
+    this.setPending(`icons/${id}`, null);
     this.afterLocal();
     return true;
   }
-  iconChatAdd(id, text, images) {
+  iconRestore(id) {
     if (!this.auth || !this.iconSafeId(id)) return false;
+    const v = (this.mirror.iconTrash || {})[id];
+    if (!v || typeof v !== 'object') return false;
+    const { delAt, delBy, delByUid, ...rec } = clone(v);
+    this.setPending(`icons/${id}`, rec);
+    this.setPending(`iconTrash/${id}`, null);
+    this.afterLocal();
+    return true;
+  }
+  // kalıcı sil: kayıt ve yazışması gider; dosyalarının kimlikleri döner (baytları main siler)
+  iconPurge(id) {
+    if (!this.auth || !this.iconSafeId(id)) return null;
+    const v = (this.mirror.iconTrash || {})[id];
+    if (!v || typeof v !== 'object') return null;
+    const fids = Object.keys(v.files || {}).filter(f => this.iconSafeId(f));
+    this.setPending(`iconTrash/${id}`, null);
+    this.setPending(`iconChat/${id}`, null);
+    this.afterLocal();
+    return fids;
+  }
+  iconTrashExpired(days = 30) {
+    const cut = Date.now() - days * 864e5;
+    return Object.entries(this.mirror.iconTrash || {}).filter(([id, v]) => this.iconSafeId(id) && v && typeof v === 'object' && Number(v.delAt) > 0 && Number(v.delAt) < cut).map(([id]) => id);
+  }
+  iconTrashState() {
+    const raw = this.mirror.iconTrash || {}, chat = this.mirror.iconChat || {};
+    const txt = x => (x == null || x === 'undefined' ? '' : String(x));
+    return Object.entries(raw).filter(([id, v]) => this.iconSafeId(id) && v && typeof v === 'object').map(([id, v]) => ({
+      id, group: txt(v.group) || 'Diğer', row: txt(v.row), name: txt(v.name), nameTr: txt(v.nameTr),
+      preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '',
+      files: Object.values(v.files || {}).filter(f => f && typeof f === 'object').length,
+      chat: Object.values(chat[id] || {}).filter(m => m && typeof m === 'object').length,
+      delAt: Number(v.delAt) || 0, delBy: txt(v.delBy).slice(0, 80), delByUid: txt(v.delByUid).slice(0, 128)
+    })).sort((a, b) => b.delAt - a.delAt);
+  }
+  // silinmiş (çöpteki ya da kalıcı silinmiş) ikona yazılmasın: yoksa yalnız o alandan oluşan hayalet ikon doğar
+  iconExists(id) { const v = (this.mirror.icons || {})[id]; return !!(v && typeof v === 'object'); }
+  iconChatAdd(id, text, images) {
+    if (!this.auth || !this.iconSafeId(id) || !this.iconExists(id)) return false;
     const mid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     this.setPending(`iconChat/${id}/${mid}`, { text: String(text || '').slice(0, 5000), images: imagesStr(images), by: this.auth.name || 'Biri', byUid: this.auth.uid, at: Date.now() });
     this.setPending(`icons/${id}/t`, Date.now());
@@ -452,7 +497,7 @@ class CompanySync extends EventEmitter {
   // Yanlış yüklenen final dosya: kaydı herkesten hemen kalkar (baytları main, "Geri al" süresi geçince siler).
   // Ekipte herkes silebilir; silmek ikonun "son hareket"ini değiştirmez. Geri almak için silinen kaydı döndürür.
   iconFileDelete(id, fid) {
-    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid)) return null;
+    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid) || !this.iconExists(id)) return null;
     const ic = this.iconsState().find(x => x.id === id), f = ic && ic.files.find(x => x.id === fid);
     if (!f) return null;
     this.setPending(`icons/${id}/files/${fid}`, null);
@@ -472,7 +517,7 @@ class CompanySync extends EventEmitter {
     return true;
   }
   iconFileMeta(id, fid, meta) {
-    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid)) return false;
+    if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(fid) || !this.iconExists(id)) return false;
     this.setPending(`icons/${id}/files/${fid}`, meta ? { ...meta, by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null);
     this.setPending(`icons/${id}/t`, Date.now());
     this.afterLocal();
