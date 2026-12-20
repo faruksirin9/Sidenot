@@ -1,3 +1,5 @@
+<img src="src/logo.png" alt="Nomad Realms" width="72">
+
 # NomadApp
 
 (eski adları Sidenote ve Kenar Notları)
@@ -139,6 +141,23 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 - **İçe aktarma:** **⋯ › Sheet listesini içe aktar…** ile hazırlanmış `.sidenote.json` dosyası yüklenir (satırlar, durumlar, küçültülmüş resimler). Aynı satır ikinci kez eklenmez. Bu dosya oyun görselleri içerdiği için depoya konmaz.
 - **Büyük pencere:** listenin üstündeki pano düğmesi İkon sayfasını ayrı, geniş bir pencerede açar.
 
+## İkonlarım (kişisel, Google Drive'da) (3.1)
+
+İkon sayfasının kişisel olanı: **Kişisel** panosunun altında **İkonlarım**. Adımlar, görseller, final dosyalar, sürümler ve çöp kutusu ekiptekiyle aynı; yazışma yerine kendine tarihli **Notlarım** var.
+
+- Veriler kullanıcının kendi Google Drive'ında: final dosyalar ve görseller Drive'da görünen **NomadApp › İkonlar** klasörüne, ikon listesi Drive'ın uygulamaya ayrılmış gizli bölümüne kaydedilir. Aynı Google hesabıyla bağlanan her bilgisayarda aynı liste görünür (telefon sonraki adımda).
+- Başlamak için **İkonlarım** › **Google ile bağlan**: tarayıcıda Google izin sayfası açılır, izin verince uygulamaya döner. NomadApp yalnızca kendi oluşturduğu dosyaları görebilir; Drive'ın geri kalanına erişemez.
+- İnternet yokken de çalışır; değişiklikler bağlantı gelince Drive'a gider. Her cihaz Drive'da yalnız kendi dosyasını yazar, okurken hepsi birleştirilir: iki cihaz aynı anda yazsa da veri kaybolmaz.
+- Listenin üstündeki kişi düğmesi: bağlı hesap, eşitleme durumu, **Şimdi eşitle**, **Drive'da aç**, **Google bağlantısını kes** (ikonlar Drive'da kalır, tekrar bağlanınca geri gelir).
+- Dosya sınırı 200 MB. Silinen final dosya "Geri al" süresi geçince Drive çöpüne gider (oradan da geri alınabilir).
+
+### Google ayarı (bir kez, uygulama sahibi)
+
+1. console.cloud.google.com'da proje aç (örn. NomadApp), **Google Drive API**'yi etkinleştir.
+2. **Google Auth Platform**: uygulama adı NomadApp, kitle **External**; **Data Access**'e `drive.file` ve `drive.appdata` izinlerini ekle; **Audience** › **Publish app** (test modunda Google girişi 7 günde bir düşer).
+3. **Clients** › **Desktop app** istemcisi oluştur; Client ID ve Client secret'ı GitHub'da depo › Settings › Secrets and variables › Actions'a `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` olarak ekle. Bunlar depoya girmez; yalnız kurulum dosyasına yazılır. Eklenmezse İkonlarım "Google bağlantısı bu sürümde ayarlı değil" der.
+4. Telefon için (sonraki adım): **Clients** › **Android** istemcisi: paket `com.nomadrealms.nomadapp`, imza anahtarının SHA-1'i.
+
 ## Bildirimler (2.8)
 
 **Ayarlar › Bildirimler**'de ekip ve ikon bildirimleri ayrı ayrı açılıp kapanır:
@@ -217,6 +236,9 @@ Ad NomadApp olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `mcp/server.js`: Claude için MCP sunucusu · `mcp/install.js`: Claude ayarına ekleyen betik
 - `src/preload.js`: arayüz ile ana süreç arasındaki köprü
 - `src/company.js`: ekip notları senkronu (Firebase Realtime Database, canlı akış, kilit, kim çevrimiçi, çevrimdışı kuyruk)
+- `src/google.js`: Google hesabı bağlantısı (tarayıcıda izin, yerel adrese dönüş, PKCE, jeton yenileme)
+- `src/drive.js`: Google Drive istemcisi ve İkonlarım'ın Drive'daki deposu (cihaz başına dosya, birleştirme, çevrimdışı çalışma)
+- `src/picons.js`: İkonlarım'ın ana süreç tarafı (Google bağlantısı, dosyalar, görseller, arayüz kanalları)
 - `firebase/database.rules.json`: Firebase güvenlik kuralları · `firebase/FIREBASE_KURULUM.md`: kurulum rehberi
 - `.github/workflows/release.yml`: GitHub'da kurulum dosyasını ve Android APK'sını oluşturup sürümü yayınlayan otomatik iş
 - `mobile/web/`: Android uygulamasının arayüzü (`index.html`, `mobile.js`, `mobile.css`). Ekip eşitlemesi (`src/company.js`) ve İkon sayfası (`src/iconview.js`) bilgisayardakiyle aynı dosyalardır

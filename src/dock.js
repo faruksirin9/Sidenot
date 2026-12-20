@@ -122,8 +122,11 @@
   let company = { status: 'unconfigured', configured: false, user: null, isOwner: false, pending: 0 };
   let companyLocks = {}, presence = [];
   const isCompany = () => space === 'company';
-  const isIcons = () => space === 'icons';   // İkon sayfası: ekip verisi, notlar yok (liste + ikon sayfası)
-  let iconView = null;   // aşağıda kurulur
+  const isIcons = () => space === 'icons' || space === 'picons';   // İkon sayfası (ekip ya da İkonlarım): notlar yok (liste + ikon sayfası)
+  const isPicons = () => space === 'picons';   // İkonlarım: kişisel ikonlar, veriler Google Drive'da
+  let iconView = null;   // aşağıda kurulur (ekip İkonlar)
+  let piconView = null;  // İkonlarım (kişisel, Google Drive)
+  const curIcons = () => (space === 'picons' ? piconView : iconView);
   const companyLive = () => !!(company.user && ['online', 'offline', 'connecting'].includes(company.status));
   const companyReady = () => companyLive() && !!company.loaded;
   let settings = {};
@@ -369,7 +372,7 @@
 
   // gelen veride: sekme listesi (ad, renk, sayı, seçili) değiştiyse yeniden kur
   let tabsSig = '';   // ekranda çizili sekme listesinin imzası (renderTabs her çizimde günceller)
-  const curTabsSig = () => APP ? appSideSig() : JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [iconView.group, iconView.mode, iconView.counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
+  const curTabsSig = () => APP ? appSideSig() : JSON.stringify([space, !searching && view === 'notes', state.active, special, isIcons() ? [curIcons().group, curIcons().mode, curIcons().counts()] : 0, state.tabs.map(t => [t.id, t.name, t.color, tabCount(t)]),
     urgentList().filter(([n]) => !isComplete(n)).length, trashList().length]);
   function renderTabsIfChanged() {
     if (curTabsSig() === tabsSig && (APP || isIcons() || railTabs.childElementCount === state.tabs.length)) return;
@@ -434,7 +437,7 @@
     composer.placeholder = isCompany() ? 'Ekibe not yaz…' : 'Bir şey yaz…';
     const gated = isCompany() && !companyReady();
     body.classList.toggle('gated', gated);
-    if (isIcons()) { body.classList.remove('gated'); if (APP) renderAppBar(false); iconView.render(); return; }
+    if (isIcons()) { body.classList.remove('gated'); if (APP) renderAppBar(false); curIcons().render(); return; }
     if (BOARD) { renderBoard(gated); return; }
     if (APP) { renderApp(gated); return; }
     if (gated) { renderCompanyGate(); return; }
@@ -2327,8 +2330,8 @@
     if (sp === space) return;
     if (editing) editing.finish();   // düzenlenen not kaydedilsin, kilit bırakılsın
     hideMenus(); closeModal();
-    if (space === 'icons' && iconView) iconView.flush();
-    space = sp; state = spaces[sp === 'icons' ? 'company' : sp]; searching = false; searchInput.value = ''; special = null;
+    if (isIcons() && curIcons()) curIcons().flush();
+    space = sp; state = spaces[sp === 'icons' ? 'company' : sp === 'picons' ? 'personal' : sp]; searching = false; searchInput.value = ''; special = null;
     if (!BOARD) try { localStorage.setItem('sidenote-space', sp); } catch {}
     applySpaceUi(); renderTabs();
     if (panelOpen) renderPanel();
@@ -2363,13 +2366,100 @@
     myUid: () => (company.user && company.user.uid) || '',
     myName: () => (company.user && company.user.name) || '',   // aynı adla bağlı telefonum da "ben"
     isReady: () => companyReady(),
-    isActive: () => isIcons() && panelOpen && view === 'notes',
+    isActive: () => space === 'icons' && panelOpen && view === 'notes',
     goTeam: () => openSettings('team'),
     confirm: (msg, cb, o) => confirmBox(msg, cb, o),
-    show: () => { if (!isIcons()) setSpace('icons', true); view = 'notes'; if (!panelOpen) openPanel(); else renderPanel(); },
+    show: () => { if (space !== 'icons') setSpace('icons', true); view = 'notes'; if (!panelOpen) openPanel(); else renderPanel(); },
     openBig: () => api.openBoard('icons', 'icons'),
     onChange: () => { updateIconDot(); if (isIcons() || APP) renderTabsIfChanged(); }
   });
+
+  // ---------- İkonlarım: kişisel ikon takibi, veriler kullanıcının Google Drive'ında ----------
+  let piconState = { available: false, connected: false, email: '', connecting: false, ready: false, sync: null };
+  const piconReady = () => !window.api || piconState.ready;   // tarayıcı önizlemesinde sahte veriyle hep hazır
+  const piconApi = window.api ? {
+    iconsGet: api.piconsGet, onIcons: api.onPicons, onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
+    iconPatch: api.piconPatch, iconCreate: api.piconCreate, iconDelete: api.piconDelete, iconTrashGet: api.piconTrashGet,
+    iconRestore: api.piconRestore, iconPurge: api.piconPurge, iconChat: api.piconChat, iconChatDelete: api.piconChatDelete,
+    iconChatRestore: api.piconChatRestore, iconUpload: api.piconUpload, iconFileDelete: api.piconFileDelete,
+    iconFileRestore: api.piconFileRestore, iconPickUpload: api.piconPickUpload, iconOpenFile: api.piconOpenFile,
+    iconFolder: async () => null, iconPickFolder: async () => null, iconOpenFolder: () => {}, iconImport: async () => null,
+    companyImage: api.piconImage, openRef: api.openRef, openLink: api.openLink
+  } : api;
+  const piconSyncText = sy => !sy ? '' : sy.status === 'syncing' ? 'Eşitleniyor…'
+    : sy.status === 'offline' ? (sy.dirty ? 'Drive’a ulaşılamadı · değişiklikler bekliyor' : 'Drive’a ulaşılamadı')
+    : sy.lastSync ? 'Drive ile eşit · ' + fmt(sy.lastSync) : 'Henüz eşitlenmedi';
+  function renderPiconGate(host) {
+    const st = piconState;
+    const e = document.createElement('div'); e.className = 'empty ic-gate pic-gate';
+    const btnEl = (label, cls, fn) => { const b = document.createElement('button'); b.className = 'btn' + (cls ? ' ' + cls : ''); b.type = 'button'; b.textContent = label; b.onclick = fn; return b; };
+    if (!window.api || !st.available) {
+      e.innerHTML = '<b>İkonlarım</b><br>Kişisel ikon takibi: liste, notlar ve dosyalar senin Google Drive’ında durur.<br><br>Google bağlantısı bu sürümde henüz ayarlı değil.';
+    } else if (st.connected) {
+      e.innerHTML = '<b>Yükleniyor…</b><br>Google Drive’ından ikon listen getiriliyor.';
+    } else if (st.connecting) {
+      e.innerHTML = '<b>Tarayıcıda Google izin sayfası açıldı.</b><br>Hesabını seçip izin verince buraya kendiliğinden döner.';
+      e.append(document.createElement('br'), btnEl('Sayfayı yeniden aç', '', () => googleConnect()));
+    } else {
+      e.innerHTML = '<b>İkonlarım Google Drive’ında durur.</b><br>İkon listen, notların ve dosyaların kendi Google Drive’ına kaydedilir; bilgisayarında ve telefonunda aynı görünür.'
+        + '<br><small>NomadApp yalnızca kendi oluşturduğu dosyaları görebilir, Drive’ının geri kalanına erişemez.</small>';
+      e.append(document.createElement('br'), btnEl('Google ile bağlan', 'primary', () => googleConnect()));
+    }
+    host.replaceChildren(e);
+  }
+  async function googleConnect() {
+    if (!window.api || !api.googleConnect) return;
+    piconState = { ...piconState, connecting: true };
+    if (isPicons()) renderPanel();
+    const r = await api.googleConnect().catch(() => null);
+    if (r) piconState = { ...piconState, ...r };
+    if (r && r.error) toast(r.error, null, null, 6000);
+    else if (r && r.connected) toast('Google hesabın bağlandı: ' + r.email);
+    if (isPicons()) renderPanel();
+    renderTabsIfChanged();
+  }
+  function piconAccountMenu(m, item) {
+    const st = piconState;
+    const lab = document.createElement('div'); lab.className = 'label'; lab.textContent = 'GOOGLE HESABI'; m.appendChild(lab);
+    const info = document.createElement('div'); info.className = 'ic-folder-info'; info.textContent = st.email || '—'; m.appendChild(info);
+    const line = document.createElement('div'); line.className = 'ic-folder-info pic-sync'; line.textContent = piconSyncText(st.sync); m.appendChild(line);
+    item('history', 'Şimdi eşitle', () => { if (api.piconSyncNow) api.piconSyncNow(); toast('Eşitleniyor…'); });
+    item('external', 'Drive’da aç', () => api.openLink && api.openLink('https://drive.google.com/drive/search?q=NomadApp'));
+    item('x', 'Google bağlantısını kes', () => confirmBox('Google bağlantısı kesilsin mi? İkonların Drive’ında kalır; tekrar bağlanınca geri gelir.', async () => {
+      const r = await api.googleDisconnect().catch(() => null);
+      piconState = { ...piconState, ...(r || {}), ready: false };
+      if (isPicons()) renderPanel();
+      renderTabsIfChanged();
+    }, { title: 'Bağlantıyı kes', ok: 'Kes' }), 'danger');
+  }
+  piconView = KenarIconView.create({
+    api: piconApi, $, esc, imgSrc, thumbSrc, toast, Icons, BOARD: BOARD || APP, sideGroups: APP,
+    host: $('iconView'), menuEl: $('icMenu'), hideMenus,
+    showMenu: (m, anchor) => { const r = anchor.getBoundingClientRect(); place(m, r.right - 250, r.bottom + 4); },
+    personal: true, storePrefix: 'p:', fileMax: 200 * 1024 * 1024,
+    myUid: () => '',
+    myName: () => (company.user && company.user.name) || (piconState.email || '').split('@')[0] || 'Ben',
+    isReady: () => piconReady(),
+    isActive: () => space === 'picons' && panelOpen && view === 'notes',
+    goTeam: () => googleConnect(),
+    gate: renderPiconGate,
+    accountMenu: window.api ? piconAccountMenu : null,
+    confirm: (msg, cb, o) => confirmBox(msg, cb, o),
+    show: () => { if (space !== 'picons') setSpace('picons', true); view = 'notes'; if (!panelOpen) openPanel(); else renderPanel(); },
+    openBig: () => {},
+    onChange: () => { if (isPicons() || APP) renderTabsIfChanged(); }
+  });
+  if (window.api && api.onPiconStatus) {
+    api.onPiconStatus(st => {
+      if (!st) return;
+      const was = piconState.ready;
+      piconState = { ...piconState, ...st };
+      if (isPicons() && view === 'notes' && (was !== piconState.ready || !piconState.ready)) renderPanel();
+      renderTabsIfChanged();
+    });
+    api.googleStatus().then(st => { if (st) { piconState = { ...piconState, ...st }; if (isPicons()) renderPanel(); renderTabsIfChanged(); } }).catch(() => {});
+    if (api.onPiconImgReady) api.onPiconImgReady(name => piconView.imageReady(name));
+  }
   function updateIconDot() {
     const c = iconView ? iconView.counts() : { unread: 0 };
     const b = $('spaceSeg').querySelector('[data-space="icons"]');
@@ -2415,8 +2505,8 @@
   }
   $('railSpace').addEventListener('click', () => {
     // ikonlarda yenilik varsa kırmızı noktalı düğme bildirimleri açar
-    if ($('railSpace').classList.contains('ic-alert') && !(isIcons() && panelOpen && iconView.mode === 'feed')) {
-      if (!isIcons()) setSpace('icons', true);
+    if ($('railSpace').classList.contains('ic-alert') && !(space === 'icons' && panelOpen && iconView.mode === 'feed')) {
+      if (space !== 'icons') setSpace('icons', true);
       view = 'notes';
       if (!panelOpen) openPanel();
       iconView.openFeed();
@@ -2678,7 +2768,7 @@
 
   // ---------- klavye ----------
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && isIcons() && view === 'notes' && !modalBg.classList.contains('show') && !overlayOpen() && iconView.escape()) { e.preventDefault(); return; }
+    if (e.key === 'Escape' && isIcons() && view === 'notes' && !modalBg.classList.contains('show') && !overlayOpen() && curIcons().escape()) { e.preventDefault(); return; }
     if (e.key === 'Escape' && APP && bDrag) { e.preventDefault(); (bDrag.app ? aEndDrag : bEndDrag)(true); return; }
     if (e.key === 'Escape') {
       if ((BOARD || APP) && isIcons() && !modalBg.classList.contains('show') && !overlayOpen()) return;
@@ -3281,7 +3371,7 @@
       today: open.filter(isToday).length, trash: trashList().length };
   }
   const appSideSig = () => JSON.stringify([space, view, aView, special, pageId(), company.status, !!company.configured, companyReady(), presence.length,
-    company.user ? company.user.name : '', iconView ? [iconView.group, iconView.mode, iconView.counts()] : 0, appCounts(),
+    company.user ? company.user.name : '', iconView ? [iconView.group, iconView.mode, iconView.counts()] : 0, piconView ? [piconView.group, piconView.mode, piconView.counts(), piconState.connected, piconState.ready] : 0, appCounts(),
     state.tabs.map(t => [t.id, t.name, t.color, t.notes.filter(n => !isComplete(n)).length, aCollapsed.has(t.id)])]);
   // sol altta: kim olduğun ve ekip bağlantısı (tıklayınca ekip ayarı)
   function renderAppProfile() {
@@ -3329,11 +3419,25 @@
     };
     const lb = document.createElement('div'); lb.className = 'side-label'; lb.textContent = 'PANOLAR'; box.appendChild(lb);
     const board = (sp, label, color, cnt, title) => {
-      const b = row('aboard' + (space === sp ? ' cur' : ''), '<i class="dot"></i>', label, cnt, false, () => appOpenBoard(sp), title);
+      const cur = space === sp || (sp === 'personal' && space === 'picons');   // İkonlarım Kişisel'in altında
+      const b = row('aboard' + (cur ? ' cur' : ''), '<i class="dot"></i>', label, cnt, false, () => appOpenBoard(sp), title);
       b.querySelector('.dot').style.background = color;
       b.dataset.board = sp;
-      if (space === sp) b.setAttribute('aria-current', 'page');
+      if (cur) b.setAttribute('aria-current', 'page');
       return b;
+    };
+    // İkonlarım (kişisel ikonlar, Google Drive): Kişisel panonun altında; açıkken grupları ve çöp kutusu
+    const piconRows = () => {
+      const on = space === 'picons', pc = piconView && piconReady() ? piconView.counts() : null;
+      if (space === 'personal') { const sep = document.createElement('div'); sep.className = 'side-sep'; box.appendChild(sep); }
+      row('asub picons-row', Icons.svg('palette'), 'İkonlarım', pc ? pc.all : '', on && notesView && (!pc || (piconView.group === 'all' && piconView.mode !== 'trash')),
+        () => { if (!on) appOpenBoard('picons'); else { view = 'notes'; applyClasses(); piconView.setGroup('all'); renderPanel(); renderTabs(); } },
+        piconState.connected ? 'Kişisel ikon takibi · Google Drive’ında (' + piconState.email + ')' : 'Kişisel ikon takibi: liste ve dosyalar kendi Google Drive’ında');
+      if (!on || !pc) return;
+      const open = g => { view = 'notes'; applyClasses(); piconView.setGroup(g); renderPanel(); renderTabs(); };
+      for (const g of piconView.groups()) row('asub asub2', '<i class="dot sm"></i>', g, pc['g:' + g], notesView && piconView.group === g && piconView.mode !== 'trash', () => open(g));
+      row('asub asub2 ic-side-trash', Icons.svg('trash'), 'Çöp kutusu', pc.trash, notesView && piconView.mode === 'trash',
+        () => { view = 'notes'; applyClasses(); renderPanel(); piconView.openTrash(); renderTabs(); }, 'Silinen ikonlar 30 gün burada durur, geri getirilebilir');
     };
     const views = () => {
       const c = appCounts(), pg = notesView && !special && aView === 'all' ? pageId() : null;
@@ -3357,6 +3461,7 @@
     };
     board('personal', 'Kişisel', 'var(--accent)', '', 'Kişisel notların (bu bilgisayarda)');
     if (space === 'personal') views();
+    if (space === 'personal' || space === 'picons') piconRows();
     const coCnt = !company.configured ? '' : companyReady() ? (presence.length ? presence.length + ' çevrimiçi' : '') : statusText();
     board('company', 'Ekip', 'var(--team)', coCnt, company.configured ? `Ekip notları (${statusText()})` : 'Ekip notları: ekibinle ortak notlar');
     if (space === 'company' && companyReady()) views();
@@ -3417,7 +3522,7 @@
   function focusAppSearch() {
     if (view !== 'notes') { view = 'notes'; renderPanel(); renderTabs(); }
     if (isIcons()) {
-      if (iconView.mode !== 'list') iconView.escape();
+      if (curIcons().mode !== 'list') curIcons().escape();
       requestAnimationFrame(() => { const i = document.querySelector('#iconView .ic-find input'); if (i) { i.focus(); i.select(); } });
       return;
     }
@@ -3436,9 +3541,10 @@
   // ---- başlık ----
   function renderAppBar(gated) {
     const sp = space;
-    const title = sp === 'company' ? 'Ekip' : sp === 'icons' ? 'İkonlar' : 'Kişisel';
-    const pg = !gated && sp !== 'icons' ? curPage() : null;
-    const vname = sp === 'icons' ? '' : special === 'trash' ? 'Çöp kutusu' : aView !== 'all' ? (AVIEWS.find(v => v[0] === aView) || [])[1] || '' : pg ? pg.name : '';
+    const ic = sp === 'icons' || sp === 'picons';
+    const title = sp === 'company' ? 'Ekip' : sp === 'icons' ? 'İkonlar' : sp === 'picons' ? 'Kişisel' : 'Kişisel';
+    const pg = !gated && !ic ? curPage() : null;
+    const vname = sp === 'picons' ? 'İkonlarım' : ic ? '' : special === 'trash' ? 'Çöp kutusu' : aView !== 'all' ? (AVIEWS.find(v => v[0] === aView) || [])[1] || '' : pg ? pg.name : '';
     $('aDot').style.background = pg ? tone(pg.color) : sp === 'company' ? 'var(--team)' : sp === 'icons' ? 'var(--icons, #8E6FD8)' : 'var(--accent)';
     // sütun sayfasında: "Ekip ›" (tıklayınca Tümü) ve sütunun adı (çift tıkla: yeniden adlandır)
     $('aUp').hidden = !pg; $('aUpName').textContent = title;
@@ -3450,10 +3556,10 @@
     $('aViewName').textContent = vname;
     $('aCrumb').textContent = vname ? `${title} › ${vname}` : title;
     document.title = 'NomadApp · ' + (vname ? `${title} › ${vname}` : title);
-    const plain = !!gated || special === 'trash' || sp === 'icons';
+    const plain = !!gated || special === 'trash' || ic;
     body.classList.toggle('app-plain', plain);
     $('aAddCol').hidden = !!pg; $('aAddCard').hidden = !pg; $('aPageMore').hidden = !pg;
-    const all = sp === 'icons' ? [] : pg ? pg.notes : state.tabs.flatMap(t => t.notes), done = all.filter(isComplete).length;
+    const all = ic ? [] : pg ? pg.notes : state.tabs.flatMap(t => t.notes), done = all.filter(isComplete).length;
     $('aProgBar').style.width = all.length ? (done / all.length * 100).toFixed(1) + '%' : '0';
     $('aProgText').textContent = all.length ? `${done}/${all.length} tamamlandı` : '';
     $('aProg').style.display = all.length && !plain ? '' : 'none';
@@ -4098,7 +4204,7 @@
     body.classList.add('app-mode');
     document.title = 'NomadApp';
     let last = null; try { last = localStorage.getItem('sidenote-space'); } catch {}
-    if (last === 'company' || last === 'icons') setSpace(last, true);
+    if (last === 'company' || last === 'icons' || last === 'picons') setSpace(last, true);
     // sekme menüsü uygulamada sütun menüsü
     const tb = tabMenu.querySelector('[data-act="board"]'); if (tb && tb.lastChild) tb.lastChild.textContent = 'Durum panosunda aç';
     const td = tabMenu.querySelector('[data-act="delete"]'); if (td && td.lastChild) td.lastChild.textContent = 'Sütunu sil';

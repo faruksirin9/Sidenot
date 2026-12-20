@@ -50,13 +50,13 @@
   const isImgFile = f => /^image\/(png|jpe?g|webp|gif|bmp)$/i.test(f.type || '') || /^(png|jpe?g|webp|gif|bmp)$/i.test(extOf(f.name));
 
   // tarayıcı önizlemesi için sahte veri deposu (gerçeği ekip verisinde)
-  function fakeApi(api) {
-    const st = window.__iconStore = window.__iconStore || { list: [], cbs: [], folder: '', imports: null };
+  function fakeApi(api, key = '__iconStore') {
+    const st = window[key] = window[key] || { list: [], cbs: [], folder: '', imports: null };
     const emit = () => { const cp = JSON.parse(JSON.stringify(st.list)), tr = JSON.parse(JSON.stringify(st.trash || [])); st.cbs.forEach(cb => cb(cp, tr)); };
     const me = () => (window.__co && window.__co.st.user) || { uid: 'me', name: 'Ben' };
     const find = id => st.list.find(x => x.id === id);
     const nid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    window.__iconEmit = emit;
+    window[key === '__iconStore' ? '__iconEmit' : '__piconEmit'] = emit;
     return {
       iconsGet: async () => JSON.parse(JSON.stringify(st.list)),
       onIcons: cb => st.cbs.push(cb),
@@ -125,7 +125,12 @@
 
   function create(ctx) {
     const { $, esc, imgSrc, thumbSrc, toast, Icons } = ctx;
-    const api = ctx.api.iconsGet ? ctx.api : fakeApi(ctx.api);
+    const api = ctx.api.iconsGet ? ctx.api : fakeApi(ctx.api, ctx.personal ? '__piconStore' : '__iconStore');
+    // İkonlarım (kişisel, Google Drive): bildirim akışı, içe aktarma ve kayıt klasörü yok; yazışma kendine not olur
+    const PERSONAL = !!ctx.personal;
+    const SK = k => (ctx.storePrefix || '') + k;   // bu görünümün kendi ayarları (ekip İkonlar'ıyla karışmasın)
+    const FMAX = ctx.fileMax || FILE_MAX;
+    const CHAT_T = PERSONAL ? 'Notlarım' : 'Yazışma';
     const host = ctx.host;
     let list = [], loaded = false;
     let mode = 'list', openId = null;
@@ -138,7 +143,7 @@
     const TRASH_DAYS = 30;
 
     // ---- okundu bilgisi (bu bilgisayarda) ----
-    const SEEN = 'sidenote-icon-seen', BASE = 'sidenote-icon-base';
+    const SEEN = SK('sidenote-icon-seen'), BASE = SK('sidenote-icon-base');
     let seen = {}, base = Date.now();
     try { seen = JSON.parse(localStorage.getItem(SEEN)) || {}; } catch {}
     try { const b = Number(localStorage.getItem(BASE)); if (b) base = b; else localStorage.setItem(BASE, String(base)); } catch {}
@@ -159,7 +164,7 @@
     }
     const lastAct = ic => Math.max(ic.t || 0, ...eventsOf(ic).map(e => e.at));
     // bölüm katlama (bu bilgisayarda): Boyandı ve Oyunda kendiliğinden katlı
-    const FOLD = 'sidenote-ic-fold';
+    const FOLD = SK('sidenote-ic-fold');
     let foldPref = {}; try { foldPref = JSON.parse(localStorage.getItem(FOLD)) || {}; } catch {}
     const isFolded = k => (k in foldPref ? !!foldPref[k] : FOLDED_DEFAULT.has(k));
     function toggleFold(k) { foldPref[k] = !isFolded(k); try { localStorage.setItem(FOLD, JSON.stringify(foldPref)); } catch {} renderRows(); }
@@ -223,8 +228,15 @@
       const bell = btn('icon-btn ic-bell' + (total ? ' has' : ''), '', 'bell', total ? `Bildirimler: ${total} yeni` : 'Bildirimler');
       if (total) { const b = el('span', 'ic-badge'); b.textContent = total > 99 ? '99+' : total; bell.appendChild(b); }
       bell.onclick = () => openFeed();
-      top.append(find, bell, add);
-      if (!ctx.mobile) {   // telefonda içe aktarma, kayıt klasörü ve büyük pencere yok
+      if (PERSONAL) {
+        top.append(find, add);
+        if (ctx.accountMenu) {   // Google hesabı: eşitleme durumu, şimdi eşitle, bağlantıyı kes
+          const acc = btn('icon-btn ic-acc', '', 'user', 'Google hesabı ve eşitleme');
+          acc.onclick = e => { ctx.hideMenus(); const m = ctx.menuEl; m.innerHTML = ''; ctx.accountMenu(m, (icon, label, fn, cls) => { const b = btn('item' + (cls ? ' ' + cls : ''), label, icon); b.onclick = () => { ctx.hideMenus(); fn(); }; m.appendChild(b); return b; }); ctx.showMenu(m, e.currentTarget); };
+          top.appendChild(acc);
+        }
+      } else top.append(find, bell, add);
+      if (!ctx.mobile && !PERSONAL) {   // telefonda içe aktarma, kayıt klasörü ve büyük pencere yok
         const more = btn('icon-btn', '', 'more', 'Diğer: içe aktar, kayıt klasörü');
         more.onclick = e => openMore(e.currentTarget);
         top.appendChild(more);
@@ -429,8 +441,8 @@
     function purgeIcons(items) {
       if (!items.length) return;
       const one = items.length === 1;
-      ctx.confirm(one ? `“${titleOf(items[0])}” kalıcı olarak silinsin mi? Yazışması ve dosyaları da gider, geri getirilemez.`
-        : `Çöp kutusundaki ${items.length} ikon kalıcı olarak silinsin mi? Yazışmaları ve dosyaları da gider, geri getirilemez.`,
+      ctx.confirm(one ? `“${titleOf(items[0])}” kalıcı olarak silinsin mi? ${PERSONAL ? 'Notları' : 'Yazışması'} ve dosyaları da gider, geri getirilemez.`
+        : `Çöp kutusundaki ${items.length} ikon kalıcı olarak silinsin mi? ${PERSONAL ? 'Notları' : 'Yazışmaları'} ve dosyaları da gider, geri getirilemez.`,
       async () => {
         const r = await api.iconPurge(items.map(x => x.id));
         if (!r || r.error) toast((r && r.error) || 'Silinemedi');
@@ -450,7 +462,7 @@
       if (trash.length) { const em = btn('btn ic-empty', 'Boşalt', 'trash'); em.onclick = () => purgeIcons(trash.slice()); head.appendChild(em); }
       wrap.appendChild(head);
       const body = el('div', 'ic-list ic-events');
-      const info = el('div', 'ic-trinfo', `Silinen ikonlar ${TRASH_DAYS} gün burada kalır, sonra yazışması ve dosyalarıyla tamamen silinir. Ekipte herkes görür ve geri getirebilir.`);
+      const info = el('div', 'ic-trinfo', PERSONAL ? `Silinen ikonlar ${TRASH_DAYS} gün burada kalır, sonra notları ve dosyalarıyla tamamen silinir (dosyalar Drive çöpüne gider).` : `Silinen ikonlar ${TRASH_DAYS} gün burada kalır, sonra yazışması ve dosyalarıyla tamamen silinir. Ekipte herkes görür ve geri getirebilir.`);
       const rows = trash.map(e => {
         const r = el('div', 'ic-ev ic-tr');
         r.appendChild(thumb(e.preview || e.shot, 'small'));
@@ -598,7 +610,7 @@
 
       // tasarım notu
       const brief = section('Tasarım', 'pencil');
-      brief.body.append(field(ic, 'desc', 'İkon açıklaması (yeni tasarım)', 'textarea', 'Sanatçı için: ne çizilecek, nasıl görünmeli'), field(ic, 'note', 'Not', 'textarea'));
+      brief.body.append(field(ic, 'desc', 'İkon açıklaması (yeni tasarım)', 'textarea', PERSONAL ? 'Ne çizilecek, nasıl görünmeli' : 'Sanatçı için: ne çizilecek, nasıl görünmeli'), field(ic, 'note', 'Not', 'textarea'));
       put(colR, brief, 2);
 
       // final dosyalar
@@ -615,11 +627,11 @@
       put(colL, files, 3);
 
       // yazışma
-      const chat = section('Yazışma', 'send');
+      const chat = section(CHAT_T, 'send');
       const msgs = el('div', 'ic-msgs'); msgs.dataset.part = 'chat';
       const pend = el('div', 'ic-pend'); pend.dataset.part = 'pend';
       const form = el('div', 'ic-form');
-      const ta = document.createElement('textarea'); ta.rows = 1; ta.placeholder = 'Mesaj yaz… (resim yapıştırabilirsin)'; ta.spellcheck = false; ta.className = 'ic-chatin'; ta.setAttribute('aria-label', 'Mesaj');
+      const ta = document.createElement('textarea'); ta.rows = 1; ta.placeholder = PERSONAL ? 'Not yaz… (resim yapıştırabilirsin)' : 'Mesaj yaz… (resim yapıştırabilirsin)'; ta.spellcheck = false; ta.className = 'ic-chatin'; ta.setAttribute('aria-label', 'Mesaj');
       const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(140, ta.scrollHeight) + 'px'; };
       ta.oninput = grow;
       ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
@@ -690,7 +702,7 @@
     async function uploadFiles(id, fs) {
       let ok = 0, lastV = 0;
       for (const f of fs) {
-        if (f.size > FILE_MAX) { toast(`${f.name} çok büyük (en fazla 10 MB). Büyük dosyayı Drive’a koyup linkini “Drive linki” alanına yapıştır.`, null, null, 7000); continue; }
+        if (f.size > FMAX) { toast(PERSONAL ? `${f.name} çok büyük (en fazla ${Math.round(FMAX / 1048576)} MB).` : `${f.name} çok büyük (en fazla 10 MB). Büyük dosyayı Drive’a koyup linkini “Drive linki” alanına yapıştır.`, null, null, 7000); continue; }
         toast(`${f.name} yükleniyor…`, null, null, 60000);
         const r = await api.iconUpload(id, new Uint8Array(await f.arrayBuffer()), f.name, f.type || '');
         if (!r || r.error) toast((r && r.error) || 'Dosya yüklenemedi', null, null, 6000); else { ok++; lastV = r.v || lastV; }
@@ -728,10 +740,10 @@
         done.onclick = () => { api.iconPatch(ic.id, { steps: { revise: false } }); toast('Revize bitti'); };
         box.append(t, done);
       } else {
-        const b = btn('ic-revbtn', 'Revize geldi', 'history', 'Revize geldi: ikon listede “Revize geldi” bölümüne geçer, sanatçıya bildirim gider');
+        const b = btn('ic-revbtn', 'Revize geldi', 'history', PERSONAL ? 'Revize geldi: ikon listede “Revize geldi” bölümüne geçer' : 'Revize geldi: ikon listede “Revize geldi” bölümüne geçer, sanatçıya bildirim gider');
         b.onclick = () => {
           api.iconPatch(ic.id, { steps: { revise: true } });
-          toast('Revize geldi · ne değişecek, Yazışma’ya yaz', null, null, 6000);
+          toast(`Revize geldi · ne değişecek, ${CHAT_T}’a yaz`, null, null, 6000);
           const ta = host.querySelector('.ic-detail .ic-chatin');
           if (ta) { ta.placeholder = 'Revize notu: ne değişecek? (resim yapıştırabilirsin)'; ta.focus(); }
         };
@@ -776,7 +788,10 @@
         return r;
       });
       const hint = el('div', 'ic-hint ic-drophint');
-      hint.innerHTML = ctx.mobile
+      hint.innerHTML = PERSONAL
+        ? (fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas' + (ctx.mobile ? '.' : ' ya da dosyayı buraya sürükle.') + ' Dosyalar Google Drive’ında <b>NomadApp › İkonlar</b> klasöründe.'
+          : '<b>Henüz final dosya yok.</b> <b>Yükle</b>’ye bas' + (ctx.mobile ? '' : ' ya da dosyayı buraya sürükle') + '; her yükleme yeni sürüm olur (v1, v2…) ve Google Drive’ındaki <b>NomadApp › İkonlar</b> klasörüne gider.')
+        : ctx.mobile
         ? (fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas.' : '<b>Henüz final dosya yok.</b> <b>Yükle</b>’ye basıp dosya seç; her yükleme yeni sürüm olur (v1, v2…).')
         : (fl.length ? 'Yeni sürüm için <b>Yükle</b>’ye bas ya da dosyayı buraya sürükle.' : '<b>Henüz final dosya yok.</b> Sanatçı <b>Yükle</b>’ye basar ya da dosyayı buraya sürükler; her yükleme yeni sürüm olur (v1, v2…).');
       const fold = el('div', 'ic-hint');
@@ -785,7 +800,7 @@
         : 'İstersen <a href="#" data-act="folder">kayıt klasörü seç</a>: yeni dosyalar oraya kendiliğinden kaydedilir. Google Drive masaüstü klasörünü seçersen Drive’a da gider.';
       const pathEl = fold.querySelector('.ic-path'); if (pathEl) pathEl.textContent = folder.folder;
       const a = fold.querySelector('[data-act="folder"]'); if (a) a.onclick = e => { e.preventDefault(); pickFolder(); };
-      files.replaceChildren(...fe, hint, ...(ctx.mobile ? [] : [fold]));   // telefonda kayıt klasörü yok
+      files.replaceChildren(...fe, hint, ...(ctx.mobile || PERSONAL ? [] : [fold]));   // telefonda ve İkonlarım'da kayıt klasörü yok
       // yazışma
       const msgs = wrap.querySelector('[data-part="chat"]');
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
@@ -809,7 +824,7 @@
         }
         return b;
       });
-      if (!me2.length) me2.push(el('div', 'ic-hint', 'Sanatçıyla bu ikon hakkında buradan yazış. Yeni mesajda karşı tarafa bildirim gider.'));
+      if (!me2.length) me2.push(el('div', 'ic-hint', PERSONAL ? 'Bu ikonla ilgili notlarını buraya yaz; tarihleriyle saklanır, resim de ekleyebilirsin.' : 'Sanatçıyla bu ikon hakkında buradan yazış. Yeni mesajda karşı tarafa bildirim gider.'));
       msgs.replaceChildren(...me2);
       if (atBottom) msgs.scrollTop = msgs.scrollHeight;
       renderPend();
@@ -946,7 +961,7 @@
       else addRefs(ic.id, fs);
     });
     // görsel kutularının boyu: alttaki tutamakla sürüklenir; bu bilgisayarda, görünüm başına (uygulama / pano / kenar) saklanır
-    const IMGH_KEY = 'sidenote-ic-imgh';
+    const IMGH_KEY = SK('sidenote-ic-imgh');
     const imgMode = () => (document.body.classList.contains('app-mode') ? 'app' : document.body.classList.contains('icons-board') ? 'board' : 'rail');
     function imgHPrefs() { try { const o = JSON.parse(localStorage.getItem(IMGH_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch { return {}; } }
     function savedImgH() { const v = Number(imgHPrefs()[imgMode()]); return v >= 80 && v <= 4000 ? v : 0; }
@@ -991,6 +1006,7 @@
 
     // ---- genel ----
     function render() {
+      if (!ctx.isReady() && ctx.gate) { ctx.gate(host); return; }
       if (!ctx.isReady()) {
         const e = el('div', 'empty ic-gate');
         e.innerHTML = '<b>İkonlar ekip verisinde.</b><br>Görmek için önce ekibe bağlan; sanatçı da aynı ekip koduyla katılır.';

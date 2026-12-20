@@ -8,7 +8,7 @@ const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
 fs.rmSync(www, { recursive: true, force: true });
 fs.mkdirSync(www, { recursive: true });
 const copy = (from, to) => fs.copyFileSync(from, path.join(www, to || path.basename(from)));
-for (const f of ['index.html', 'mobile.css', 'mobile.js']) copy(path.join(__dirname, 'web', f));
+for (const f of ['index.html', 'mobile.css', 'mobile.js', 'logo.png']) copy(path.join(__dirname, 'web', f));
 for (const f of ['icons.js', 'render.js', 'iconview.js', 'iconview.css', 'theme.css']) copy(path.join(root, 'src', f));
 // company.js tarayıcıda kendi kapsamında çalışsın (masaüstündeki sabit adlar başka dosyalarla çakışmasın)
 const company = fs.readFileSync(path.join(root, 'src', 'company.js'), 'utf8');

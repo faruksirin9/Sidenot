@@ -6,6 +6,7 @@ const {
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
+const { setupPersonalIcons } = require('./picons');
 const http = require('http');
 const crypto = require('crypto');
 const { execFile } = require('child_process');
@@ -140,10 +141,12 @@ function start() {
   const thumbsDir = () => path.join(imagesDir(), 'thumbs');
   // Ekip notlarının resimleri kişisel veri klasörüne karışmasın: ayrı klasörde (yalnızca bu bilgisayarda önbellek)
   const teamImagesDir = () => path.join(userDir, 'team-images');
-  // resmin bulunduğu klasör (önce kişisel, sonra ekip)
+  // İkonlarım (Google Drive'daki kişisel ikonlar) resimlerinin bu bilgisayardaki kopyası
+  const piconImagesDir = () => path.join(userDir, 'picon-images');
+  // resmin bulunduğu klasör (önce kişisel, sonra ekip, sonra İkonlarım)
   const imgDirOf = name => {
     const b = path.basename(name);
-    for (const d of [imagesDir(), teamImagesDir()]) if (fs.existsSync(path.join(d, b))) return d;
+    for (const d of [imagesDir(), teamImagesDir(), piconImagesDir()]) if (fs.existsSync(path.join(d, b))) return d;
     return null;
   };
 
@@ -1513,6 +1516,12 @@ function start() {
   });
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
+  // İkonlarım: kişisel ikon takibi, veriler kullanıcının Google Drive'ında (src/picons.js)
+  const picons = setupPersonalIcons({
+    ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic,
+    makeThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
+    myName: () => (company.auth && company.auth.name) || ''
+  });
 
   // ---------- ekip notlarındaki resimler ----------
   // Resim gönderilmeden önce küçültülür (en uzun kenar 2560 px; büyük olanlar JPEG). Ad, içeriğin özeti:

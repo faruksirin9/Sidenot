@@ -322,3 +322,7 @@ body.space-icons .side-row.ic-side-feed.has .cnt { background: var(--danger); co
 body.icons-board .ic-events { display: flex; max-width: 760px; }
 .rail-space { position: relative; }
 .rail-space.ic-alert::after { content: ''; position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 1.5px var(--rail, var(--side)); }
+
+/* İkonlarım: Google'a bağlanma ekranı */
+.icon-view .pic-gate small { display: inline-block; margin-top: 8px; color: var(--muted); font-size: 12.5px; line-height: 1.5; max-width: 420px; }
+.icon-view .pic-gate .btn { margin-top: 6px; }

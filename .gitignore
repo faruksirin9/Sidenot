@@ -16,3 +16,6 @@ mobile/android/
 *.jks
 *.keystore
 NomadApp-imza*
+
+# Google uygulama kimliği (sürüm derlenirken GitHub Secrets'tan yazılır)
+src/google-oauth.json

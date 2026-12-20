@@ -783,7 +783,7 @@
     const d = $('drawer');
     if (!body.classList.contains('drawer-open') && d.childElementCount) return;   // kapalıyken açılınca çizilir
     const out = [];
-    const head = el('div', 'dr-head', '<div class="dr-logo">N</div><div class="dr-who"><b></b><small></small></div>');
+    const head = el('div', 'dr-head', '<img class="dr-logo" src="logo.png" alt=""><div class="dr-who"><b></b><small></small></div>');
     head.querySelector('b').textContent = myName() || 'NomadApp'; head.querySelector('small').textContent = 'NomadApp · ' + statusText();
     out.push(head);
     const row = (icon, dot, label, cnt, on, fn, has) => {
@@ -893,7 +893,7 @@
   function showJoin() {
     const j = $('join');
     j.innerHTML = `<div class="join-in">
-      <div class="join-logo">N</div>
+      <img class="join-logo" src="logo.png" alt="">
       <h1>NomadApp</h1>
       <p>Ekip notları ve ikonlar, bilgisayardaki NomadApp’le aynı yerden.</p>
       <ol><li>Bilgisayarda NomadApp’i aç: <b>Ayarlar › Ekip › Yalnızca kodu kopyala</b>.</li>

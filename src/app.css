@@ -19,8 +19,7 @@ body.app-mode .atop {
   background: var(--side); border-bottom: 1px solid var(--line); -webkit-app-region: drag;
   font-size: 12.5px; color: var(--muted); white-space: nowrap;
 }
-body.app-mode .atop .logo .ic { width: 16px; height: 16px; color: var(--accent-text); }
-body.space-company.app-mode .atop .logo .ic { color: var(--team-text); }
+body.app-mode .atop img.logo { width: 17px; height: 17px; object-fit: contain; display: block; flex: none; }
 body.app-mode .atop b { color: var(--text); font-weight: 650; }
 body.app-mode .atop .crumb { display: none; }
 .atop .find {
@@ -64,6 +63,9 @@ body.app-mode .side-row.asub .ic { width: 15px; height: 15px; flex-shrink: 0; co
 body.app-mode .side-row.asub.on .ic { color: inherit; }
 body.app-mode .side-row.asub.v-urgent .ic { color: var(--danger); }
 body.app-mode .side-row.asub .dot.sm { width: 8px; height: 8px; margin: 0 3px; background: var(--icons, #8E6FD8); }
+/* İkonlarım: Kişisel panonun altında, grupları bir kademe içeride */
+body.app-mode .side-row.asub.asub2 { padding-left: 46px; }
+body.app-mode .side-row.asub.picons-row .ic { color: var(--icons, #8E6FD8); }
 body.app-mode .side-row .cnt:empty { display: none; }
 body.app-mode .side-row.ic-side-feed.has .cnt { background: var(--danger); color: #fff; border-radius: 8px; padding: 0 5px; }
 /* panonun sütunları başlık olarak (tıklayınca kartları yan yana); kart buraya sürüklenince o sütuna taşınır */
