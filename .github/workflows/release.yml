@@ -75,6 +75,21 @@ jobs:
             fs.writeFileSync('package.json', JSON.stringify(p, null, 2));
           "
 
+      - name: Google bağlantısı (İkonlarım)
+        if: steps.v.outputs.exists == 'false'
+        shell: bash
+        env:
+          GID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GSEC: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+        run: |
+          # Google uygulama kimliği depoda durmaz; yalnızca kurulum dosyasına girer
+          if [ -n "$GID" ]; then
+            node -e "require('fs').writeFileSync('src/google-oauth.json', JSON.stringify({ clientId: process.env.GID, clientSecret: process.env.GSEC || '' }))"
+            echo "Google bağlantısı bu sürümde açık."
+          else
+            echo "::warning::GOOGLE_CLIENT_ID eklenmemiş: İkonlarım bu sürümde Google'a bağlanamaz."
+          fi
+
       - name: Paketleri kur
         if: steps.v.outputs.exists == 'false'
         shell: bash
