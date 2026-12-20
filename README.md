@@ -159,6 +159,7 @@ Google Play yok; uygulama doğrudan APK dosyasıyla kurulur ve yalnızca ekip i�
 - **Güncelleme:** yeni sürüm çıkınca uygulamanın üstünde “NomadApp x.y.z hazır · İndir” çıkar; indirip açınca üstüne kurulur, veriler kalır. Ayarlar › Sürüm › **Güncellemeleri denetle** ile elle de bakılabilir.
 - **Bildirimler:** @bahsetmeler, sana gönderilen notlar ve ikon olayları (adım, revize, yazışma, yeni dosya). Uygulama açıkken ya da arka planda çalışırken gelir; telefon uygulamayı tamamen kapatınca gelmez (sunucu yok, ücretsiz plan yeterli). Ayarlar'dan ekip ve ikon bildirimleri ayrı ayrı kapatılabilir.
 - **Final dosyalar:** resimler uygulamada açılır; PSD gibi diğer dosyalar **Aç** ile telefonun paylaş menüsünden başka bir uygulamaya ya da Dosyalar'a gönderilir.
+- **Aynı kişi, iki cihaz (3.0.1):** telefonda bilgisayardakiyle aynı adı kullan. Aynı ad aynı hesap sayılır: ekip listesinde ve çevrimiçi listesinde bir kez görünürsün, @bahsetmeler ve ekrana gönderilen notlar iki cihaza da gelir, kendi telefonundan yaptığın şey bilgisayarda bildirim ya da “YENİ” işareti çıkarmaz, telefondan yazdığın ikon mesajı bilgisayarda da senin mesajın sayılır (silebilirsin). Bir kart öbür cihazında açıksa “Diğer cihazın düzenliyor” yazar. Telefonda ilk bağlanırken ekipteki adlar listelenir; ad sonradan Ayarlar › Adın'dan değişir.
 
 ### İmza anahtarı (bir kez)
 

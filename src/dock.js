@@ -1026,8 +1026,9 @@
     hideMenus();
     noteMenu.innerHTML = '';
     const lb = document.createElement('div'); lb.className = 'label'; lb.textContent = 'Kimin ekranına açılsın?'; noteMenu.appendChild(lb);
-    const online = new Set((presence || []).map(p => p.uid));
-    const others = (spaces.company.roster || []).filter(m => !m.me).sort((a, b) => online.has(b.uid) - online.has(a.uid) || a.name.localeCompare(b.name, 'tr'));
+    const online = new Set((presence || []).flatMap(p => p.uids || [p.uid]));
+    const isOn = m => (m.uids || [m.uid]).some(u => online.has(u));   // kişinin herhangi bir cihazı (bilgisayar, telefon)
+    const others = (spaces.company.roster || []).filter(m => !m.me).sort((a, b) => isOn(b) - isOn(a) || a.name.localeCompare(b.name, 'tr'));
     if (!others.length) {
       const e = document.createElement('div'); e.className = 'label'; e.style.fontWeight = '400';
       e.textContent = 'Ekipte henüz başka kimse görünmüyor. Arkadaşın NomadApp\'u açıp ekibe bağlanınca burada çıkar.';
@@ -1037,12 +1038,12 @@
       const b = document.createElement('button'); b.className = 'item'; b.type = 'button';
       const [bg, fg] = avatarColors(m.name);
       const i = document.createElement('i'); i.className = 'av'; i.textContent = initials(m.name); i.style.background = bg; i.style.color = fg;
-      b.append(i, m.name + (online.has(m.uid) ? '' : ' · çevrimdışı'));
+      b.append(i, m.name + (isOn(m) ? '' : ' · çevrimdışı'));
       b.onclick = async () => {
         hideMenus();
         saveNow();
         const ok = window.api && api.companySendSticky ? await api.companySendSticky(m.uid, note.id) : (window.__sent = [m.uid, note.id], true);
-        toast(ok ? (online.has(m.uid) ? m.name + '\'nin ekranında açılıyor' : m.name + ' bağlanınca ekranında açılacak') : 'Gönderilemedi');
+        toast(ok ? (isOn(m) ? m.name + '\'nin ekranında açılıyor' : m.name + ' bağlanınca ekranında açılacak') : 'Gönderilemedi');
       };
       noteMenu.appendChild(b);
     }
@@ -2360,6 +2361,7 @@
     host: $('iconView'), menuEl: $('icMenu'), hideMenus,
     showMenu: (m, anchor) => { const r = anchor.getBoundingClientRect(); place(m, r.right - 250, r.bottom + 4); },
     myUid: () => (company.user && company.user.uid) || '',
+    myName: () => (company.user && company.user.name) || '',   // aynı adla bağlı telefonum da "ben"
     isReady: () => companyReady(),
     isActive: () => isIcons() && panelOpen && view === 'notes',
     goTeam: () => openSettings('team'),

@@ -144,8 +144,10 @@
     try { const b = Number(localStorage.getItem(BASE)); if (b) base = b; else localStorage.setItem(BASE, String(base)); } catch {}
     const me = () => ctx.myUid() || 'me';
     const seenAt = ic => seen[ic.id] || base;
-    // telefonda aynı kişinin bilgisayardaki hareketi de "kendisinin" sayılır (cihaz kimliği farklı, adı aynı)
-    const fromOthers = e => e.byUid && e.byUid !== me() && !(ctx.myName && e.by && e.by === ctx.myName());
+    // ben: bu cihaz ya da aynı adla bağlı öbür cihazım (bilgisayar + telefon; aynı ad = aynı hesap)
+    const nameKey = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').trim();
+    const byMe = (by, byUid) => (!!byUid && byUid === me()) || (!!ctx.myName && !!nameKey(ctx.myName()) && nameKey(by) === nameKey(ctx.myName()));
+    const fromOthers = e => !!e.byUid && !byMe(e.by, e.byUid);
     const newEvents = ic => { const s = seenAt(ic); return eventsOf(ic).filter(e => fromOthers(e) && e.at > s); };
     const unread = ic => newEvents(ic).length;
     // listede “YENİ · Boyandı” gibi: okunmamış en ileri adım
@@ -787,12 +789,13 @@
       // yazışma
       const msgs = wrap.querySelector('[data-part="chat"]');
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
-      const u = me(), s = seenAt(ic);
+      const s = seenAt(ic);
       const me2 = ic.chat.map(m => {
-        const b = el('div', 'ic-msg' + (m.byUid === u ? ' mine' : '') + (m.byUid !== u && m.at > s ? ' new' : ''));
+        const own = byMe(m.by, m.byUid);
+        const b = el('div', 'ic-msg' + (own ? ' mine' : '') + (!own && m.at > s ? ' new' : ''));
         const hd = el('div', 'ic-mh'); const who = el('b'); who.textContent = m.by || 'Biri'; const tm = el('small'); tm.textContent = ago(m.at); tm.title = new Date(m.at).toLocaleString('tr-TR');
         hd.append(who, tm);
-        if (m.byUid === u && api.iconChatDelete) {
+        if (own && api.iconChatDelete) {
           const x = btn('ic-mdel', '', 'trash', 'Mesajı sil');
           x.onclick = () => deleteMsg(ic, m);
           hd.appendChild(x);

@@ -1043,17 +1043,21 @@ function start() {
   }
   // başkasından gelen yeni mesaj / dosya: Windows bildirimi
   function iconActivity(list) {
-    const me = company.auth && company.auth.uid;
-    if (!me) return;
+    const uid = company.auth && company.auth.uid;
+    if (!uid) return;
+    // ben: bu cihaz ya da aynı adla bağlı öbür cihazım (ör. telefon)
+    const nn = s => String(s || '').toLocaleLowerCase('tr').replace(/ı/g, 'i').trim();
+    const myName = nn(company.auth.name);
+    const fromMe = (by, byUid) => byUid === uid || (!!myName && nn(by) === myName);
     if (!Number.isFinite(settings.iconNotifyAt)) { settings.iconNotifyAt = Date.now(); saveSettings(); return; }
     let mark = settings.iconNotifyAt, shown = 0, extra = 0;
     // kapalı türler gösterilmez ama işaret ilerler (sonra açınca eskiler birden gelmesin)
     const pop = (kind, ...a) => { if (!wantNotify('icons', kind)) return; if (shown++ < 3) popNotify(...a); else extra++; };
     for (const ic of list) {
       const title = ic.nameTr || ic.name || ic.row || 'İkon';
-      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && r.byUid !== me) { mark = Math.max(mark, r.at); pop(k === 'revise' ? 'iconRevise' : 'iconSteps', `${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, k === 'revise' ? `${r.by} revize istedi · ne değişecek, Yazışma’da` : `${r.by} işaretledi`, () => revealIcon(ic.id)); }
-      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); pop('iconChat', `💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
-      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); pop('iconFiles', `📥 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
+      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && !fromMe(r.by, r.byUid)) { mark = Math.max(mark, r.at); pop(k === 'revise' ? 'iconRevise' : 'iconSteps', `${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, k === 'revise' ? `${r.by} revize istedi · ne değişecek, Yazışma’da` : `${r.by} işaretledi`, () => revealIcon(ic.id)); }
+      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && !fromMe(m.by, m.byUid)) { mark = Math.max(mark, m.at); pop('iconChat', `💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
+      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && !fromMe(f.by, f.byUid)) { mark = Math.max(mark, f.at); pop('iconFiles', `📥 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
     }
     if (extra) popNotify(`İkonlarda ${extra} yenilik daha`, 'Hepsi İkon › Bildirimler’de', () => { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', ':feed'); });
     if (mark !== settings.iconNotifyAt) { settings.iconNotifyAt = mark; saveSettings(); }
@@ -1681,7 +1685,7 @@ function start() {
   ipcMain.handle('company:sendSticky', (e, uid, noteId) => {
     if (typeof uid !== 'string' || typeof noteId !== 'string') return false;
     const f = findTeamNote(noteId);
-    return company.sendInbox(uid, { type: 'sticky', note: noteId, preview: f ? firstLine(f.note.text) : '' });
+    return company.sendToPerson(uid, { type: 'sticky', note: noteId, preview: f ? firstLine(f.note.text) : '' });
   });
   ipcMain.handle('company:history', safe(async id => company.history(id)));
   ipcMain.on('company:historyMark', (e, id) => { if (typeof id === 'string') company.markHistory(id); });

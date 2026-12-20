@@ -186,6 +186,12 @@ body.drawer-open #scrim { opacity: 1; pointer-events: auto; }
 .join-in input { min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--card-line); background: var(--card); font-size: 16px; }
 .join-in .btn { min-height: 50px; font-size: 16px; }
 .join-err { color: var(--danger); font-size: 14px; }
+.join-hint { color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: -6px; }
+.join-who { display: flex; flex-direction: column; gap: 8px; }
+.join-who small { color: var(--muted); font-size: 13.5px; line-height: 1.4; }
+.join-who .chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.join-who .chip { min-height: 40px; padding: 0 16px; border-radius: 20px; border: 1px solid var(--card-line); background: var(--card); color: var(--text); font: inherit; font-size: 15px; font-weight: 600; }
+.join-who .chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-text); }
 
 /* ---------- resim görüntüleyici ---------- */
 #viewer { position: fixed; inset: 0; z-index: 70; background: #000; display: flex; flex-direction: column; }

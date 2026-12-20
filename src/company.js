@@ -147,7 +147,7 @@ function mentionsIn(text, roster) {
   const out = [];
   for (const m of roster) {
     const full = normName(m.name), first = full.split(/\s+/)[0];
-    if (hit(full) || (first && firsts[first] === 1 && hit(first))) out.push(m.uid);
+    if (hit(full) || (first && firsts[first] === 1 && hit(first))) out.push(...(m.uids || [m.uid]));
   }
   return out;
 }
@@ -507,7 +507,9 @@ class CompanySync extends EventEmitter {
   iconChatDelete(id, mid) {
     if (!this.auth || !this.iconSafeId(id) || !this.iconSafeId(mid)) return false;
     const m = ((this.mirror.iconChat || {})[id] || {})[mid];
-    if (!m || typeof m !== 'object' || m.byUid !== this.auth.uid) return false;
+    // kendi mesajım: bu cihazdan ya da aynı adla bağlı öbür cihazımdan (aynı ad = aynı hesap)
+    const own = m && typeof m === 'object' && (m.byUid === this.auth.uid || (!!normName(this.auth.name) && normName(m.by) === normName(this.auth.name)));
+    if (!own) return false;
     this.setPending(`iconChat/${id}/${mid}`, null);
     this.afterLocal();
     return true;
@@ -598,11 +600,30 @@ class CompanySync extends EventEmitter {
     if (!this.auth || !this.auth.uid) return;
     this.rest('PUT', `roster/${this.auth.uid}`, { name: this.auth.name || 'Biri', seen: { '.sv': 'timestamp' } }).catch(() => {});
   }
+  // Aynı kişi birden çok cihazdan bağlanabilir (bilgisayar + telefon). Her cihazın kimliği (uid) ayrıdır;
+  // ad aynıysa ekip listesinde, çevrimiçi listesinde ve @bahsetmelerde tek kişi sayılır (uids: o kişinin cihazları).
   roster() {
-    const r = this.mirror.roster || {}, out = [], me = this.auth && this.auth.uid;
-    for (const [uid, m] of Object.entries(r)) if (m && typeof m === 'object') out.push({ uid, name: String(m.name || 'Biri').slice(0, 40), me: uid === me });
-    if (me && !out.some(x => x.me)) out.push({ uid: me, name: this.auth.name || 'Ben', me: true });
-    return out.sort((a, b) => (b.me - a.me) || a.name.localeCompare(b.name, 'tr'));
+    const r = this.mirror.roster || {}, me = this.auth && this.auth.uid, people = new Map();
+    const add = (uid, name, seen) => {
+      const nm = String(name || 'Biri').slice(0, 40), key = normName(nm) || uid;
+      let p = people.get(key);
+      if (!p) { p = { uid, uids: [], name: nm, me: false, seen: -1 }; people.set(key, p); }
+      if (!p.uids.includes(uid)) p.uids.push(uid);
+      if (uid === me) { p.me = true; p.uid = uid; p.name = nm; }
+      else if (!p.me && (Number(seen) || 0) > p.seen) { p.uid = uid; p.name = nm; p.seen = Number(seen) || 0; }
+    };
+    for (const [uid, m] of Object.entries(r)) if (m && typeof m === 'object') add(uid, uid === me ? (this.auth.name || m.name) : m.name, m.seen);
+    if (me && ![...people.values()].some(x => x.me)) add(me, this.auth.name || 'Ben', 0);
+    return [...people.values()].map(({ uid, uids, name, me: isMe }) => ({ uid, uids, name, me: isMe }))
+      .sort((a, b) => (b.me - a.me) || a.name.localeCompare(b.name, 'tr'));
+  }
+  // bir kişiye (bütün cihazlarına) gelen kutusu mesajı; kendimize göndermeyiz
+  sendToPerson(uid, msg) {
+    const p = this.roster().find(m => m.uids.includes(uid));
+    if (p && p.me) return false;
+    let ok = false;
+    for (const u of (p ? p.uids : [uid])) ok = this.sendInbox(u, msg) || ok;
+    return ok;
   }
   // inbox/{uid}/{id} = { type: 'mention' | 'sticky', note, preview, from, fromUid, at }
   sendInbox(uid, msg) {
@@ -639,8 +660,9 @@ class CompanySync extends EventEmitter {
     const n = ((this.mirror.board || {}).notes || {})[noteId];
     if (!q || !n || !this.auth) return;
     const roster = this.roster(), old = mentionsIn(q.before, roster);
+    const mine = new Set((roster.find(m => m.me) || { uids: [this.auth.uid] }).uids);
     for (const uid of mentionsIn(n.text, roster)) {
-      if (uid !== this.auth.uid && !old.includes(uid)) this.sendInbox(uid, { type: 'mention', note: noteId, preview: firstLineOf(n.text) });
+      if (!mine.has(uid) && !old.includes(uid)) this.sendInbox(uid, { type: 'mention', note: noteId, preview: firstLineOf(n.text) });
     }
   }
   // ekip notu geçmişi: teams/{kod}_hist/{not}/{kayıt} = { text, by, at } (canlı akışta değil, açınca okunur)
@@ -903,13 +925,21 @@ class CompanySync extends EventEmitter {
     if (!this.keyMode() || !this.auth) return [];
     const pres = this.mirror.presence || {}, now = Date.now(), out = [];
     const skew = this.presenceSkew;   // bilinmiyorsa (ilk kalp atışı dönmeden) yalnızca kendimizi gösteririz
+    const people = new Map();
+    const put = (uid, name, me) => {
+      const nm = String(name || 'Biri').slice(0, 40), key = normName(nm) || uid;
+      let x = people.get(key);
+      if (!x) { x = { uid, uids: [], name: nm, me: false }; people.set(key, x); out.push(x); }
+      if (!x.uids.includes(uid)) x.uids.push(uid);
+      if (me) { x.me = true; x.uid = uid; x.name = nm; }
+    };
     for (const [uid, p] of Object.entries(pres)) {
       if (!p || typeof p !== 'object') continue;
       const me = uid === this.auth.uid;
       const fresh = me || (typeof p.at === 'number' && skew !== undefined && now - skew - p.at < this.presenceTtl);
-      if (fresh) out.push({ uid, name: String(p.name || 'Biri').slice(0, 40), me });
+      if (fresh) put(uid, me ? this.auth.name : p.name, me);
     }
-    if (this.status === 'online' && !out.some(x => x.me)) out.push({ uid: this.auth.uid, name: this.auth.name, me: true });
+    if (this.status === 'online' && !out.some(x => x.me)) put(this.auth.uid, this.auth.name, true);
     return out.sort((a, b) => (b.me - a.me) || a.name.localeCompare(b.name, 'tr'));
   }
   emitPresence(force) {
@@ -1128,13 +1158,17 @@ class CompanySync extends EventEmitter {
   }
 
   // ---------- kart kilidi ----------
+  // kilit sahibinin görünen adı: aynı adla öbür cihazımızsa "Diğer cihazın"
+  lockName(name) {
+    return this.auth && normName(name) && normName(name) === normName(this.auth.name) ? 'Diğer cihazın' : (name || 'Biri');
+  }
   activeLocks() {
     const locks = this.mirror.locks || {};
     const now = Date.now(), out = {};
     for (const [id, l] of Object.entries(locks)) {
       if (!l || !this.auth || l.uid === this.auth.uid) continue;
       const seen = this.lockSeen[id + ':' + l.at] || now;
-      if (now - seen < LOCK_TTL) out[id] = { name: l.name || 'Biri', uid: l.uid };
+      if (now - seen < LOCK_TTL) out[id] = { name: this.lockName(l.name), uid: l.uid };
     }
     return out;
   }
@@ -1153,12 +1187,12 @@ class CompanySync extends EventEmitter {
         if (cur && cur.uid !== this.auth.uid) {
           const seenKey = noteId + ':' + cur.at;
           if (!this.lockSeen[seenKey]) this.lockSeen[seenKey] = Date.now();
-          if (Date.now() - this.lockSeen[seenKey] < LOCK_TTL) return { ok: false, by: cur.name || 'Biri' };
+          if (Date.now() - this.lockSeen[seenKey] < LOCK_TTL) return { ok: false, by: this.lockName(cur.name) };
         }
         const p = await this.rest('PUT', `locks/${noteId}`, mine, g && g.etag ? { 'if-match': g.etag } : {});
         if (p && p.status === 412) {
           const again = await this.rest('GET', `locks/${noteId}`);
-          return { ok: false, by: (again && again.json && again.json.name) || 'Biri' };
+          return { ok: false, by: this.lockName(again && again.json && again.json.name) };
         }
       } catch {}
     }

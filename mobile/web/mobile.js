@@ -10,6 +10,7 @@
   const svg = n => Icons.svg(n);
   const body = document.body;
   const lowTr = s => String(s || '').toLocaleLowerCase('tr');
+  const nameKey = s => lowTr(s).replace(/ı/g, 'i').trim();   // ad karşılaştırma (ekip eşitlemesindeki gibi)
 
   // ---------- telefon özellikleri (Capacitor eklentileri; tarayıcıda yoklar) ----------
   const Cap = window.Capacitor;
@@ -110,7 +111,7 @@
   let company = null, ui = { tabs: [], trash: [], templates: [], roster: [] }, locks = {}, st = { status: 'unconfigured' };
   const myName = () => (company && company.auth && company.auth.name) || '';
   const myUid = () => (company && company.auth && company.auth.uid) || '';
-  const isMe = (by, uid) => (!!uid && uid === myUid()) || (!!by && lowTr(by) === lowTr(myName()));
+  const isMe = (by, uid) => (!!uid && uid === myUid()) || (!!by && nameKey(by) === nameKey(myName()));
 
   // ---------- resimler: yerelde (IndexedDB), yoksa ekipten ----------
   const BLANK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
@@ -209,7 +210,7 @@
   const tabOf = id => ui.tabs.find(t => t.id === id);
   function findNote(id) { for (const t of ui.tabs) { const n = t.notes.find(x => x.id === id); if (n) return [n, t]; } return null; }
   const lockOf = id => (locks[id] ? locks[id].name || 'Biri' : '');
-  const isMine = n => !!n.who && !!myName() && lowTr(n.who.trim()) === lowTr(myName().trim());
+  const isMine = n => !!n.who && !!myName() && nameKey(n.who) === nameKey(myName());
   const hasPos = n => typeof n.pos === 'number';
   function sortNotes(list) {
     return list.slice().sort(([a], [b]) => (!!b.pinned - !!a.pinned) || (hasPos(a) !== hasPos(b) ? (hasPos(a) ? 1 : -1)
@@ -857,7 +858,7 @@
     box.innerHTML = `
       <section class="set-sec"><h2>ADIN</h2>
         <div class="ed-pair"><input class="ed-in" id="setName" autocomplete="name" placeholder="Adın"><button class="btn" id="setNameOk" style="flex:0 0 auto">Kaydet</button></div>
-        <p>Kartlarda ve ikonlarda kimin yazdığı bu adla görünür.</p></section>
+        <p>Kartlarda ve ikonlarda kimin yazdığı bu adla görünür. Bilgisayardaki adınla aynı olsun; böylece ekipte tek kişi görünürsün.</p></section>
       <section class="set-sec"><h2>EKİP</h2>
         <div class="set-info"><b>${esc(statusText())}</b><small>${cfg ? esc(String(cfg.databaseURL || '').replace(/^https?:\/\//, '')) : ''}</small></div>
         <button class="btn danger" id="leave">Ekipten çık</button>
@@ -898,11 +899,47 @@
       <ol><li>Bilgisayarda NomadApp’i aç: <b>Ayarlar › Ekip › Yalnızca kodu kopyala</b>.</li>
         <li>Kodu telefona gönder (ör. kendine WhatsApp’tan) ve aşağıya yapıştır.</li></ol>
       <textarea id="jCode" placeholder="SN2: ile başlayan ekip kodu" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
+      <div class="join-who" id="jWho" hidden><small>Ekipte olanlar. Bilgisayarda kullandığın adı seç; ekip seni tek kişi olarak görür:</small><div class="chips"></div></div>
       <input id="jName" placeholder="Adın (kartlarda böyle görünür)" autocomplete="name" enterkeyhint="go">
+      <small class="join-hint">Bilgisayardaki adınla aynı olsun; böylece bilgisayar ve telefon ekipte tek kişi görünür.</small>
       <div class="join-err" id="jErr"></div>
       <button class="btn primary" id="jGo" type="button">Bağlan</button></div>`;
     $('jName').value = LS.get(K.lastName, '');
     const err = m => { $('jErr').textContent = m || ''; };
+    // kod yapıştırılınca ekipteki adları göster: aynı adı seçmek kolay olsun (aynı ad = aynı kişi)
+    let whoFor = '';
+    const markChips = () => { const v = nameKey($('jName').value); $('jWho').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', nameKey(c.textContent) === v)); };
+    const loadWho = async () => {
+      const c = C.parseConnection($('jCode').value.trim());
+      const key = c && c.team ? c.databaseURL + '|' + c.team : '';
+      if (key === whoFor) return;
+      whoFor = key; $('jWho').hidden = true;
+      if (!key) return;
+      try {
+        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
+        const r = await fetch(`${c.databaseURL.replace(/\/+$/, '')}/teams/${encodeURIComponent(c.team)}/roster.json`, { signal: ctl.signal });
+        clearTimeout(t);
+        const data = r.ok ? await r.json() : null;
+        if (whoFor !== key || !data || typeof data !== 'object') return;
+        const seen = new Map();
+        for (const m of Object.values(data)) {
+          const nm = m && typeof m.name === 'string' ? m.name.trim().slice(0, 40) : '';
+          if (!nm) continue;
+          const k = nameKey(nm), at = Number(m.seen) || 0;
+          if (!seen.has(k) || seen.get(k).at < at) seen.set(k, { nm, at });
+        }
+        const names = [...seen.values()].sort((a, b) => b.at - a.at).slice(0, 12).map(x => x.nm);
+        const box = $('jWho').querySelector('.chips'); box.replaceChildren();
+        for (const nm of names) {
+          const b = el('button', 'chip'); b.type = 'button'; b.textContent = nm;
+          b.onclick = () => { $('jName').value = nm; markChips(); err(''); };
+          box.appendChild(b);
+        }
+        $('jWho').hidden = !names.length; markChips();
+      } catch {}
+    };
+    $('jCode').addEventListener('input', () => { clearTimeout(loadWho.t); loadWho.t = setTimeout(loadWho, 250); });
+    $('jName').addEventListener('input', markChips);
     $('jGo').onclick = async () => {
       const code = $('jCode').value.trim(), name = $('jName').value.trim();
       const c = C.parseConnection(code);
