@@ -808,11 +808,46 @@ function start() {
     raiseDock();
     toDock('dock:reveal', { space, id });
   }
+  // ---------- bildirim tercihleri ----------
+  // Ekip (@bahsetme, sana gönderilen not) ve ikon (adım, revize, yazışma, dosya) bildirimleri ayrı ayrı kapatılır.
+  // Hatırlatıcılar her zaman gelir (kendin kurdun); susturma ve oyun modu yalnız ekip ve ikon bildirimlerini durdurur.
+  const NOTIFY_DEFAULTS = { team: true, mention: true, sticky: true, icons: true, iconSteps: true, iconRevise: true, iconChat: true, iconFiles: true, silent: false, gameMute: false, snoozeUntil: 0 };
+  const NOTIFY_BOOLS = Object.keys(NOTIFY_DEFAULTS).filter(k => typeof NOTIFY_DEFAULTS[k] === 'boolean');
+  const notifyPrefs = () => ({ ...NOTIFY_DEFAULTS, ...(settings.notify && typeof settings.notify === 'object' ? settings.notify : {}) });
+  const snoozed = () => notifyPrefs().snoozeUntil > Date.now();
+  // ekip / ikon bildirimi şimdi gösterilsin mi (group: 'team' | 'icons', kind: alt seçenek)
+  function wantNotify(group, kind) {
+    const p = notifyPrefs();
+    if (!p[group] || (kind && !p[kind])) return false;
+    if (p.snoozeUntil > Date.now()) return false;
+    return !(p.gameMute && settings.gameMode);
+  }
+  let snoozeT = null;
+  function setNotify(patch) {
+    const cur = notifyPrefs(), v = patch && typeof patch === 'object' ? patch : {};
+    for (const k of NOTIFY_BOOLS) if (typeof v[k] === 'boolean') cur[k] = v[k];
+    if (v.snoozeUntil !== undefined) { const n = Number(v.snoozeUntil); cur.snoozeUntil = n > Date.now() ? Math.min(n, Date.now() + 7 * 864e5) : 0; }
+    settings.notify = cur; saveSettings(); rebuildTray(); pushSettings();
+    armSnooze();
+  }
+  // susturma bitince tepsi menüsü ve ayarlar tazelensin
+  function armSnooze() {
+    clearTimeout(snoozeT);
+    const left = notifyPrefs().snoozeUntil - Date.now();
+    if (left > 0) snoozeT = setTimeout(() => { rebuildTray(); pushSettings(); }, Math.min(left + 500, 2 ** 31 - 1));
+  }
+  const morningAt = (h = 9) => { const d = new Date(); if (d.getHours() >= h) d.setDate(d.getDate() + 1); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  const hhmm = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  function openNotifySettings() {
+    if (hidden) setVisible(true);
+    raiseDock();
+    toDock('dock:reveal', { settings: 'notify' });
+  }
   // Windows bildirimi; tıklanınca onClick
   function popNotify(title, body, onClick) {
     try {
       if (Notification && (!Notification.isSupported || Notification.isSupported())) {
-        const n = new Notification({ title, body, icon: path.join(ASSETS, 'icon.png') });
+        const n = new Notification({ title, body, icon: path.join(ASSETS, 'icon.png'), silent: !!notifyPrefs().silent });
         reminderPops.add(n);
         n.on('click', () => { reminderPops.delete(n); if (onClick) onClick(); });
         n.on('close', () => reminderPops.delete(n));
@@ -833,6 +868,8 @@ function start() {
     const from = String(m.from || 'Biri').slice(0, 40);
     const title = m.type === 'sticky' ? `📌 ${from} sana bir not gönderdi` : `@ ${from} senden bahsetti`;
     const body = (f ? firstLine(f.note.text) : (m.preview || 'Ekip notu')) + (f ? ' · ' + f.tab.name : '');
+    const kind = m.type === 'sticky' ? 'sticky' : 'mention';
+    if (!wantNotify('team', kind)) return;   // kapalı ya da susturulmuş: not ekrana açılmaz, bildirim gelmez
     if (m.type === 'sticky' && !settings.gameMode) openSticky(m.note, null, 'company');   // oyun modunda ekrana açılmaz
     popNotify(title, body, () => revealNote('company', m.note));
     dockToast(title + ': ' + body);
@@ -994,12 +1031,13 @@ function start() {
     if (!me) return;
     if (!Number.isFinite(settings.iconNotifyAt)) { settings.iconNotifyAt = Date.now(); saveSettings(); return; }
     let mark = settings.iconNotifyAt, shown = 0, extra = 0;
-    const pop = (...a) => { if (shown++ < 3) popNotify(...a); else extra++; };
+    // kapalı türler gösterilmez ama işaret ilerler (sonra açınca eskiler birden gelmesin)
+    const pop = (kind, ...a) => { if (!wantNotify('icons', kind)) return; if (shown++ < 3) popNotify(...a); else extra++; };
     for (const ic of list) {
       const title = ic.nameTr || ic.name || ic.row || 'İkon';
-      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && r.byUid !== me) { mark = Math.max(mark, r.at); pop(`${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, k === 'revise' ? `${r.by} revize istedi · ne değişecek, Yazışma’da` : `${r.by} işaretledi`, () => revealIcon(ic.id)); }
-      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); pop(`💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
-      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); pop(`📥 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
+      for (const [k, r] of Object.entries(ic.stepBy || {})) if (r.at > settings.iconNotifyAt && r.byUid && r.byUid !== me) { mark = Math.max(mark, r.at); pop(k === 'revise' ? 'iconRevise' : 'iconSteps', `${STEP_EMOJI[k] || '✓'} ${title}: ${STEP_NAMES[k] || k}`, k === 'revise' ? `${r.by} revize istedi · ne değişecek, Yazışma’da` : `${r.by} işaretledi`, () => revealIcon(ic.id)); }
+      for (const m of ic.chat) if (m.at > settings.iconNotifyAt && m.byUid !== me) { mark = Math.max(mark, m.at); pop('iconChat', `💬 ${m.by}: ${title}`, m.text || (m.images.length ? 'Resim gönderdi' : ''), () => revealIcon(ic.id)); }
+      for (const f of ic.files) if (f.at > settings.iconNotifyAt && f.byUid && f.byUid !== me) { mark = Math.max(mark, f.at); pop('iconFiles', `📥 ${f.by} yeni dosya yükledi`, `${title} · v${f.v} · ${f.name}`, () => revealIcon(ic.id)); }
     }
     if (extra) popNotify(`İkonlarda ${extra} yenilik daha`, 'Hepsi İkon › Bildirimler’de', () => { if (hidden) setVisible(true); raiseDock(); toDock('icons:reveal', ':feed'); });
     if (mark !== settings.iconNotifyAt) { settings.iconNotifyAt = mark; saveSettings(); }
@@ -1713,7 +1751,18 @@ function start() {
     const displays = sortedDisplays();
     const primaryId = screen.getPrimaryDisplay().id;
     const openAtLogin = isOpenAtLogin();
+    const np = notifyPrefs();
     const tail = [
+      { label: snoozed() ? `Bildirimler susturuldu (bitiş ${hhmm(np.snoozeUntil)})` : 'Bildirimler', submenu: [
+        { label: 'Ekip bildirimleri', type: 'checkbox', checked: np.team, click: m => setNotify({ team: m.checked }) },
+        { label: 'İkon bildirimleri', type: 'checkbox', checked: np.icons, click: m => setNotify({ icons: m.checked }) },
+        { type: 'separator' },
+        ...(snoozed() ? [{ label: 'Susturmayı kaldır', click: () => setNotify({ snoozeUntil: 0 }) }] : []),
+        { label: '1 saat sustur', click: () => setNotify({ snoozeUntil: Date.now() + 3600e3 }) },
+        { label: 'Sabaha kadar sustur (09:00)', click: () => setNotify({ snoozeUntil: morningAt(9) }) },
+        { type: 'separator' },
+        { label: 'Bildirim ayarları…', click: openNotifySettings }
+      ] },
       { label: 'Windows açılışında başlat', type: 'checkbox', checked: openAtLogin, click: m => setSetting('openAtLogin', m.checked) },
       { label: `Açık resimleri kapat (${refWins.size})`, enabled: refWins.size > 0, click: () => [...refWins].forEach(w => w.close()) },
       { type: 'separator' },
@@ -1880,6 +1929,7 @@ function start() {
       theme: normTheme(settings.theme),
       customTheme: settings.customTheme || null,
       statusColors: settings.statusColors || null,
+      notify: notifyPrefs(),
       gameMode: !!settings.gameMode,
       stayBehind: !!settings.stayBehind,
       appMode: isApp(),
@@ -1924,6 +1974,8 @@ function start() {
       const v = value || {}, next = {};
       for (const k of ['todo', 'doing', 'done']) { const h = HEX(v[k]); if (h) next[k] = h; }
       settings.statusColors = Object.keys(next).length ? next : null; saveSettings(); pushSettings(); return;
+    } else if (key === 'notify') {
+      setNotify(value); return;
     } else if (key === 'appMode') {
       switchMode(!!value); return;
     } else if (key === 'claudeAccess') {
@@ -2158,6 +2210,7 @@ function start() {
       if (hidden) setVisible(true); else { raiseDock(); dock.webContents.send('dock:toggle'); }
     });
     rebuildTray();
+    armSnooze();   // susturulmuşken yeniden açıldıysa bitince tepsi tazelensin
     registerHotkeys();
     // hatırlatıcılar: kapalıyken vakti gelenler de açılışta çalsın
     setTimeout(checkReminders, 4000);

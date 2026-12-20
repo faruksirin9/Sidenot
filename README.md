@@ -134,6 +134,17 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 - **İçe aktarma:** **⋯ › Sheet listesini içe aktar…** ile hazırlanmış `.sidenote.json` dosyası yüklenir (satırlar, durumlar, küçültülmüş resimler). Aynı satır ikinci kez eklenmez. Bu dosya oyun görselleri içerdiği için depoya konmaz.
 - **Büyük pencere:** listenin üstündeki pano düğmesi İkon sayfasını ayrı, geniş bir pencerede açar.
 
+## Bildirimler (2.8)
+
+**Ayarlar › Bildirimler**'de ekip ve ikon bildirimleri ayrı ayrı açılıp kapanır:
+
+- **Ekip bildirimleri:** **@bahsetmeler** (biri bir kartta senden bahsedince) ve **Sana gönderilen notlar** (biri bir notu ekranına gönderince; kapalıyken not ekranda açılmaz).
+- **İkon bildirimleri:** **Adımlar** (Referans iletildi, Başlandı, Çizildi, Boyandı, Oyuna eklendi), **Revize istekleri**, **Yazışma mesajları**, **Yeni final dosyalar**. Kapalıyken de hepsi İkonlar › Bildirimler'de görünür; yeniden açınca kapalıyken olanlar birden gelmez.
+- **Sustur:** **1 saat** ya da **Sabaha kadar** (09:00) ekip ve ikon bildirimi gelmez; **Şimdi aç** erken bitirir. Kenar çubuğu görünümünde **Oyun modunda sustur** da var.
+- **Sessiz bildirim:** bildirimler ses çıkarmadan gelir.
+- Hatırlatıcılar her zaman gelir; susturmak onları etkilemez.
+- Tepsideki simgeye sağ tıklayıp **Bildirimler**'den de Ekip / İkon bildirimlerini açıp kapatabilir, susturabilir ya da ayarları açabilirsin.
+
 ## Claude ile kullanım (MCP)
 
 Claude notlarını okuyup düzenleyebilir: "Unreal sekmesine şu maddeleri ekle", "shader maddesini bitti işaretle", "notlarımda LOD geçenleri bul" gibi. Panoyu da bilir: "Yapılıyor'da ne var?", "kuyruk kartını Bitti'ye al", "#bug etiketli kartları listele", "yarın 10'da bana bu notu hatırlat" diyebilirsin.

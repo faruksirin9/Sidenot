@@ -1971,7 +1971,7 @@
 
 
   // ---------- ayarlar (panelin içinde) ----------
-  const SECTIONS = [['look', 'Görünüm', 'sliders'], ['behavior', 'Davranış', 'game'], ['team', 'Ekip', 'users'], ['claude', 'Claude', 'code'], ['about', 'Hakkında', 'info']];
+  const SECTIONS = [['look', 'Görünüm', 'sliders'], ['behavior', 'Davranış', 'game'], ['notify', 'Bildirimler', 'bell'], ['team', 'Ekip', 'users'], ['claude', 'Claude', 'code'], ['about', 'Hakkında', 'info']];
   function openSettings(sec) {
     if (sec) section = sec;
     view = 'settings'; searching = false; searchInput.value = ''; hideMenus();
@@ -2041,7 +2041,7 @@
     });
     const sec = SECTIONS.find(s => s[0] === section) || SECTIONS[0];
     $('setTitle').textContent = sec[1];
-    $('setBody').innerHTML = ({ look: setLook, behavior: setBehavior, team: setTeam, claude: setClaude, about: setAbout })[sec[0]]();
+    $('setBody').innerHTML = ({ look: setLook, behavior: setBehavior, notify: setNotify, team: setTeam, claude: setClaude, about: setAbout })[sec[0]]();
     $('setBody').querySelectorAll('[data-fontpick] .nm').forEach(n => { n.style.fontFamily = KenarRender.fontCss(fonts()[n.parentElement.dataset.fontpick + 'Family']); });
   }
 
@@ -2109,6 +2109,41 @@
         <button class="link-btn" data-act="identify">Ekran numaralarını göster</button>
         <p class="hint">Rayı üstündeki tutamaçtan sürükleyerek de taşıyabilirsin; kenara yakın bırakınca yapışır.${s.mode === 'float' ? ' Şu an <b>serbest</b> konumda.' : ''}</p>
         ${toggleHtml('appMode', 'Uygulama penceresi olarak kullan', 'Sidenote normal bir pencere olur: solda menü, sağda her sekmenin bir sütun olduğu pano. Kısayol: Ctrl+Shift+G.', false)}</section>`}`;
+  }
+  // bildirimler: ekip ve ikon ayrı ayrı (main.js ile aynı varsayılanlar); hatırlatıcılar her zaman gelir
+  const NOTIFY_DEF = { team: true, mention: true, sticky: true, icons: true, iconSteps: true, iconRevise: true, iconChat: true, iconFiles: true, silent: false, gameMute: false, snoozeUntil: 0 };
+  const notifyPrefs = () => ({ ...NOTIFY_DEF, ...(settings.notify || {}) });
+  const morningAt = (h = 9) => { const d = new Date(); if (d.getHours() >= h) d.setDate(d.getDate() + 1); d.setHours(h, 0, 0, 0); return d.getTime(); };
+  function snoozeEnd(t) {
+    const d = new Date(t), hm = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+    const day = x => new Date(x).toDateString();
+    return day(t) === day(Date.now()) ? hm : day(t) === day(Date.now() + 864e5) ? 'yarın ' + hm : d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long' }) + ' ' + hm;
+  }
+  function setNotify() {
+    const p = notifyPrefs();
+    // alt seçenek: ana anahtar kapalıyken soluk ve kapalı görünür (ayarı saklanır)
+    const tg = (k, title, desc, master) => {
+      const off = !!master && !p[master];
+      return `<button class="toggle${master ? ' sub' : ''}" role="switch" aria-checked="${yes(p[k] && !off)}" data-toggle="n.${k}"${off ? ' disabled' : ''}><span class="tx"><b>${title}</b>${desc ? `<small>${desc}</small>` : ''}</span><span class="switch"></span></button>`;
+    };
+    const sn = p.snoozeUntil > Date.now();
+    return `<section class="set-sec"><h2>EKİP</h2>
+        ${tg('team', 'Ekip bildirimleri', 'Ekip notlarında seni ilgilendiren bir şey olunca Windows bildirimi gelir.')}
+        ${tg('mention', '@bahsetmeler', 'Biri bir kartta senden bahsedince.', 'team')}
+        ${tg('sticky', 'Sana gönderilen notlar', 'Biri bir notu ekranına gönderince not ekranda açılır, bildirim gelir. Kapalıyken not açılmaz.', 'team')}</section>
+      <section class="set-sec"><h2>İKONLAR</h2>
+        ${tg('icons', 'İkon bildirimleri', 'Başkaları ikonlarda bir şey yapınca Windows bildirimi gelir. Kapalıyken de hepsi İkonlar › Bildirimler’de görünür.')}
+        ${tg('iconSteps', 'Adımlar', 'Referans iletildi, Başlandı, Çizildi, Boyandı, Oyuna eklendi', 'icons')}
+        ${tg('iconRevise', 'Revize istekleri', '', 'icons')}
+        ${tg('iconChat', 'Yazışma mesajları', '', 'icons')}
+        ${tg('iconFiles', 'Yeni final dosyalar', '', 'icons')}</section>
+      <section class="set-sec"><h2>SUSTUR</h2>
+        <div class="set-row snooze"><span>${sn ? `<b>Susturuldu</b> · bitiş ${esc(snoozeEnd(p.snoozeUntil))}` : 'Bir süre ekip ve ikon bildirimi gelmesin'}</span><div class="chips">${sn
+          ? '<button data-snooze="off">Şimdi aç</button>'
+          : '<button data-snooze="1h">1 saat</button><button data-snooze="morning">Sabaha kadar</button>'}</div></div>
+        ${APP ? '' : tg('gameMute', 'Oyun modunda sustur', 'Oyun modu açıkken ekip ve ikon bildirimi gelmez.')}
+        ${tg('silent', 'Sessiz bildirim', 'Bildirimler ses çıkarmadan gelir.')}
+        <p class="hint">Hatırlatıcılar her zaman gelir; susturmak onları etkilemez. Tepsideki simgeye sağ tıklayıp <b>Bildirimler</b>’den de açıp kapatabilir, susturabilirsin.</p></section>`;
   }
   function setBehavior() {
     const s = settings;
@@ -2218,8 +2253,18 @@
     }
     if (d.display) { api.setSetting('display', Number(d.display)); return; }
     if (d.edge) { api.setSetting('edge', d.edge); settings.mode = d.edge; renderSettings(); return; }
+    if (d.snooze) {
+      const until = d.snooze === '1h' ? Date.now() + 3600e3 : d.snooze === 'morning' ? morningAt(9) : 0;
+      settings.notify = { ...notifyPrefs(), snoozeUntil: until };
+      api.setSetting('notify', { snoozeUntil: until }); renderSettings();
+      toast(until ? `Bildirimler susturuldu · bitiş ${snoozeEnd(until)}` : 'Bildirimler yeniden açık'); return;
+    }
     if (d.toggle) {
       const k = d.toggle;
+      if (k.startsWith('n.')) {   // bildirim tercihleri
+        const nk = k.slice(2), p = notifyPrefs();
+        settings.notify = { ...p, [nk]: !p[nk] }; api.setSetting('notify', { [nk]: !p[nk] }); renderSettings(); return;
+      }
       if (k === 'panelPinned') { setPinned(!pinned); renderSettings(); return; }
       if (k === 'gameMode') { setGameMode(!gameMode()); return; }
       if (k === 'stayBehind') { setStayBehind(!settings.stayBehind); return; }
@@ -2727,7 +2772,7 @@
   });
   api.onLayout(l => { layout = l; refreshLayout(); });
   if (api.onToast) api.onToast(msg => toast(msg, null, null, 6000));
-  if (api.onReveal) api.onReveal(r => { if (r && r.id) revealNote(r.space, r.id); });
+  if (api.onReveal) api.onReveal(r => { if (r && r.settings) { openSettings(r.settings); return; } if (r && r.id) revealNote(r.space, r.id); });
   if (api.onReminders) api.onReminders(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); });
   if (api.getReminders) Promise.resolve(api.getReminders()).then(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }).catch(() => {});
   if (api.onUpdateReady) api.onUpdateReady(v => { toast(`Sidenote ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
