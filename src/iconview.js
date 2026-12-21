@@ -300,9 +300,8 @@
       const els = [];
       if (!list.length) {
         const e = el('div', 'empty');
-        e.innerHTML = '<b>Henüz ikon yok.</b><br>Sheet’teki listeyi içe aktar ya da <b>+</b> ile ilk ikonu ekle.';
-        const b = el('button', 'btn primary', 'Listeyi içe aktar'); b.type = 'button'; b.onclick = doImport;
-        e.append(document.createElement('br'), b);
+        e.innerHTML = PERSONAL ? '<b>Henüz ikon yok.</b><br><b>+</b> ile ilk ikonunu ekle.' : '<b>Henüz ikon yok.</b><br>Sheet’teki listeyi içe aktar ya da <b>+</b> ile ilk ikonu ekle.';
+        if (!PERSONAL) { const b = el('button', 'btn primary', 'Listeyi içe aktar'); b.type = 'button'; b.onclick = doImport; e.append(document.createElement('br'), b); }
         els.push(e);
       } else if (!shown.length) {
         els.push(el('div', 'empty', '<b>Bu süzgeçte ikon yok.</b>'));
@@ -572,8 +571,13 @@
     }
     function flushPatches() { for (const id of Object.keys(patchBuf)) { clearTimeout(patchT[id]); patch(id, {}, true); } }
 
+    // İkonlarım sade: Tasarım, Notlarım ve ad/grup dışındaki bilgiler yok. Daha önce yazılmış bir şey varsa
+    // kaybolmuş gibi olmasın diye yalnız o dolu alan görünür. Ekip İkonlar'ında hepsi her zaman var.
+    const EXTRA_F = ['desc', 'note', 'name', 'row', 'asset', 'driveLink'];
+    const has = (ic, k) => !PERSONAL || !!(k === 'chat' ? ic.chat.length : String(ic[k] || '').trim());
+    const extrasOf = ic => PERSONAL ? [...EXTRA_F, 'chat'].filter(k => has(ic, k)) : [];
     function renderDetail(ic) {
-      const wrap = el('div', 'ic-detail'); wrap.dataset.id = ic.id;
+      const wrap = el('div', 'ic-detail'); wrap.dataset.id = ic.id; wrap.dataset.extras = extrasOf(ic).join();
       // başlık
       const head = el('div', 'ic-dhead');
       const back = btn('icon-btn', '', 'back', 'Listeye dön (Esc)'); back.onclick = () => { flushPatches(); backToList(); };
@@ -637,8 +641,9 @@
 
       // tasarım notu
       const brief = section('Tasarım', 'pencil');
-      brief.body.append(field(ic, 'desc', 'İkon açıklaması (yeni tasarım)', 'textarea', PERSONAL ? 'Ne çizilecek, nasıl görünmeli' : 'Sanatçı için: ne çizilecek, nasıl görünmeli'), field(ic, 'note', 'Not', 'textarea'));
-      put(colR, brief, 2);
+      if (has(ic, 'desc')) brief.body.append(field(ic, 'desc', 'İkon açıklaması (yeni tasarım)', 'textarea', PERSONAL ? 'Ne çizilecek, nasıl görünmeli' : 'Sanatçı için: ne çizilecek, nasıl görünmeli'));
+      if (has(ic, 'note')) brief.body.append(field(ic, 'note', 'Not', 'textarea'));
+      if (brief.body.childElementCount) put(colR, brief, 2);
 
       // final dosyalar
       const files = section('Final dosyalar', 'upload');
@@ -677,21 +682,25 @@
       go.onclick = send;
       form.append(ta, pic, go, fileIn);
       chat.body.append(msgs, pend, form);
-      put(colR, chat, 4);
+      if (has(ic, 'chat')) put(colR, chat, 4);
 
       // bilgiler
       const info = section('Bilgiler', 'list');
       const grid = el('div', 'ic-grid');
-      grid.append(field(ic, 'nameTr', 'Türkçe ad'), field(ic, 'name', 'Ad (Name)'), field(ic, 'row', 'Satır (DataTable)'), field(ic, 'group', 'Grup'));
-      info.body.append(grid, field(ic, 'asset', 'Mevcut asset yolu'));
+      grid.append(field(ic, 'nameTr', PERSONAL ? 'Ad' : 'Türkçe ad'));
+      if (has(ic, 'name')) grid.append(field(ic, 'name', PERSONAL ? 'İngilizce ad' : 'Ad (Name)'));
+      if (has(ic, 'row')) grid.append(field(ic, 'row', 'Satır (DataTable)'));
+      grid.append(field(ic, 'group', 'Grup'));
+      info.body.append(grid);
+      if (has(ic, 'asset')) info.body.append(field(ic, 'asset', 'Mevcut asset yolu'));
       const dl = el('div', 'ic-link');
       dl.append(field(ic, 'driveLink', 'Drive linki (büyük dosyalar için)'));
       const open = btn('btn', 'Aç', 'external', 'Linki aç'); open.onclick = () => { const v = (byId(ic.id) || ic).driveLink; if (/^https?:\/\//.test(v)) ctx.api.openLink(v); else toast('Önce bir bağlantı yaz'); };
       dl.appendChild(open);
-      info.body.appendChild(dl);
+      if (has(ic, 'driveLink')) info.body.appendChild(dl);
       if (ic.sheetState) { const s = el('div', 'ic-hint'); s.textContent = 'Sheet’teki durum: ' + ic.sheetState; info.body.appendChild(s); }
       const by = el('div', 'ic-hint'); by.dataset.part = 'by'; info.body.appendChild(by);
-      put(colL, info, 5);
+      if (PERSONAL) { colR.prepend(info.box); info.box.style.order = 2; } else put(colL, info, 5);   // İkonlarım: ad ve grup görsellerin hemen ardında
 
       host.replaceChildren(wrap);
       updateDetail(ic);
@@ -781,6 +790,8 @@
     function updateDetail(ic) {
       const wrap = host.querySelector('.ic-detail');
       if (!wrap || wrap.dataset.id !== ic.id) { renderDetail(ic); return; }
+      // başka cihazdan gizli bir alana yazı geldiyse sayfa onunla yeniden kurulur
+      if (PERSONAL) { const shown = wrap.dataset.extras.split(','); if (extrasOf(ic).some(k => !shown.includes(k))) { flushPatches(); renderDetail(ic); return; } }
       const act = document.activeElement;
       wrap.querySelectorAll('[data-f]').forEach(inp => {
         const k = inp.dataset.f;
@@ -834,6 +845,7 @@
       files.replaceChildren(...fe, hint, ...(ctx.mobile || PERSONAL ? [] : [fold]));   // telefonda ve İkonlarım'da kayıt klasörü yok
       // yazışma
       const msgs = wrap.querySelector('[data-part="chat"]');
+      if (msgs) {
       const atBottom = msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 40;
       const s = seenAt(ic);
       const me2 = ic.chat.map(m => {
@@ -859,6 +871,7 @@
       msgs.replaceChildren(...me2);
       if (atBottom) msgs.scrollTop = msgs.scrollHeight;
       renderPend();
+      }
       const by = wrap.querySelector('[data-part="by"]');
       by.textContent = ic.t ? `Son değişiklik: ${ic.by || 'biri'} · ${ago(ic.t)}` : '';
       markSeen(ic);

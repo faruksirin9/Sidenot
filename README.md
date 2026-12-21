@@ -147,7 +147,7 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 
 ## İkonlarım (kişisel, Google Drive'da) (3.1)
 
-İkon sayfasının kişisel olanı: **Kişisel** panosunun altında **İkonlarım**. Adımlar, görseller, final dosyalar, sürümler ve çöp kutusu ekiptekiyle aynı; yazışma yerine kendine tarihli **Notlarım** var.
+İkon sayfasının kişisel olanı: **Kişisel** panosunun altında **İkonlarım**. Adımlar, görseller, final dosyalar, sürümler ve çöp kutusu ekiptekiyle aynı; sayfada yalnızca ad ve grup sorulur (tasarım, not ve asset alanları 3.4.11'de kaldırıldı; eskiden doldurulmuş alanlar o ikonda görünmeye devam eder).
 
 - Veriler kullanıcının kendi Google Drive'ında: final dosyalar ve görseller Drive'da görünen **NomadApp › İkonlar** klasörüne, ikon listesi Drive'ın uygulamaya ayrılmış gizli bölümüne kaydedilir. Aynı Google hesabıyla bağlanan her bilgisayarda ve telefonda (3.2) aynı liste görünür.
 - Başlamak için **İkonlarım** › **Google ile bağlan**: tarayıcıda Google izin sayfası açılır, izin verince uygulamaya döner. NomadApp yalnızca kendi oluşturduğu dosyaları görebilir; Drive'ın geri kalanına erişemez.
