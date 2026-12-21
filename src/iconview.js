@@ -418,6 +418,7 @@
       m.innerHTML = '';
       const item = (icon, label, fn, cls) => { const b = btn('item' + (cls ? ' ' + cls : ''), label, icon); b.onclick = () => { ctx.hideMenus(); fn(); }; m.appendChild(b); };
       item('download', 'Sheet listesini içe aktar…', doImport);
+      if (api.iconRefFolder) item('image', 'Klasörden referans görsel ekle…', doRefFolder);
       const lab = el('div', 'label'); lab.textContent = 'KAYIT KLASÖRÜ'; m.appendChild(lab);
       const info = el('div', 'ic-folder-info'); info.textContent = folder.folder || 'Seçilmedi: yüklenen dosyalar yalnızca uygulamada'; m.appendChild(info);
       item('folder', folder.folder ? 'Klasörü değiştir…' : 'Klasör seç…', pickFolder);
@@ -433,6 +434,18 @@
       if (!r) return;
       if (r.error) { toast(r.error); return; }
       toast(`${r.added} ikon eklendi` + (r.skipped ? ` · ${r.skipped} zaten vardı` : ''), null, null, 5000);
+    }
+
+    // Klasördeki görseller adlarına göre ikonların referanslarına eklenir (T_Cabinet_A1.png → Cabinet)
+    async function doRefFolder() {
+      const r = await api.iconRefFolder(filter.group);
+      if (!r) return;
+      if (r.error) { toast(r.error); return; }
+      const parts = [`${r.added} görsel ${r.icons} ikona eklendi`];
+      if (r.dup) parts.push(`${r.dup} zaten ekliydi`);
+      if (r.failed) parts.push(`${r.failed} okunamadı`);
+      if (r.unmatched.length) parts.push(`eşleşmeyen: ${r.unmatched.slice(0, 4).join(', ')}${r.unmatched.length > 4 ? '…' : ''}`);
+      toast(parts.join(' · '), null, null, 9000);
     }
 
     // ---- çöp kutusu: silinen ikonlar 30 gün durur; ekipte herkes görür, geri getirir ya da kalıcı siler ----

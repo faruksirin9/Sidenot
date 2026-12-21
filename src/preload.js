@@ -86,6 +86,7 @@ contextBridge.exposeInMainWorld('api', {
   iconPickFolder: () => ipcRenderer.invoke('icons:pickFolder'),
   iconOpenFolder: () => ipcRenderer.send('icons:openFolder'),
   iconImport: () => ipcRenderer.invoke('icons:import'),
+  iconRefFolder: group => ipcRenderer.invoke('icons:refFolder', group),
 
   // İkonlarım (kişisel, Google Drive'da)
   googleStatus: () => ipcRenderer.invoke('google:status'),

@@ -1163,6 +1163,54 @@ function start() {
     return { added, skipped };
   });
 
+  // Klasördeki görselleri adlarına göre ikonların referanslarına ekler: T_Cabinet_A1.png → satırı "Cabinet" olan ikon.
+  // Aynı görsel ikinci kez eklenmez (görsel adı içerikten üretilir). Klasör adı bir grupsa önce o gruba bakılır.
+  const normKey = s => String(s || '').toLocaleLowerCase('en').replace(/[^a-z0-9]/g, '');
+  function matchRefIcon(file, icons, prefGroup) {
+    const base = normKey(path.basename(file, path.extname(file)).replace(/^t_/i, ''));
+    if (!base) return null;
+    let best = null, bestLen = 0, bestPref = false;
+    for (const ic of icons) {
+      for (const k of [ic.row, ic.name]) {
+        const key = normKey(k);
+        if (!key || !base.startsWith(key)) continue;
+        const pref = !!prefGroup && ic.group === prefGroup;
+        if (key.length > bestLen || (key.length === bestLen && pref && !bestPref)) { best = ic; bestLen = key.length; bestPref = pref; }
+      }
+    }
+    return best;
+  }
+  ipcMain.handle('icons:refFolder', async (e, group) => {
+    if (!company.canImages()) return { error: 'Ekibe bağlı değilsin' };
+    const w = BrowserWindow.fromWebContents(e.sender);
+    const r = await dialog.showOpenDialog(w, { title: 'Referans görsellerin klasörünü seç (ör. T_Cabinet_A1.png → Cabinet)', defaultPath: settings.iconRefFolder || undefined, properties: ['openDirectory'] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const dir = r.filePaths[0];
+    settings.iconRefFolder = dir; saveSettings();
+    return importRefFolder(dir, group);
+  });
+  async function importRefFolder(dir, group) {
+    let files;
+    try { files = fs.readdirSync(dir).filter(f => /\.(png|jpe?g|webp)$/i.test(f)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })); } catch { return { error: 'Klasör okunamadı' }; }
+    const all = company.iconsState();
+    const folderGroup = all.some(ic => ic.group === path.basename(dir)) ? path.basename(dir) : '';
+    const pool = group && group !== 'all' ? all.filter(ic => ic.group === group) : all;
+    const add = new Map(), unmatched = [];
+    let added = 0, dup = 0, failed = 0;
+    for (const f of files) {
+      const ic = matchRefIcon(f, pool, folderGroup);
+      if (!ic) { unmatched.push(f); continue; }
+      let buf; try { buf = fs.readFileSync(path.join(dir, f)); } catch { failed++; continue; }
+      const res = await addTeamImage(buf, path.extname(f).slice(1).toLowerCase()).catch(() => null);
+      if (!res || !res.name) { failed++; continue; }
+      const refs = add.get(ic.id) || [...ic.refs];
+      if (refs.includes(res.name) || ic.preview === res.name) { dup++; continue; }
+      refs.push(res.name); add.set(ic.id, refs); added++;
+    }
+    for (const [id, refs] of add) company.iconPatch(id, { refs });
+    return { added, dup, failed, icons: add.size, unmatched };
+  }
+
   // ---------- pano: bir sekmenin notları üç sütunda (Yapılacak / Yapılıyor / Bitti) ----------
   // Normal bir pencere: görev çubuğunda görünür, istenen monitöre taşınır, büyütülür.
   // Pano değişikliği önce kendi kopyasında gösterir ve sıra numarasıyla (seq) gönderir; ana süreç uygulayınca
