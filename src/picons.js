@@ -1,6 +1,8 @@
-// İkonlarım (kişisel ikon takibi): ekip İkonlar'ının aynısı, ama veriler kullanıcının kendi Google Drive'ında.
-// Liste Drive'ın uygulamaya ayrılmış gizli alanında, dosyalar ve resimler Drive'daki "NomadApp/İkonlar" klasöründe.
-// Ana süreçte çalışır: Google bağlantısı, Drive eşitlemesi ve arayüzün (picons:* / google:*) kanalları.
+// Kişisel veriler kullanıcının kendi Google Drive'ında:
+// - İkonlarım (kişisel ikon takibi): ekip İkonlar'ının aynısı. Dosyalar ve resimler Drive'daki "NomadApp/İkonlar" klasöründe.
+// - Kişisel notlar (3.3): bilgisayardaki notes.json aynen kalır (yedekler, Claude bağlantısı); Drive'a da eşitlenir,
+//   böylece telefonda Kişisel › Notlarım'da görünür. İlk eşitlemede iki tarafın birleşimi alınır, hiçbir not silinmez.
+// Liste ve notlar Drive'ın uygulamaya ayrılmış gizli alanında. Ana süreçte çalışır (picons:* / google:* kanalları).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -47,6 +49,97 @@ function setupPersonalIcons(d) {
   });
 
   let backend = null, psync = null, account = '';
+  // ---- kişisel notlar ↔ Drive ----
+  const notesOn = !!(d.getNotes && d.applyNotes);
+  let notesVer = undefined, pushT = null, notesMeta = null, imgBusy = false;
+  const metaFile = () => path.join(userDir, `personal-notes-sync-${account.slice(1, 13)}.json`);
+  const saveMeta = () => { try { writeJSONAtomic(metaFile(), notesMeta); } catch {} };
+  const noteImgs = dt => [...new Set((dt.tabs || []).flatMap(t => (t.notes || []).flatMap(n => n.images || [])).concat((dt.trash || []).flatMap(e => e.images || [])))];
+  const toUi = dt => ({
+    tabs: (dt.tabs || []).map(t => ({ id: t.id, name: t.name, color: t.color, notes: (t.notes || []).map(n => ({ ...n })) })),
+    trash: Array.isArray(dt.trash) ? dt.trash : [], templates: Array.isArray(dt.templates) ? dt.templates : []
+  });
+  // ilk eşitleme: Drive'daki ve bu bilgisayardaki notların birleşimi (aynı not iki yerdeyse yenisi)
+  function unionBoards(local, remote) {
+    const tabs = remote.tabs.map(t => ({ ...t, notes: t.notes.slice() }));
+    const byId = new Map(tabs.map(t => [t.id, t]));
+    const where = new Map(); tabs.forEach(t => t.notes.forEach((n, i) => where.set(n.id, [t, i])));
+    for (const lt of local.tabs || []) {
+      let t = byId.get(lt.id);
+      if (!t) { t = { id: lt.id, name: lt.name, color: lt.color, notes: [] }; tabs.push(t); byId.set(t.id, t); }
+      for (const n of lt.notes || []) {
+        const w = where.get(n.id);
+        if (!w) { t.notes.push({ ...n }); continue; }
+        if ((Number(n.t) || 0) >= (Number(w[0].notes[w[1]].t) || 0)) w[0].notes[w[1]] = { ...n };
+      }
+    }
+    const trashIds = new Set(remote.trash.map(e => e.id));
+    const trash = remote.trash.concat((local.trash || []).filter(e => e && !trashIds.has(e.id)));
+    const tplIds = new Set(remote.templates.map(e => e.id));
+    const templates = remote.templates.concat((local.templates || []).filter(e => e && !tplIds.has(e.id)));
+    return { tabs, trash, templates };
+  }
+  function notesSynced() { return !!(backend && backend.status().lastSync > 0 && psync && psync.status === 'online'); }
+  function onRemoteNotes(ui) {
+    if (!notesOn || !psync) return;
+    if (!notesMeta.merged) {
+      if (!notesSynced()) return;   // Drive'daki hali henüz okunmadı: birleştirmeyi bekle
+      if (d.backupNotes) d.backupNotes();   // Drive'la ilk birleştirmeden önce notların tam bir kopyası
+      const merged = unionBoards(d.getNotes(), ui);
+      notesVer = ui.ver;
+      d.applyNotes(merged);
+      psync.saveUi({ ...toUi(d.getNotes()), ver: ui.ver });
+      notesMeta.merged = true; saveMeta();
+      pushImages();
+      return;
+    }
+    notesVer = ui.ver;
+    d.applyNotes(ui);
+    fetchNoteImages(noteImgs(ui));
+  }
+  function notesChanged() {
+    if (!notesOn || !psync || !notesMeta || !notesMeta.merged) return;
+    clearTimeout(pushT);
+    pushT = setTimeout(() => {
+      if (!psync || !notesMeta.merged) return;
+      psync.saveUi({ ...toUi(d.getNotes()), ver: notesVer });
+      pushImages();
+    }, 300);
+  }
+  // not resimleri: bu bilgisayardakiler Drive'a, Drive'dakiler (telefondan eklenen) bu bilgisayara
+  async function pushImages() {
+    if (imgBusy || !psync || psync.status !== 'online' || !d.notesImagesDir) return;
+    imgBusy = true;
+    try {
+      const done = new Set(notesMeta.images || []);
+      for (const name of noteImgs(d.getNotes())) {
+        if (done.has(name) || !/^[\w.-]+\.(png|jpe?g|webp|gif|bmp)$/i.test(name)) continue;
+        const f = path.join(d.notesImagesDir(), name);
+        if (!fs.existsSync(f)) continue;
+        if (!(await psync.putImage(name, fs.readFileSync(f), mimeOf(name)))) break;
+        done.add(name); notesMeta.images = [...done]; saveMeta();
+      }
+    } finally { imgBusy = false; }
+  }
+  const noteImgFetch = new Map();
+  function fetchNoteImages(names) {
+    if (!psync || !d.notesImagesDir) return;
+    for (const name of names) {
+      if (!/^[\w.-]+\.(png|jpe?g|webp|gif|bmp)$/i.test(name) || d.hasImage(name)) continue;
+      const st = noteImgFetch.get(name);
+      if (st === 'busy' || (st && Date.now() - st < 60000)) continue;
+      noteImgFetch.set(name, 'busy');
+      psync.getImage(name).then(buf => {
+        if (!buf || !buf.length) { noteImgFetch.set(name, Date.now()); return; }
+        fs.mkdirSync(d.notesImagesDir(), { recursive: true });
+        fs.writeFileSync(path.join(d.notesImagesDir(), name), Buffer.from(buf));
+        makeThumb(name);
+        noteImgFetch.delete(name);
+        notesMeta.images = [...new Set([...(notesMeta.images || []), name])]; saveMeta();
+        toDock('company:imgReady', name);
+      }).catch(() => noteImgFetch.set(name, Date.now()));
+    }
+  }
   const keyOf = email => 'p' + crypto.createHash('sha256').update(String(email || '').toLowerCase()).digest('hex').slice(0, 30);
   const status = () => ({
     ...google.status(),
@@ -80,7 +173,11 @@ function setupPersonalIcons(d) {
       toDock('picons:data', list, trash || []);
       fetchImages([...imageNames(list), ...(trash || []).flatMap(t => [t.preview, t.shot])].filter(Boolean));
     });
-    psync.on('status', () => pushStatus());
+    psync.on('status', () => { pushStatus(); if (psync && psync.status === 'online') { pushImages(); if (notesMeta && !notesMeta.merged) onRemoteNotes(psync.uiState()); } });
+    notesMeta = readJSON(metaFile(), {}) || {};
+    notesVer = undefined;
+    if (notesOn) psync.on('data', ui => onRemoteNotes(ui));
+    backend.on('status', s => { if (s && s.lastSync && notesMeta && !notesMeta.merged && psync && psync.status === 'online') onRemoteNotes(psync.uiState()); });
     psync.configure({ databaseURL: 'https://kisisel.nomadapp', team: account });
     backend.start();
     psync.join(myName() || email.split('@')[0] || 'Ben').catch(e => console.error('İkonlarım açılamadı:', e));
@@ -90,7 +187,7 @@ function setupPersonalIcons(d) {
   function stop() {
     if (psync) { try { psync.stop(); } catch {} }
     if (backend) backend.stop();
-    psync = null; backend = null;
+    psync = null; backend = null; clearTimeout(pushT);
     toDock('picons:data', [], []);
     pushStatus();
   }
@@ -259,7 +356,7 @@ function setupPersonalIcons(d) {
   ipcMain.on('picons:syncNow', () => { if (backend) backend.sync(); });
 
   if (google.connected()) start();
-  return { google, imagesDir, status, start, stop, get sync() { return psync; }, get backend() { return backend; } };
+  return { google, imagesDir, status, start, stop, notesChanged, get sync() { return psync; }, get backend() { return backend; } };
 }
 
 module.exports = { setupPersonalIcons, googleConfig };

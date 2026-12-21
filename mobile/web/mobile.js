@@ -18,6 +18,7 @@
   const NATIVE = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = name => { if (!NATIVE) return null; try { return Cap.registerPlugin ? Cap.registerPlugin(name) : (Cap.Plugins || {})[name] || null; } catch { return null; } };
   const GPlug = plug('NomadGoogle') || window.__NOMAD_GOOGLE_TEST || null;   // telefonda Google girişi (kendi eklentimiz)
+  const UpdP = plug('NomadUpdate') || window.__NOMAD_UPDATE_TEST || null;   // tek dokunuşla güncelleme (kendi eklentimiz)
   const Notif = plug('LocalNotifications'), Share = plug('Share'), Files = plug('Filesystem'), Browser = plug('Browser'), AppP = plug('App'), Bars = plug('SystemBars');
   const listen = (pl, ev, fn) => { try { const r = pl && pl.addListener(ev, fn); if (r && r.catch) r.catch(() => {}); } catch {} };
 
@@ -28,7 +29,7 @@
     del(k) { try { localStorage.removeItem(k); } catch {} }
   };
   const K = { cfg: 'nomad-cfg', auth: 'nomad-auth', prefs: 'nomad-prefs', sel: 'nomad-sel', view: 'nomad-view', iconAt: 'nomad-icon-notify-at',
-    ftrash: 'nomad-file-trash', uploads: 'nomad-uploads',
+    ftrash: 'nomad-file-trash', uploads: 'nomad-uploads', psel: 'nomad-psel',
     google: 'nomad-google', puploads: 'nomad-pic-uploads', pftrash: 'nomad-pic-ftrash', pcache: 'nomad-picons-', pdrive: 'nomad-pdrive-', lastName: 'nomad-last-name', asked: 'nomad-notif-asked', updSkip: 'nomad-upd-skip' };
   const idb = (() => {
     let dbp = null;
@@ -112,7 +113,11 @@
 
   // ---------- ekip bağlantısı ----------
   let company = null, ui = { tabs: [], trash: [], templates: [], roster: [] }, locks = {}, st = { status: 'unconfigured' };
-  let psync = null, pbackend = null;   // Kişisel › İkonlarım (Google Drive)
+  let psync = null, pbackend = null;   // Kişisel (Google Drive): Notlarım + İkonlarım
+  // pano: 'team' ekip notları, 'mine' kişisel notlar (bilgisayardaki Kişisel pano; Drive üzerinden)
+  let board = 'team', pui = { tabs: [], trash: [], templates: [], roster: [] };
+  const BS = () => (board === 'mine' ? psync : company);
+  const BU = () => (board === 'mine' ? pui : ui);
   const myName = () => (company && company.auth && company.auth.name) || '';
   const myUid = () => (company && company.auth && company.auth.uid) || '';
   const isMe = (by, uid) => (!!uid && uid === myUid()) || (!!by && nameKey(by) === nameKey(myName()));
@@ -218,9 +223,9 @@
   const isComplete = n => R.isComplete(n);
   const colKey = n => (isComplete(n) ? 'done' : n.col === 'doing' ? 'doing' : 'todo');
   const ST = { doing: 'Yapılıyor', todo: 'Yapılacak', done: 'Bitti' };
-  const tabOf = id => ui.tabs.find(t => t.id === id);
-  function findNote(id) { for (const t of ui.tabs) { const n = t.notes.find(x => x.id === id); if (n) return [n, t]; } return null; }
-  const lockOf = id => (locks[id] ? locks[id].name || 'Biri' : '');
+  const tabOf = id => BU().tabs.find(t => t.id === id);
+  function findNote(id) { for (const t of BU().tabs) { const n = t.notes.find(x => x.id === id); if (n) return [n, t]; } return null; }
+  const lockOf = id => (board === 'team' && locks[id] ? locks[id].name || 'Biri' : '');
   const isMine = n => !!n.who && !!myName() && nameKey(n.who) === nameKey(myName());
   const hasPos = n => typeof n.pos === 'number';
   function sortNotes(list) {
@@ -229,13 +234,13 @@
   }
   // taze durumdan değiştir ve gönder (masaüstündeki gibi: yalnız değişen alanlar gider)
   function mutate(id, fn) {
-    if (!company) return false;
-    const u = company.uiState();
+    if (!BS()) return false;
+    const u = BS().uiState();
     for (const t of u.tabs) {
       const n = t.notes.find(x => x.id === id);
       if (!n) continue;
       if (fn(n, t, u) === false) return false;
-      company.saveUi(u); company.emitData();
+      BS().saveUi(u); BS().emitData();
       return true;
     }
     return false;
@@ -272,51 +277,53 @@
     });
   }
   function moveNote(id, toTab, silent) {
-    const u = company.uiState();
+    const u = BS().uiState();
     let note = null, from = null;
     for (const t of u.tabs) { const i = t.notes.findIndex(x => x.id === id); if (i >= 0) { note = t.notes.splice(i, 1)[0]; from = t; break; } }
     const to = u.tabs.find(t => t.id === toTab);
     if (!note || !to || from === to) return;
     delete note.pos;
     to.notes.push(note);
-    company.saveUi(u); company.emitData();
+    BS().saveUi(u); BS().emitData();
     if (!silent) toast(`“${firstLine(note.text)}” → ${to.name}`, 'Geri al', () => moveNote(id, from.id, true));
   }
   function trashNote(id) {
-    const u = company.uiState();
+    const u = BS().uiState();
     for (const t of u.tabs) {
       const i = t.notes.findIndex(x => x.id === id);
       if (i < 0) continue;
       const n = t.notes.splice(i, 1)[0];
       u.trash = [{ ...n, tab: t.id, tabName: t.name, at: Date.now(), delBy: myName() }, ...(u.trash || []).filter(e => e.id !== id)];
-      company.saveUi(u); company.emitData();
+      BS().saveUi(u); BS().emitData();
       toast('Kart çöp kutusuna taşındı', 'Geri al', () => restoreNote(id));
       return;
     }
   }
   function restoreNote(id) {
-    const u = company.uiState(), e = (u.trash || []).find(x => x.id === id);
+    const u = BS().uiState(), e = (u.trash || []).find(x => x.id === id);
     if (!e) return;
     const { tab, tabName, at, delBy, ...note } = e;
     const t = u.tabs.find(x => x.id === tab) || u.tabs[0];
     if (!t) return;
     u.trash = u.trash.filter(x => x.id !== id);
     t.notes.push(note);
-    company.saveUi(u); company.emitData();
+    BS().saveUi(u); BS().emitData();
     toast('Kart geri getirildi');
   }
   function addCard(tabId) {
     if (!tabOf(tabId)) return;
-    const u = company.uiState(), t = u.tabs.find(x => x.id === tabId);
+    const u = BS().uiState(), t = u.tabs.find(x => x.id === tabId);
     const n = { id: noteId(), text: '', pinned: false, t: Date.now() };
     t.notes.push(n);
-    company.saveUi(u); company.emitData();
+    BS().saveUi(u); BS().emitData();
     openEditor(n.id, true);
   }
 
   // ---------- görünüm durumu ----------
-  let view = LS.get(K.view, 'team');           // team | icons | picons | settings
-  let teamSel = LS.get(K.sel, null);           // sütun id'si, ':urgent' ya da ':mine'
+  let view = LS.get(K.view, 'team');           // team | notes (kişisel notlar) | icons | picons | settings
+  if (view === 'notes') board = 'mine';
+  const selKey = () => (board === 'mine' ? K.psel : K.sel);
+  let teamSel = LS.get(selKey(), null);        // sütun id'si, ':urgent' ya da ':mine'
   let doneOpen = false;
 
   function cardBody(n) {
@@ -374,20 +381,22 @@
     return c;
   }
   function teamItems() {
-    if (teamSel === ':urgent') return ui.tabs.flatMap(t => t.notes.filter(n => n.urgent && !isComplete(n)).map(n => [n, t]));
-    if (teamSel === ':mine') return ui.tabs.flatMap(t => t.notes.filter(n => isMine(n) && !isComplete(n)).map(n => [n, t]));
+    if (teamSel === ':urgent') return BU().tabs.flatMap(t => t.notes.filter(n => n.urgent && !isComplete(n)).map(n => [n, t]));
+    if (teamSel === ':mine') return BU().tabs.flatMap(t => t.notes.filter(n => isMine(n) && !isComplete(n)).map(n => [n, t]));
     const t = tabOf(teamSel); return t ? t.notes.map(n => [n, t]) : [];
   }
   function renderTeam() {
     const box = $('teamView');
-    if (view !== 'team') return;
+    if (view !== 'team' && view !== 'notes') return;
     const keep = box.scrollTop;
-    if (!ui.tabs.length) {
+    if (board === 'mine' && !piconReady()) { renderMineGate(box); renderChrome(); return; }
+    if (!BU().tabs.length) {
+      if (board === 'mine') { box.innerHTML = '<div class="empty"><b>Henüz kişisel not yok.</b><br>Bilgisayarda Kişisel panoya not ekleyince burada görünür.</div>'; renderChrome(); return; }
       const waiting = st.status !== 'online';
       box.innerHTML = `<div class="empty">${waiting ? (st.status === 'denied' ? '<b>Ekibe ulaşılamadı.</b><br>Ekip kodunu kontrol et (Ayarlar › Ekipten çık, sonra yeniden bağlan).' : 'Ekip notları yükleniyor…') : '<b>Ekipte henüz sütun yok.</b><br>Bilgisayarda NomadApp’te sütun ekleyince burada görünür.'}</div>`;
       renderChrome(); return;
     }
-    if (!teamSel || (teamSel[0] !== ':' && !tabOf(teamSel))) { teamSel = ui.tabs[0].id; LS.set(K.sel, teamSel); }
+    if (!teamSel || (teamSel[0] !== ':' && !tabOf(teamSel))) { teamSel = BU().tabs[0].id; LS.set(selKey(), teamSel); }
     const special = teamSel[0] === ':';
     const items = sortNotes(teamItems());
     const groups = { doing: [], todo: [], done: [] };
@@ -422,7 +431,7 @@
     ed = { id, isNew: !!isNew, ro: '', locked: false, saveT: null, dirty: false };
     buildEditor();
     $('editor').hidden = false;
-    const r = await (company.lock(id).catch(() => null));
+    const r = board === 'mine' ? null : await (company.lock(id).catch(() => null));   // kişisel notta kilit yok
     if (!ed || ed.id !== id) { if (r && r.ok) company.unlock(id); return; }
     if (r && r.ok) ed.locked = true;
     else if (r && r.by) ed.ro = r.by;
@@ -442,9 +451,9 @@
     if (cur.refs && cur.dirty) saveText();
     const f = findNote(cur.id);
     if (cur.isNew && f && !String(f[0].text).trim() && !(f[0].images && f[0].images.length)) {
-      const u = company.uiState();
+      const u = BS().uiState();
       for (const t of u.tabs) t.notes = t.notes.filter(n => n.id !== cur.id);
-      company.saveUi(u); company.emitData();
+      BS().saveUi(u); BS().emitData();
     }
     if (cur.locked) company.unlock(cur.id);
     ed = null;
@@ -522,8 +531,8 @@
     const k = colKey(n);
     r.seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.st === k)));
     r.urg.setAttribute('aria-checked', String(!!n.urgent));
-    r.colSel.replaceChildren(...ui.tabs.map(x => { const o = el('option'); o.value = x.id; o.textContent = x.name; o.selected = x.id === t.id; return o; }));
-    const names = [...new Set([...(ui.roster || []).map(m => m && m.name).filter(Boolean), ...(n.who ? [n.who] : [])])].sort((a, b) => a.localeCompare(b, 'tr'));
+    r.colSel.replaceChildren(...BU().tabs.map(x => { const o = el('option'); o.value = x.id; o.textContent = x.name; o.selected = x.id === t.id; return o; }));
+    const names = [...new Set([...(BU().roster || []).map(m => m && m.name).filter(Boolean), ...(n.who ? [n.who] : [])])].sort((a, b) => a.localeCompare(b, 'tr'));
     r.whoSel.replaceChildren(el('option', '', '—'), ...names.map(nm => { const o = el('option'); o.value = nm; o.textContent = nm; o.selected = nm === n.who; return o; }));
     r.whoSel.firstChild.value = ''; if (!n.who) r.whoSel.value = '';
     if (document.activeElement !== r.dueIn) r.dueIn.value = n.due ? R.toLocalInput(n.due) : '';
@@ -541,7 +550,7 @@
       const id = ed.id, files = await pickFiles('image/*', true);
       for (const file of files) {
         toast('Resim gönderiliyor…', null, null, 30000);
-        const res = await addImage(file);
+        const res = await addImage(file, null, board === 'mine' ? psync : null);
         if (res.error) { toast(res.error); continue; }
         mutate(id, m => { m.images = [...(m.images || []), res.name]; });
         toast(res.uploaded ? 'Resim eklendi' : 'Resim eklendi; bağlantı gelince gönderilecek');
@@ -749,11 +758,18 @@
       }
     });
     psync.on('icons', (list, trash) => { piconCbs.forEach(cb => cb(list, trash || [])); renderDrawer(); if (view === 'picons') renderChrome(); });
+    psync.on('data', d => {
+      pui = d || pui;
+      if (view === 'notes') renderTeam();
+      if (ed && board === 'mine') refreshEditor();
+      renderDrawer(); if (view === 'notes') renderChrome();
+    });
     let wasReady = false;
     psync.on('status', () => {
       const r = piconReady();
       if (r && !wasReady) { retryUploads(true); retryImages(); purgePersonal(); }
       if (r !== wasReady && view === 'picons') { ensurePicons(); piconView.render(); }
+      if (r !== wasReady && view === 'notes') { pui = psync.uiState(); renderTeam(); }
       wasReady = r; renderDrawer(); if (view === 'picons') renderChrome();
     });
     psync.configure({ databaseURL: 'https://kisisel.nomadapp', team: account });
@@ -764,6 +780,8 @@
     if (psync) { try { psync.stop(); } catch {} }
     if (pbackend) { try { pbackend.stop(); } catch {} }
     psync = null; pbackend = null; pSyncSt = null;
+    pui = { tabs: [], trash: [], templates: [], roster: [] };
+    if (ed && board === 'mine') { ed.isNew = false; closeEditor(); }
     piconCbs.forEach(cb => cb([], []));
   }
   function googleLost() {
@@ -771,11 +789,12 @@
     stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
     toast('Google bağlantısı düştü; İkonlarım için tekrar bağlan.', null, null, 6000);
     if (view === 'picons') { ensurePicons(); piconView.render(); }
+    if (view === 'notes') renderTeam();
     renderDrawer();
   }
   async function googleConnect() {
     if (gBusy) return;
-    gBusy = true; if (view === 'picons') { ensurePicons(); piconView.render(); }
+    gBusy = true; if (view === 'picons') { ensurePicons(); piconView.render(); } if (view === 'notes') renderTeam();
     try {
       const tok = await gAuthorize(true);
       const r = await fetch(USERINFO, { headers: { Authorization: 'Bearer ' + tok } });
@@ -789,6 +808,7 @@
     } finally {
       gBusy = false;
       if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
+      if (view === 'notes') renderTeam();
       renderDrawer();
     }
   }
@@ -798,6 +818,7 @@
     // izni Google'da da geri al (yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor)
     if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
     if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
+    if (view === 'notes') renderTeam();
     renderDrawer();
   }
   const pSyncText = () => { const s = pSyncSt; return !s ? '' : s.status === 'syncing' ? 'Eşitleniyor…' : s.status === 'offline' ? (s.dirty ? 'Drive’a ulaşılamadı · değişiklikler bekliyor' : 'Drive’a ulaşılamadı') : s.lastSync ? 'Drive ile eşit · ' + ago(s.lastSync) : 'Henüz eşitlenmedi'; };
@@ -813,6 +834,20 @@
       e.append(el('br'), b('Google ile bağlan', 'primary', () => googleConnect()));
     }
     host.replaceChildren(e);
+  }
+  // Kişisel notlar: Google bağlı değilken / yüklenirken
+  function renderMineGate(box) {
+    const e = el('div', 'empty ic-gate pic-gate');
+    if (!GPlug) e.innerHTML = '<b>Kişisel notlar</b><br>Bu telefonda Google girişi kullanılamıyor.';
+    else if (gAcct) e.innerHTML = '<b>Yükleniyor…</b><br>Kişisel notların Google Drive’ından getiriliyor.';
+    else if (gBusy) e.innerHTML = '<b>Google izin penceresi açıldı.</b><br>Hesabını seçip izin verince buraya döner.';
+    else {
+      e.innerHTML = '<b>Kişisel notların Google Drive’ında eşitlenir.</b><br>Bilgisayardaki Kişisel panon (sütunlar ve kartlar) burada da görünür ve düzenlenebilir.'
+        + '<br><small>Bilgisayarda bağladığın Google hesabını seç. Bilgisayarda da İkonlarım › Google ile bağlan yapılmış olmalı.</small>';
+      const b = el('button', 'btn primary'); b.type = 'button'; b.textContent = 'Google ile bağlan'; b.onclick = () => googleConnect();
+      e.append(el('br'), b);
+    }
+    box.replaceChildren(e);
   }
   function piconAccountMenu(m, item) {
     m.appendChild(el('div', 'label', 'GOOGLE HESABI'));
@@ -1015,8 +1050,24 @@
     const b = $('updBar');
     b.replaceChildren();
     const s = el('span'); s.textContent = `NomadApp ${v} hazır`;
-    const d = el('button', 'btn primary', 'İndir'); d.type = 'button';
-    d.onclick = () => { openExternal(url); toast('İnince bildirimdeki dosyaya dokunup Kur’a bas', null, null, 9000); };
+    const d = el('button', 'btn primary', UpdP ? 'Güncelle' : 'İndir'); d.type = 'button';
+    d.onclick = async () => {
+      if (!UpdP) { openExternal(url); toast('İnince bildirimdeki dosyaya dokunup Kur’a bas', null, null, 9000); return; }
+      // uygulamanın içinde indir, Android'in kurulum penceresini aç: kullanıcıya yalnızca "Kur" kalır
+      d.disabled = true; d.textContent = 'İniyor…';
+      let sub = null;
+      try { sub = await UpdP.addListener('progress', p => { if (p && Number.isFinite(p.pct)) d.textContent = `İniyor %${p.pct}`; }); } catch {}
+      try {
+        await UpdP.install({ url });
+        toast('Açılan pencerede Kur’a bas', null, null, 9000, 'İlk seferde telefon “bu kaynaktan kuruluma izin ver” diye sorabilir: izin ver, sonra geri dön.');
+      } catch {
+        toast('Uygulama içinde indirilemedi; tarayıcıyla indiriliyor', null, null, 6000);
+        openExternal(url);
+      } finally {
+        d.disabled = false; d.textContent = 'Güncelle';
+        try { if (sub && sub.remove) sub.remove(); } catch {}
+      }
+    };
     const x = el('button', 'icon-btn', svg('x')); x.type = 'button'; x.setAttribute('aria-label', 'Sonra'); x.onclick = () => { LS.set(K.updSkip, v); b.hidden = true; };
     b.append(s, d, x); b.hidden = false;
   }
@@ -1061,6 +1112,8 @@
     row('bell', '', 'Bildirimler', c.events, view === 'icons' && mode === 'feed', iv(null, () => iconView.openFeed()), c.events > 0);
     row('trash', '', 'Çöp kutusu', c.trash, view === 'icons' && mode === 'trash', iv(null, () => iconView.openTrash()));
     out.push(el('div', 'dr-sec', 'Kişisel'));
+    if (piconReady() && pui.tabs.length) pui.tabs.forEach(t => row('', t.color || 'var(--accent)', t.name, t.notes.filter(n => !isComplete(n)).length, view === 'notes' && teamSel === t.id, () => go('notes', t.id)));
+    else row('sticky', '', 'Notlarım', piconReady() ? '' : (gAcct ? '' : 'Google'), view === 'notes', () => go('notes'));
     ensurePicons();
     const pc = piconView.counts(), pcur = piconView.group, pmode = piconView.mode, pon = view === 'picons';
     const pv = fn => () => { go('picons'); fn(); };
@@ -1079,7 +1132,11 @@
     dot.title = statusText();
     let title = 'NomadApp', sub = '';
     const acts = $('topActs'); acts.replaceChildren();
-    if (view === 'team') {
+    if (view === 'notes') {
+      const t = tabOf(teamSel); title = t ? t.name : 'Notlarım';
+      const items = piconReady() ? teamItems() : [], open = items.filter(([n]) => !isComplete(n)).length;
+      sub = !piconReady() ? 'Kişisel · Google Drive' : 'Kişisel · ' + open + ' açık';
+    } else if (view === 'team') {
       if (teamSel === ':urgent') title = 'Acil';
       else if (teamSel === ':mine') title = 'Bana atananlar';
       else { const t = tabOf(teamSel); title = t ? t.name : 'Ekip'; }
@@ -1094,7 +1151,7 @@
     } else title = 'Ayarlar';
     $('titleText').textContent = title; $('titleSub').textContent = sub;
     let fab = $('fab');
-    const showFab = view === 'team' && teamSel && teamSel[0] !== ':' && !!tabOf(teamSel);
+    const showFab = (view === 'team' || (view === 'notes' && piconReady())) && teamSel && teamSel[0] !== ':' && !!tabOf(teamSel);
     if (showFab && !fab) {
       fab = el('button', 'fab', svg('plus')); fab.id = 'fab'; fab.type = 'button'; fab.setAttribute('aria-label', 'Kart ekle');
       fab.onclick = () => addCard(teamSel);
@@ -1103,14 +1160,19 @@
     if (fab) fab.hidden = !showFab;
   }
   function go(v, sel) {
+    const nb = v === 'notes' ? 'mine' : v === 'team' ? 'team' : board;
+    if (nb !== board) {
+      if (ed) closeEditor();
+      board = nb; teamSel = LS.get(selKey(), null); $('teamView').scrollTop = 0;
+    }
     view = v; LS.set(K.view, v);
-    if (v === 'team' && sel !== undefined) { teamSel = sel; LS.set(K.sel, sel); $('teamView').scrollTop = 0; }
-    $('teamView').classList.toggle('on', v === 'team');
+    if ((v === 'team' || v === 'notes') && sel !== undefined) { teamSel = sel; LS.set(selKey(), sel); $('teamView').scrollTop = 0; }
+    $('teamView').classList.toggle('on', v === 'team' || v === 'notes');
     $('iconView').classList.toggle('on', v === 'icons' || v === 'picons');
     $('setView').classList.toggle('on', v === 'settings');
     if (v === 'icons') { ensureIcons(); iconView.render(); }
     if (v === 'picons') { ensurePicons(); piconView.render(); }
-    if (v === 'team') renderTeam();
+    if (v === 'team' || v === 'notes') renderTeam();
     if (v === 'settings') renderSettings();
     renderChrome(); renderDrawer();
   }
@@ -1285,7 +1347,7 @@
     const cfg = LS.get(K.cfg, null);
     if (cfg && cfg.team) company.configure(cfg);
     if (!company.auth) { showJoin(); }
-    else { ui = company.uiState(); go(['team', 'icons', 'picons', 'settings'].includes(view) ? view : 'team'); }
+    else { ui = company.uiState(); go(['team', 'notes', 'icons', 'picons', 'settings'].includes(view) ? view : 'team'); }
     if (gAcct) startPersonal();
     setTimeout(() => checkUpdate(false), 4000);
     window.__nomad = { company: () => company, psync: () => psync, piconApi, backend: () => pbackend, go, state: () => ({ view, teamSel, ed: ed && ed.id, status: st.status, google: gAcct, pready: piconReady() }) };   // test için

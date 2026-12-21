@@ -3459,7 +3459,7 @@
       }
       row('asub v-trash', Icons.svg('trash'), 'Çöp kutusu', c.trash, notesView && special === 'trash', () => appSetView('trash'), 'Silinen notlar 30 gün burada durur, geri getirilebilir');
     };
-    board('personal', 'Kişisel', 'var(--accent)', '', 'Kişisel notların (bu bilgisayarda)');
+    board('personal', 'Kişisel', 'var(--accent)', '', 'Kişisel notların (Google bağlıysa Drive’la ve telefonla eşitlenir)');
     if (space === 'personal') views();
     if (space === 'personal' || space === 'picons') piconRows();
     const coCnt = !company.configured ? '' : companyReady() ? (presence.length ? presence.length + ' çevrimiçi' : '') : statusText();

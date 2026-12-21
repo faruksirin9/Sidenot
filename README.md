@@ -6,7 +6,7 @@
 
 Windows için not ve pano uygulaması (Electron). 2.0'dan beri normal bir uygulama penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (Trello gibi). İsteyen eski görünümü, ekranın kenarındaki ince raydan açılan paneli de seçebilir.
 
-3.0'dan beri Android uygulaması da var (APK). Telefonda ekip notları, İkonlar ve Kişisel › İkonlarım (3.2) bulunur; veriler bilgisayardakiyle aynı yerden gelir. Ayrıntılar: [Android (telefon)](#android-telefon).
+3.0'dan beri Android uygulaması da var (APK). Telefonda ekip notları, İkonlar, Kişisel › İkonlarım (3.2) ve kişisel notlar (3.3) bulunur; veriler bilgisayardakiyle aynı yerden gelir. Ayrıntılar: [Android (telefon)](#android-telefon).
 
 ## Kurulum (ekip için)
 
@@ -174,7 +174,9 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 Google Play yok; uygulama doğrudan APK dosyasıyla kurulur ve yalnızca ekip içinde kullanılır.
 
 - **Telefonda olanlar:** ekip notları (sütunlar, kartlar, maddeler, durum, acil, kime atandığı, son tarih, resimler, çöp kutusu) ve İkonlar (adımlar, görseller, final dosyalar, yazışma, bildirimler, çöp kutusu).
-- **Kişisel › İkonlarım (3.2):** menüde Kişisel › İkonlarım › **Google ile bağlan**; telefonun kendi Google izin penceresi açılır. Bilgisayarda bağladığın hesabı seçince aynı ikon listesi, notlar ve dosyalar telefonda da görünür. Telefondan yüklenen dosya sınırı 50 MB. Bağlantı Ayarlar › Google hesabı'ndan kesilir. Kişisel notlar (pano) telefonda henüz yok.
+- **Kişisel › İkonlarım (3.2):** menüde Kişisel › İkonlarım › **Google ile bağlan**; telefonun kendi Google izin penceresi açılır. Bilgisayarda bağladığın hesabı seçince aynı ikon listesi, notlar ve dosyalar telefonda da görünür. Telefondan yüklenen dosya sınırı 50 MB. Bağlantı Ayarlar › Google hesabı'ndan kesilir.
+- **Kişisel notlar (3.3):** bilgisayarda Google bağlıysa Kişisel panodaki sütunlar ve kartlar Drive'a da eşitlenir; telefonda menüde **Kişisel** altında sütunlar olarak görünür, düzenlenir, yeni kart eklenir. Bilgisayardaki `notes.json`, günlük yedekler ve Claude bağlantısı aynen çalışır. İlk eşitlemede iki tarafın birleşimi alınır (hiçbir not silinmez) ve önce `backups/notes-drive-oncesi-….json` adıyla tam yedek alınır. Hatırlatıcılar yalnızca o bilgisayarda kalır.
+- **Tek dokunuşla güncelleme (3.3):** yeni sürüm çıkınca üstteki çubukta **Güncelle**'ye bas; APK uygulamanın içinde iner ve Android'in kurulum penceresi açılır, yalnızca **Kur**'a basılır. İlk seferde telefon “bu kaynaktan kuruluma izin ver” diye sorar.
 - **Kurulum:** telefonda APK bağlantısını aç, dosyayı indir ve aç. Telefon “bilinmeyen uygulamalar” için izin isterse tarayıcıya izin ver. Sonra bilgisayardaki NomadApp'te Ayarlar › Ekip › **Yalnızca kodu kopyala** ile alınan kodu telefona gönder ve uygulamaya yapıştır.
 - **Güncelleme:** yeni sürüm çıkınca uygulamanın üstünde “NomadApp x.y.z hazır · İndir” çıkar; indirip açınca üstüne kurulur, veriler kalır. Ayarlar › Sürüm › **Güncellemeleri denetle** ile elle de bakılabilir.
 - **Bildirimler:** @bahsetmeler, sana gönderilen notlar ve ikon olayları (adım, revize, yazışma, yeni dosya). Uygulama açıkken ya da arka planda çalışırken gelir; telefon uygulamayı tamamen kapatınca gelmez (sunucu yok, ücretsiz plan yeterli). Ayarlar'dan ekip ve ikon bildirimleri ayrı ayrı kapatılabilir.

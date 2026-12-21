@@ -55,13 +55,15 @@ if (fs.existsSync(stylesP)) {
 const manP = path.join(app, 'src', 'main', 'AndroidManifest.xml');
 let m = fs.readFileSync(manP, 'utf8');
 m = m.replace('android:allowBackup="true"', 'android:allowBackup="false"');
+// tek dokunuşla güncelleme: indirilen APK'nın kurulum penceresini açabilmek için (Android ilk seferde ayrıca izin sorar)
+if (!m.includes('REQUEST_INSTALL_PACKAGES')) m = m.replace(/(<application\b)/, '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />\n    $1');
 fs.writeFileSync(manP, m);
 
-// 5) telefonda "Google ile bağlan" (İkonlarım): kendi küçük eklentimiz + Google Play hizmetleri
+// 5) kendi küçük eklentilerimiz: "Google ile bağlan" (Kişisel; Google Play hizmetleri) ve tek dokunuşla güncelleme
 const appId = JSON.parse(fs.readFileSync(path.join(here, 'capacitor.config.json'), 'utf8')).appId;
 const javaDir = path.join(app, 'src', 'main', 'java', ...appId.split('.'));
 if (!fs.existsSync(path.join(javaDir, 'MainActivity.java'))) fail('MainActivity.java bulunamadı: ' + javaDir);
-fs.copyFileSync(path.join(here, 'native', 'NomadGooglePlugin.java'), path.join(javaDir, 'NomadGooglePlugin.java'));
+for (const f of ['NomadGooglePlugin.java', 'NomadUpdatePlugin.java']) fs.copyFileSync(path.join(here, 'native', f), path.join(javaDir, f));
 fs.writeFileSync(path.join(javaDir, 'MainActivity.java'), `package ${appId};
 
 import android.os.Bundle;
@@ -71,6 +73,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(NomadGooglePlugin.class);
+        registerPlugin(NomadUpdatePlugin.class);
         super.onCreate(savedInstanceState);
     }
 }

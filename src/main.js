@@ -235,7 +235,8 @@ function start() {
     try { dailyBackup(); writeJSONAtomic(notesFile(), data); }
     catch (e) { console.error('Kayıt hatası:', e); notify('Notlar kaydedilemedi: ' + e.message); }
   }
-  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveDataNow, 400); }
+  let notesHook = null;   // kişisel notlar Drive'a eşitlenirken (picons.js) her değişiklikte çağrılır
+  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveDataNow, 400); if (notesHook) notesHook(); }
   function saveSettings() { try { writeJSONAtomic(settingsFile, settings); } catch (e) { console.error(e); } }
 
   // ---------- ekranlar ----------
@@ -1516,12 +1517,39 @@ function start() {
   });
   company.on('presence', l => toDock('company:presence', l));
   company.on('error', msg => dockToast(msg));
+  // Drive'dan (başka bilgisayar ya da telefon) gelen kişisel notlar: yalnızca bu bilgisayara ait alanlar (hatırlatıcı) korunur
+  function applyRemoteNotes(ui) {
+    if (!ui || !Array.isArray(ui.tabs)) return;
+    const keep = {};
+    for (const t of data.tabs || []) for (const n of t.notes || []) if (Number.isFinite(n.remind)) keep[n.id] = n.remind;
+    const clean = n => { const { by, byUid, ...rest } = n; if (keep[n.id]) rest.remind = keep[n.id]; return rest; };
+    const tabs = ui.tabs.map(t => ({ id: t.id, name: t.name, color: t.color, notes: (t.notes || []).map(clean) }));
+    const trash = (ui.trash || []).map(e => { const { by, byUid, ...rest } = e; return rest; });
+    const templates = ui.templates || [];
+    const same = JSON.stringify(tabs) === JSON.stringify(data.tabs || []) && JSON.stringify(trash) === JSON.stringify(data.trash || [])
+      && JSON.stringify(templates) === JSON.stringify(data.templates || []);
+    if (same) return;
+    mainChange(d => {
+      d.tabs = tabs; d.trash = trash;
+      if (templates.length || Array.isArray(d.templates)) d.templates = templates;
+      if (d.active && !tabs.some(t => t.id === d.active)) d.active = tabs[0] ? tabs[0].id : null;
+    });
+    scheduleSave();
+    broadcast(null);
+  }
   // İkonlarım: kişisel ikon takibi, veriler kullanıcının Google Drive'ında (src/picons.js)
   const picons = setupPersonalIcons({
     ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic,
     makeThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
-    myName: () => (company.auth && company.auth.name) || ''
+    myName: () => (company.auth && company.auth.name) || '',
+    // kişisel notlar ↔ Drive (telefonda Kişisel › Notlarım)
+    getNotes: () => data, notesImagesDir: () => imagesDir(), applyNotes: ui => applyRemoteNotes(ui),
+    backupNotes: () => {   // backups/notes-drive-oncesi-…json (günlük yedek temizliği bunu silmez)
+      try { fs.mkdirSync(backupDir(), { recursive: true }); writeJSONAtomic(path.join(backupDir(), `notes-drive-oncesi-${new Date().toISOString().replace(/[:.]/g, '-')}.json`), data); }
+      catch (e) { console.error('Drive öncesi yedek alınamadı:', e); }
+    }
   });
+  notesHook = () => picons.notesChanged();
 
   // ---------- ekip notlarındaki resimler ----------
   // Resim gönderilmeden önce küçültülür (en uzun kenar 2560 px; büyük olanlar JPEG). Ad, içeriğin özeti:
