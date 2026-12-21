@@ -33,6 +33,8 @@ contextBridge.exposeInMainWorld('api', {
   saveImage: (bytes, ext) => ipcRenderer.invoke('img:save', bytes, ext),
   clipboardImage: () => ipcRenderer.invoke('img:clipboard'),
   openRef: src => ipcRenderer.send('ref:open', src),
+  onShrink: cb => { on('img:shrink', cb); ipcRenderer.send('img:shrinkReady'); },
+  shrunk: (id, r) => ipcRenderer.send('img:shrunk', id, r),
 
   // resim penceresi
   onRefState: cb => on('ref:state', cb),

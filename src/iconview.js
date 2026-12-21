@@ -793,7 +793,11 @@
       const rv = wrap.querySelector('[data-part="rev"]'); if (rv) fillRev(rv, ic);
       // görseller
       const imgs = wrap.querySelector('[data-part="imgs"]');
-      imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'), ...ic.refs.map((n, i) => refTile(ic, n, i)));
+      const imgSig = JSON.stringify([ic.preview, ic.shot, ic.refs]);   // başka bir şey değiştiyse resimler yeniden kurulmasın
+      if (imgs.dataset.sig !== imgSig) {
+        imgs.dataset.sig = imgSig;
+        imgs.replaceChildren(imgSlot(ic, 'preview', 'Mevcut ikon'), imgSlot(ic, 'shot', 'Oyundan görüntü'), ...ic.refs.map((n, i) => refTile(ic, n, i)));
+      }
       revealNewImg(imgs);
       // dosyalar
       const files = wrap.querySelector('[data-part="files"]');

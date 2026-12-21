@@ -252,13 +252,15 @@ function setupPersonalIcons(d) {
   const mimeOf = name => 'image/' + path.extname(name).slice(1).toLowerCase().replace('jpg', 'jpeg');
   async function addImage(buf, ext) {
     if (!psync) return { error: 'Google hesabı bağlı değil' };
-    const p = prepImage(Buffer.from(buf), ext);
+    const b = Buffer.from(buf), s = d.shrinkImage ? await d.shrinkImage(b, ext) : null;   // büyük resim: arka planda küçült
+    if (!psync) return { error: 'Google hesabı bağlı değil' };
+    const p = s && s.buf && s.buf.length <= 4e6 ? s : prepImage(b, ext);
     if (!p) return { error: 'Resim çok büyük (en fazla 4 MB)' };
     const name = crypto.createHash('sha1').update(p.buf).digest('hex').slice(0, 24) + '.' + p.ext;
     fs.mkdirSync(imagesDir(), { recursive: true });
     const file = path.join(imagesDir(), name);
     if (!fs.existsSync(file)) fs.writeFileSync(file, p.buf);
-    makeThumb(name);
+    if (p.thumb) d.saveThumb(imagesDir(), name, p.thumb); else makeThumb(name);
     if (!(await psync.putImage(name, p.buf, mimeOf(name)))) { pendingUploads.add(name); saveUploads(); scheduleRetry(); }
     return { name };
   }

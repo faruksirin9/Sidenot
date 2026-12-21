@@ -127,9 +127,11 @@ function start() {
     const e = IMG_EXT.includes(String(ext).toLowerCase()) ? String(ext).toLowerCase() : 'png';
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}.${e}`;
   }
-  function storeImageBuffer(buf, ext) {
+  async function storeImageBuffer(buf, ext) {
     fs.mkdirSync(imagesDir(), { recursive: true });
     const name = newImageName(ext);
+    const s = await shrinkImage(buf, ext);
+    if (s) saveThumb(imagesDir(), name, s.thumb);
     fs.writeFileSync(path.join(imagesDir(), name), buf);
     makeThumb(name);
     return name;
@@ -166,6 +168,30 @@ function start() {
       fs.writeFileSync(out, small.toJPEG(82));
       return out;
     } catch (e) { console.error('Küçük resim üretilemedi:', e); return null; }
+  }
+
+  // ---------- büyük resimler ana süreci dondurmasın ----------
+  // Çözme, küçültme ve kaydetme işini panel penceresi arka planda yapar (tarayıcının kendi resim iş parçacıkları).
+  // Pencere hazır değilse ya da yanıt vermezse null döner, iş eskisi gibi burada yapılır.
+  const SHRINK_MIN = 6e5;   // bundan küçük resimler zaten çabuk
+  let shrinkWc = null, shrinkSeq = 0;
+  const shrinkWait = new Map();
+  ipcMain.on('img:shrinkReady', e => { shrinkWc = e.sender; });
+  ipcMain.on('img:shrunk', (e, id, r) => { const f = shrinkWait.get(id); if (f) f(r); });
+  function shrinkImage(buf, ext, max) {
+    const wc = dock && !dock.isDestroyed() ? dock.webContents : null;
+    ext = String(ext || 'png').toLowerCase();
+    if (!wc || wc !== shrinkWc || buf.length < SHRINK_MIN || !/^(png|jpe?g|webp|bmp)$/.test(ext)) return Promise.resolve(null);
+    return new Promise(res => {
+      const id = ++shrinkSeq;
+      const end = r => { clearTimeout(t); shrinkWait.delete(id); res(r && r.thumb ? { buf: r.bytes ? Buffer.from(r.bytes) : null, ext: r.ext, thumb: Buffer.from(r.thumb) } : null); };
+      const t = setTimeout(() => end(null), 15000);
+      shrinkWait.set(id, end);
+      wc.send('img:shrink', id, buf, ext.replace('jpeg', 'jpg'), { max: max || 0, keep: 1.2e6, thumb: THUMB_W });
+    });
+  }
+  function saveThumb(dir, name, buf) {
+    try { fs.mkdirSync(path.join(dir, 'thumbs'), { recursive: true }); fs.writeFileSync(path.join(dir, 'thumbs', name + '.jpg'), buf); } catch {}
   }
 
   // Hiçbir notun kullanmadığı, bir günden eski resim dosyalarını temizle
@@ -1595,7 +1621,7 @@ function start() {
   let dataLoaded; const dataReady = new Promise(r => { dataLoaded = r; });   // ayarlar ve notlar okununca (açılışta)
   const picons = setupPersonalIcons({
     ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic, whenReady: () => dataReady, log: startLog,
-    makeThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
+    makeThumb, shrinkImage: (b, x) => shrinkImage(b, x, TEAM_IMG_MAX), saveThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
     myName: () => (company.auth && company.auth.name) || '',
     // kişisel notlar ↔ Drive (telefonda Kişisel › Notlarım)
     teamName: () => (company.auth && company.auth.name) || '', setTeamName: n => { company.setName(n); toDock('company:status', companyPublic()); },
@@ -1633,13 +1659,14 @@ function start() {
   }
   async function addTeamImage(buf, ext) {
     if (!company.canImages()) return { error: 'Ekibe bağlı değilsin' };
-    const p = prepTeamImage(buf, ext);
+    const s = await shrinkImage(buf, ext, TEAM_IMG_MAX);
+    const p = s && s.buf && s.buf.length <= TEAM_IMG_LIMIT ? s : prepTeamImage(buf, ext);
     if (!p) return { error: 'Resim çok büyük (en fazla 4 MB)' };
     const name = crypto.createHash('sha1').update(p.buf).digest('hex').slice(0, 24) + '.' + p.ext;
     fs.mkdirSync(teamImagesDir(), { recursive: true });
     const file = path.join(teamImagesDir(), name);
     if (!fs.existsSync(file)) fs.writeFileSync(file, p.buf);
-    makeThumb(name);
+    if (p.thumb) saveThumb(teamImagesDir(), name, p.thumb); else makeThumb(name);
     const uploaded = await company.putImage(name, p.buf, mimeOf(name));
     if (!uploaded) { teamUploads.add(name); saveTeamUploads(); scheduleTeamRetry(); }
     return { name, uploaded };
@@ -2196,8 +2223,8 @@ function start() {
   });
 
   // ---------- resim IPC ----------
-  ipcMain.handle('img:save', (e, bytes, ext) => {
-    try { return storeImageBuffer(Buffer.from(bytes), ext); } catch (err) { console.error(err); return null; }
+  ipcMain.handle('img:save', async (e, bytes, ext) => {
+    try { return await storeImageBuffer(Buffer.from(bytes), ext); } catch (err) { console.error(err); return null; }
   });
   // Panodaki resmi oku → { buf, ext } (yoksa null).
   // Electron 44+: clipboard W3C Clipboard API'sine geçti (read() → ClipboardItem[], hepsi async).
@@ -2226,7 +2253,7 @@ function start() {
   ipcMain.handle('img:clipboard', async () => {
     try {
       const c = await readClipboardImage();
-      return c ? storeImageBuffer(c.buf, c.ext) : null;
+      return c ? await storeImageBuffer(c.buf, c.ext) : null;
     } catch (err) {
       console.error('Panodan resim okunamadı:', err);
       return null;

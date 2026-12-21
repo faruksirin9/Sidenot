@@ -2927,6 +2927,27 @@
   if (api.onReveal) api.onReveal(r => { if (r && r.settings) { openSettings(r.settings); return; } if (r && r.id) revealNote(r.space, r.id); });
   if (api.onReminders) api.onReminders(m => { teamRem = m || {}; whenFree('rem', () => { if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }); });
   if (api.getReminders) Promise.resolve(api.getReminders()).then(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }).catch(() => {});
+  // büyük resimleri ana süreç adına küçült (çözme ve sıkıştırma tarayıcının arka plan iş parçacıklarında: hiçbir pencere donmaz)
+  if (window.api && api.onShrink && !BOARD) {
+    let queue = Promise.resolve();   // sırayla: çok resim birden bellek şişirmesin
+    const shrink = async (bytes, ext, o) => {
+      const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }));
+      try {
+        const draw = async (k, type, q) => {
+          const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k))), g = c.getContext('2d');
+          g.imageSmoothingQuality = 'high'; g.drawImage(bmp, 0, 0, c.width, c.height);
+          return new Uint8Array(await (await c.convertToBlob({ type, quality: q })).arrayBuffer());
+        };
+        const thumb = await draw(Math.min(1, o.thumb / bmp.width), 'image/jpeg', .82);
+        if (!o.max) return { thumb };
+        const k = Math.min(1, o.max / Math.max(bmp.width, bmp.height));
+        if (k === 1 && bytes.length <= o.keep && ext !== 'bmp') return { thumb, bytes, ext };   // zaten uygun
+        if (ext === 'png') { const p = await draw(k, 'image/png'); if (p.length <= o.keep) return { thumb, bytes: p, ext: 'png' }; }
+        return { thumb, bytes: await draw(k, 'image/jpeg', .88), ext: 'jpg' };
+      } finally { bmp.close(); }
+    };
+    api.onShrink((id, bytes, ext, o) => { queue = queue.then(() => shrink(bytes, ext, o)).then(r => api.shrunk(id, r), () => api.shrunk(id, null)); });
+  }
   if (api.onUpdateReady) api.onUpdateReady(v => { toast(`NomadApp ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
   addEventListener('resize', position);
   // "az önce / 5 dk önce" yazılarını dakikada bir tazele (sadece panel açıkken)
