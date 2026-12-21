@@ -388,14 +388,14 @@
         if (ic) setStatus(ic, k);
       });
     }
-    // durumu değiştir: hedef adım işaretlenir, sonraki adımlar kalkar (öncekilere dokunulmaz); geri alınabilir
+    // durumu değiştir: hedef adım ve öncekiler işaretlenir, sonraki adımlar kalkar; geri alınabilir
     function setStatus(ic, k) {
       if (stepOf(ic) === k) return;
       const idx = STEPS.findIndex(x => x[0] === k);
       const patch = {}, before = {}, oldBy = {};
       STEPS.forEach(([s], i) => {
         if (i > idx && ic.steps[s]) patch[s] = false;
-        else if (i === idx && !ic.steps[s]) patch[s] = true;
+        else if ((i === idx || (i < idx && k !== 'revise')) && !ic.steps[s]) patch[s] = true;
       });
       if (!Object.keys(patch).length) return;
       for (const s of Object.keys(patch)) { before[s] = !!ic.steps[s]; if (ic.stepBy && ic.stepBy[s]) oldBy[s] = ic.stepBy[s]; }
@@ -578,7 +578,13 @@
         if (k === 'revise') continue;
         const b = btn('ic-step', label, 'check'); b.dataset.step = k;
         b.setAttribute('aria-pressed', ic.steps[k] ? 'true' : 'false');
-        b.onclick = () => { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on ? 'true' : 'false'); api.iconPatch(ic.id, { steps: { [k]: on } }); };
+        b.onclick = () => {
+          const on = b.getAttribute('aria-pressed') !== 'true', patch = { [k]: on };
+          // bir adım işaretlenince önceki adımlar da işaretlenir (ör. "Oyuna eklendi" → referans, başlandı, çizildi, boyandı)
+          if (on) for (const [s] of STEPS.slice(0, STEPS.findIndex(x => x[0] === k))) if (!ic.steps[s]) patch[s] = true;
+          for (const s of Object.keys(patch)) { const sb = steps.querySelector(`[data-step="${s}"]`); if (sb) sb.setAttribute('aria-pressed', patch[s] ? 'true' : 'false'); }
+          api.iconPatch(ic.id, { steps: patch });
+        };
         steps.appendChild(b);
       }
       scroll.appendChild(steps);
