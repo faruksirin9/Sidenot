@@ -1453,7 +1453,8 @@
     if (opts.owner) stylePop = { owner: opts.owner, refocus: opts.refocus, finish: opts.finish, input: opts.input };
     const sw = (k, c, title) => `<button type="button" class="sw${c ? '' : ' none'}" data-k="${k}" data-c="${c}" title="${title}" aria-label="${title}"${c ? ` style="background:${c}"` : ''}></button>`;
     const custom = (k, title) => `<label class="sw custom" title="${title}"><input type="color" data-k="${k}" aria-label="${title}"></label>`;
-    colorMenu.innerHTML =
+    colorMenu.innerHTML = opts.only === 'bg'
+      ? `<div class="label">${esc(opts.label || 'Renk')}</div><div class="sw-row">${sw('bg', '', opts.resetTitle || 'Varsayılan')}${COLORS.map(c => sw('bg', c, c)).join('')}${custom('bg', 'İstediğin renk')}</div>` :
       `<div class="label">Not rengi</div><div class="sw-row">${sw('bg', '', 'Varsayılan (temanın rengi)')}${COLORS.map(c => sw('bg', c, c)).join('')}${custom('bg', 'İstediğin not rengi')}</div>` +
       `<div class="label">Yazı rengi</div><div class="sw-row">${sw('ink', '', 'Otomatik (her zaman okunaklı)')}${INKS.map(c => sw('ink', c, c)).join('')}${custom('ink', 'İstediğin yazı rengi')}</div>`;
     const mark = () => {
@@ -1483,6 +1484,15 @@
     const r = anchor.getBoundingClientRect();
     place(colorMenu, r.left, r.bottom + 6);
     if (colorMenu.getBoundingClientRect().bottom > innerHeight - 8) place(colorMenu, r.left, r.top - colorMenu.offsetHeight - 6);
+  }
+
+  // ikon grubunun (alt kategori) rengi: tek satır renk paleti; "Varsayılan" rengi kaldırır
+  function openGroupColor(anchor, iv, g) {
+    openColorPicker(anchor, {
+      only: 'bg', label: g + ' rengi', resetTitle: 'Varsayılan renk',
+      get: () => ({ bg: iv.groupColor(g) }),
+      onChange: p => { if ('bg' in p) iv.setGroupColor(g, p.bg); }
+    });
   }
 
   // Bir notun (ya da yazma kutusunun) görünüm hedefi
@@ -2379,7 +2389,7 @@
   const piconReady = () => !window.api || piconState.ready;   // tarayıcı önizlemesinde sahte veriyle hep hazır
   const piconApi = window.api ? {
     iconsGet: api.piconsGet, onIcons: api.onPicons, onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
-    iconPatch: api.piconPatch, iconCreate: api.piconCreate, iconDelete: api.piconDelete, iconTrashGet: api.piconTrashGet,
+    iconPatch: api.piconPatch, iconGroupColor: api.piconGroupColor, iconCreate: api.piconCreate, iconDelete: api.piconDelete, iconTrashGet: api.piconTrashGet,
     iconRestore: api.piconRestore, iconPurge: api.piconPurge, iconChat: api.piconChat, iconChatDelete: api.piconChatDelete,
     iconChatRestore: api.piconChatRestore, iconUpload: api.piconUpload, iconFileDelete: api.piconFileDelete,
     iconFileRestore: api.piconFileRestore, iconPickUpload: api.piconPickUpload, iconOpenFile: api.piconOpenFile,
@@ -3390,7 +3400,7 @@
       today: open.filter(isToday).length, trash: trashList().length };
   }
   const appSideSig = () => JSON.stringify([space, view, aView, special, pageId(), company.status, !!company.configured, companyReady(), presence.length,
-    company.user ? company.user.name : '', iconView ? [iconView.group, iconView.mode, iconView.counts()] : 0, piconView ? [piconView.group, piconView.mode, piconView.counts(), piconState.connected, piconState.ready] : 0, appCounts(),
+    company.user ? company.user.name : '', iconView ? [iconView.group, iconView.mode, iconView.counts(), iconView.groups().map(iconView.groupColor)] : 0, piconView ? [piconView.group, piconView.mode, piconView.counts(), piconView.groups().map(piconView.groupColor), piconState.connected, piconState.ready] : 0, appCounts(),
     state.tabs.map(t => [t.id, t.name, t.color, t.notes.filter(n => !isComplete(n)).length, aCollapsed.has(t.id)])]);
   // sol altta: kim olduğun ve ekip bağlantısı (tıklayınca ekip ayarı)
   function renderAppProfile() {
@@ -3445,6 +3455,17 @@
       if (cur) b.setAttribute('aria-current', 'page');
       return b;
     };
+    // ikon alt kategorisi (grup): seçilen renkte nokta; sağ tık ya da noktaya tıklama: renk seç
+    const groupRow = (iv, r, g) => {
+      const dot = r.querySelector('.dot'), col = iv.groupColor(g);
+      if (col) dot.style.background = col;
+      r.dataset.group = g;
+      r.title = `${g} · sağ tık ya da noktaya tıkla: renk seç`;
+      const pick = (anchor, e) => { if (e) { e.preventDefault(); e.stopPropagation(); } openGroupColor(anchor, iv, g); };
+      r.oncontextmenu = e => pick(dot, e);
+      dot.onclick = e => pick(dot, e);
+      return r;
+    };
     // İkonlarım (kişisel ikonlar, Google Drive): Kişisel panonun altında; açıkken grupları ve çöp kutusu
     const piconRows = () => {
       const on = space === 'picons', pc = piconView && piconReady() ? piconView.counts() : null;
@@ -3454,7 +3475,7 @@
         piconState.connected ? 'Kişisel ikon takibi · Google Drive’ında (' + piconState.email + ')' : 'Kişisel ikon takibi: liste ve dosyalar kendi Google Drive’ında');
       if (!on || !pc) return;
       const open = g => { view = 'notes'; applyClasses(); piconView.setGroup(g); renderPanel(); renderTabs(); };
-      for (const g of piconView.groups()) row('asub asub2', '<i class="dot sm"></i>', g, pc['g:' + g], notesView && piconView.group === g && piconView.mode !== 'trash', () => open(g));
+      for (const g of piconView.groups()) groupRow(piconView, row('asub asub2', '<i class="dot sm"></i>', g, pc['g:' + g], notesView && piconView.group === g && piconView.mode !== 'trash', () => open(g)), g);
       row('asub asub2 ic-side-trash', Icons.svg('trash'), 'Çöp kutusu', pc.trash, notesView && piconView.mode === 'trash',
         () => { view = 'notes'; applyClasses(); renderPanel(); piconView.openTrash(); renderTabs(); }, 'Silinen ikonlar 30 gün burada durur, geri getirilebilir');
     };
@@ -3493,7 +3514,7 @@
       const open = g => { view = 'notes'; applyClasses(); iconView.setGroup(g); renderPanel(); renderTabs(); };
       const listMode = mode !== 'feed' && mode !== 'trash';
       row('asub', Icons.svg('palette'), 'Tümü', ic.all, notesView && cur === 'all' && listMode, () => open('all'));
-      for (const g of iconView.groups()) row('asub', '<i class="dot sm"></i>', g, ic['g:' + g], notesView && cur === g && listMode, () => open(g));
+      for (const g of iconView.groups()) groupRow(iconView, row('asub', '<i class="dot sm"></i>', g, ic['g:' + g], notesView && cur === g && listMode, () => open(g)), g);
       row('asub ic-side-feed' + (ic.events ? ' has' : ''), Icons.svg('bell'), 'Bildirimler', ic.events, notesView && mode === 'feed',
         () => { view = 'notes'; applyClasses(); renderPanel(); iconView.openFeed(); renderTabs(); });
       row('asub ic-side-trash', Icons.svg('trash'), 'Çöp kutusu', ic.trash, notesView && mode === 'trash',

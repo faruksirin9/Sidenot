@@ -377,8 +377,22 @@ class CompanySync extends EventEmitter {
   //               preview, shot, refs:"a|b", files:{fid:{name,v,size,type,img,by,at}}, t, by }
   // iconChat/{id}/{mid} = { text, images:"a|b", by, byUid, at }
   // Dosyaların kendisi canlı akışın dışında: teams/{kod}_files/{fid} = { d: base64, type, name }
+  // iconGroups/{anahtar} = { name, color, by, at }   alt kategori (grup) rengi; ekipte ortak
+  static groupKey(name) { return 'g' + Array.from(new TextEncoder().encode(String(name))).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 240); }
+  iconGroupColors() {
+    const out = {};
+    for (const v of Object.values(this.mirror.iconGroups || {})) if (v && typeof v === 'object' && typeof v.name === 'string' && /^#[0-9A-Fa-f]{6}$/.test(v.color || '')) out[v.name] = v.color.toUpperCase();
+    return out;
+  }
+  iconGroupColor(name, color) {
+    name = String(name || '').trim();
+    if (!this.auth || !name || name.length > 80 || (color && !/^#[0-9A-Fa-f]{6}$/.test(color))) return false;
+    this.setPending(`iconGroups/${CompanySync.groupKey(name)}`, color ? { name, color: color.toUpperCase(), by: this.auth.name || '', at: Date.now() } : null);
+    this.afterLocal();
+    return true;
+  }
   iconsState() {
-    const raw = this.mirror.icons || {}, chat = this.mirror.iconChat || {};
+    const raw = this.mirror.icons || {}, chat = this.mirror.iconChat || {}, gcol = this.iconGroupColors();
     const list = [];
     for (const [id, v] of Object.entries(raw)) {
       if (!v || typeof v !== 'object') continue;
@@ -398,7 +412,7 @@ class CompanySync extends EventEmitter {
       // eski içe aktarmalar boş alanları "undefined" yazısı olarak kaydetmişti: boş say
       const txt = x => (x == null || x === 'undefined' ? '' : String(x));
       list.push({
-        id, group: txt(v.group) || 'Diğer', row: txt(v.row), name: txt(v.name), nameTr: txt(v.nameTr),
+        id, group: txt(v.group) || 'Diğer', groupColor: gcol[txt(v.group) || 'Diğer'] || '', row: txt(v.row), name: txt(v.name), nameTr: txt(v.nameTr),
         asset: txt(v.asset), desc: txt(v.desc), note: txt(v.note), sheetState: txt(v.sheetState), driveLink: txt(v.driveLink),
         steps, stepBy,
         preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '', refs: imagesOf(v.refs),

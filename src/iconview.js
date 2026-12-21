@@ -71,6 +71,10 @@
         }
         ic.t = Date.now(); ic.by = me().name; setTimeout(emit);
       },
+      iconGroupColor: (name, color) => {
+        for (const ic of st.list) if (ic.group === name) ic.groupColor = color ? color.toUpperCase() : '';
+        setTimeout(emit);
+      },
       iconCreate: async f => {
         const id = nid();
         st.list.push({ id, group: 'Interactables', row: '', name: '', nameTr: '', asset: '', desc: '', note: '', sheetState: '', driveLink: '', steps: { ref: false, started: false, drawn: false, painted: false, ingame: false, revise: false }, stepBy: {}, preview: '', shot: '', refs: [], files: [], chat: [], ord: 0, t: Date.now(), by: me().name, ...f });
@@ -170,6 +174,9 @@
     function toggleFold(k) { foldPref[k] = !isFolded(k); try { localStorage.setItem(FOLD, JSON.stringify(foldPref)); } catch {} renderRows(); }
     const byId = id => list.find(x => x.id === id);
     const groups = () => [...new Set(list.map(x => x.group))].sort((a, b) => a.localeCompare(b, 'tr'));
+    // alt kategori (grup) rengi: ekipte ortak; seçilmemişse boş (görünüm varsayılan rengi kullanır)
+    const groupColor = g => { const ic = list.find(x => x.group === g && x.groupColor); return ic ? ic.groupColor : ''; };
+    const setGroupColor = (g, color) => { if (api.iconGroupColor) api.iconGroupColor(g, color || null); };
     const latestImg = ic => { for (let i = ic.files.length - 1; i >= 0; i--) if (ic.files[i].img) return ic.files[i].img; return ic.preview || ''; };
 
     function matches(ic) {
@@ -260,6 +267,7 @@
         const gs = el('div', 'ic-chips groups');
         for (const g of ['all', ...groups()]) {
           const c = btn('ic-chip' + (filter.group === g ? ' on' : ''), g === 'all' ? 'Bütün gruplar' : g);
+          if (g !== 'all' && groupColor(g)) c.style.boxShadow = `inset 3px 0 0 ${groupColor(g)}`;
           c.onclick = () => setGroup(g); gs.appendChild(c);
         }
         bar.appendChild(gs);
@@ -1070,7 +1078,7 @@
     return {
       render, setGroup, imageReady,
       get mode() { return mode; },
-      groups, counts: () => {
+      groups, groupColor, setGroupColor, counts: () => {
         const out = { all: list.length, unread: list.filter(ic => unread(ic)).length, events: list.reduce((n, ic) => n + unread(ic), 0), trash: trash.length };
         for (const g of groups()) out['g:' + g] = list.filter(ic => ic.group === g).length;
         return out;

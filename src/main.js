@@ -1072,6 +1072,7 @@ function start() {
 
   ipcMain.handle('icons:get', () => company.iconsState());
   ipcMain.on('icons:patch', (e, id, fields) => company.iconPatch(id, fields));
+  ipcMain.on('icons:groupColor', (e, name, color) => company.iconGroupColor(name, color));
   ipcMain.handle('icons:create', (e, fields) => { const id = newId(); return company.iconPatch(id, { group: 'Interactables', ...(fields || {}) }, { create: true }) ? id : null; });
   // silmek çöp kutusuna taşır; oradan geri getirilir ya da kalıcı silinir (dosya baytları da)
   ipcMain.on('icons:delete', (e, id) => company.iconDelete(id));

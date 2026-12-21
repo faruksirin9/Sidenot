@@ -636,6 +636,7 @@
     onIconReveal: cb => { iconReveal = cb; }, onIconFolder: () => {}, onIconProgress: () => {},
     iconFolder: async () => ({ folder: '' }), iconPickFolder: async () => null, iconOpenFolder: () => {}, iconImport: async () => null,
     iconPatch: (id, f) => company.iconPatch(id, f),
+    iconGroupColor: (g, c) => company.iconGroupColor(g, c),
     iconCreate: async f => { const id = newId(); return company.iconPatch(id, { group: 'Interactables', ...(f || {}) }, { create: true }) ? id : null; },
     iconDelete: id => company.iconDelete(id),
     iconRestore: async id => (company.iconRestore(id) ? { ok: true } : { error: 'Geri getirilemedi' }),
@@ -929,6 +930,7 @@
     onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
     iconFolder: async () => null, iconPickFolder: async () => null, iconOpenFolder: () => {}, iconImport: async () => null,
     iconPatch: (id, f) => P() && P().iconPatch(id, f),
+    iconGroupColor: (g, c) => P() && P().iconGroupColor(g, c),
     iconCreate: async f => { if (!P()) return null; const id = newId(); return P().iconPatch(id, { group: 'Genel', ...(f || {}) }, { create: true }) ? id : null; },
     iconDelete: id => P() && P().iconDelete(id),
     iconRestore: async id => (P() && P().iconRestore(id) ? { ok: true } : { error: 'Geri getirilemedi' }),
@@ -1136,7 +1138,7 @@
     const c = iconView.counts(), cur = iconView.group, mode = iconView.mode;
     const iv = (g, fn) => () => { go('icons'); fn(g); };
     row('palette', '', 'Tümü', c.all, view === 'icons' && cur === 'all' && mode !== 'feed' && mode !== 'trash', iv('all', g => iconView.setGroup(g)));
-    iconView.groups().forEach(g => row('', '#8E6FD8', g, c['g:' + g], view === 'icons' && cur === g && mode !== 'feed' && mode !== 'trash', iv(g, x => iconView.setGroup(x))));
+    iconView.groups().forEach(g => row('', iconView.groupColor(g) || '#8E6FD8', g, c['g:' + g], view === 'icons' && cur === g && mode !== 'feed' && mode !== 'trash', iv(g, x => iconView.setGroup(x))));
     row('bell', '', 'Bildirimler', c.events, view === 'icons' && mode === 'feed', iv(null, () => iconView.openFeed()), c.events > 0);
     row('trash', '', 'Çöp kutusu', c.trash, view === 'icons' && mode === 'trash', iv(null, () => iconView.openTrash()));
     out.push(el('div', 'dr-sec', 'Kişisel'));
@@ -1147,7 +1149,7 @@
     const pv = fn => () => { go('picons'); fn(); };
     row('palette', '', 'İkonlarım', piconReady() ? pc.all : (gAcct ? '' : 'Google'), pon && pcur === 'all' && pmode !== 'trash', pv(() => piconView.setGroup('all')));
     if (piconReady()) {
-      piconView.groups().forEach(g => row('', '#E2B062', g, pc['g:' + g], pon && pcur === g && pmode !== 'trash', pv(() => piconView.setGroup(g))));
+      piconView.groups().forEach(g => row('', piconView.groupColor(g) || '#E2B062', g, pc['g:' + g], pon && pcur === g && pmode !== 'trash', pv(() => piconView.setGroup(g))));
       row('trash', '', 'Çöp kutusu', pc.trash, pon && pmode === 'trash', pv(() => piconView.openTrash()));
     }
     out.push(el('div', 'dr-fill'));
