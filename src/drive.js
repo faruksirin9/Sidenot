@@ -29,21 +29,25 @@ const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.strin
 const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', psd: 'image/vnd.adobe.photoshop', pdf: 'application/pdf', zip: 'application/zip' };
 const mimeOf = name => MIME[String(name || '').split('.').pop().toLowerCase()] || 'application/octet-stream';
 const FOLDER = 'application/vnd.google-apps.folder';
+const FILE_WAIT = 15 * 60e3;
+// yanıt vermeyen bağlantı (uyku, ağ değişimi) eşitlemeyi sonsuza kadar bekletmesin
+const waitMax = ms => (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- Drive REST ----------
 class DriveClient {
   // getToken(): geçerli erişim jetonu · invalidate(): 401 gelince jetonu yeniletir
-  constructor({ getToken, invalidate, fetchImpl, root = 'https://www.googleapis.com' } = {}) {
+  constructor({ getToken, invalidate, fetchImpl, root = 'https://www.googleapis.com', timeoutMs = 45000 } = {}) {
+    this.timeoutMs = timeoutMs;   // liste/kayıt istekleri; dosya indirme ve yükleme için FILE_WAIT
     this.getToken = getToken;
     this.invalidate = invalidate || (() => {});
     this.fetch = fetchImpl || ((...a) => fetch(...a));
     this.root = root.replace(/\/+$/, '');
   }
-  async call(method, url, { headers = {}, body, raw } = {}) {
+  async call(method, url, { headers = {}, body, raw, wait } = {}) {
     for (let attempt = 0; ; attempt++) {
       const tok = await this.getToken();
-      const res = await this.fetch(url, { method, headers: { Authorization: 'Bearer ' + tok, ...headers }, body });
+      const res = await this.fetch(url, { method, headers: { Authorization: 'Bearer ' + tok, ...headers }, body, ...waitMax(wait || this.timeoutMs) });
       if (res.status === 401 && attempt === 0) { this.invalidate(); continue; }
       if ((res.status === 429 || res.status >= 500) && attempt < 2) { await sleep(800 * (attempt + 1)); continue; }
       if (!res.ok) {
@@ -68,7 +72,7 @@ class DriveClient {
   }
   meta(id) { return this.call('GET', `${this.root}/drive/v3/files/${encodeURIComponent(id)}?fields=id,version,modifiedTime,trashed`); }
   async download(id) {
-    const res = await this.call('GET', `${this.root}/drive/v3/files/${encodeURIComponent(id)}?alt=media`, { raw: true });
+    const res = await this.call('GET', `${this.root}/drive/v3/files/${encodeURIComponent(id)}?alt=media`, { raw: true, wait: FILE_WAIT });
     return new Uint8Array(await res.arrayBuffer());
   }
   trash(id) {
@@ -84,7 +88,7 @@ class DriveClient {
     const loc = res.headers.get('location');
     if (!loc) throw new Error('Drive: yükleme adresi gelmedi');
     const tok = await this.getToken();
-    const put = await this.fetch(loc, { method: 'PUT', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': type }, body: bytes });
+    const put = await this.fetch(loc, { method: 'PUT', headers: { Authorization: 'Bearer ' + tok, 'Content-Type': type }, body: bytes, ...waitMax(FILE_WAIT) });
     if (!put.ok) throw Object.assign(new Error('Drive yükleme ' + put.status), { status: put.status });
     return put.json();
   }
@@ -356,8 +360,11 @@ class DriveBackend {
     if (this.syncing) { this.again = true; return this.syncing; }
     this.syncing = (async () => {
       let ok = false;
-      try { this.setState({ status: 'syncing' }); await this.syncOnce(); ok = true; this.setState({ status: 'idle', error: '', lastSync: Date.now() }); }
-      catch (e) { this.setState({ status: 'offline', error: String((e && e.message) || e) }); }
+      try { this.setState({ status: 'syncing' }); await this.syncOnce(); ok = true; this.setState({ status: 'idle', error: '', noScope: false, lastSync: Date.now() }); }
+      catch (e) {
+        const msg = String((e && e.message) || e);
+        this.setState({ status: 'offline', error: msg, noScope: !!(e && e.status === 403 && /insufficient|scope/i.test(msg)) });   // Drive izni verilmemiş
+      }
       finally { this.syncing = null; this.persistNow(); }
       if (this.again && !this.stopped) { this.again = false; return this.sync(); }
       return ok;

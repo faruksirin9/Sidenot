@@ -2413,6 +2413,7 @@
     companyImage: api.piconImage, openRef: api.openRef, openLink: api.openLink
   } : api;
   const piconSyncText = sy => !sy ? '' : sy.status === 'syncing' ? 'Eşitleniyor…'
+    : sy.noScope ? 'Drive izni eksik: çıkış yapıp tekrar gir, bütün izinleri ver'
     : sy.status === 'offline' ? (sy.dirty ? 'Drive’a ulaşılamadı · değişiklikler bekliyor' : 'Drive’a ulaşılamadı')
     : sy.lastSync ? 'Drive ile eşit · ' + fmt(sy.lastSync) : 'Henüz eşitlenmedi';
   function renderPiconGate(host) {

@@ -54,6 +54,8 @@ function setupPersonalIcons(d) {
   const notesOn = !!(d.getNotes && d.applyNotes);
   let notesVer = undefined, pushT = null, notesMeta = null, imgBusy = false, checked = false;   // checked: bu açılışta notlar Drive'la karşılaştırıldı
   const metaFile = () => path.join(userDir, `personal-notes-sync-${account.slice(1, 13)}.json`);
+  // bu bilgisayardaki notların son eşitlenen hâli hangi hesapta olursa olsun (hesap değişince notlar karışmasın)
+  const lastSigFile = path.join(userDir, 'personal-notes-last.json');
   const saveMeta = () => { try { writeJSONAtomic(metaFile(), notesMeta); } catch {} };
   const noteImgs = dt => [...new Set((dt.tabs || []).flatMap(t => (t.notes || []).flatMap(n => n.images || [])).concat((dt.trash || []).flatMap(e => e.images || [])))];
   const toUi = dt => ({
@@ -86,17 +88,31 @@ function setupPersonalIcons(d) {
   function notesSynced() { return !!(backend && backend.status().lastSync > 0 && psync && psync.status === 'online'); }
   // bu bilgisayardaki notların son eşitlenen hâli: açılışta farklıysa arada eşitlenmemiş değişiklik var demektir
   const notesSig = () => crypto.createHash('sha1').update(JSON.stringify(toUi(d.getNotes()))).digest('hex');
-  function markSynced() { const s = notesSig(); if (notesMeta.sig !== s) { notesMeta.sig = s; saveMeta(); } }
+  // değişiklikler gerçekten yazıldıktan sonra "eşitlendi" say (yazılmadan kapanırsa sonraki açılışta birleştirilir)
+  let markT = null;
+  function markSynced() {
+    clearTimeout(markT);
+    const p = psync;
+    if (!p) return;
+    if (pushT || Object.keys(p.pending || {}).length) { markT = setTimeout(markSynced, 150); return; }
+    const s = notesSig();
+    if (notesMeta.sig !== s) { notesMeta.sig = s; saveMeta(); }
+    saveLast(s);
+  }
+  let lastSig = '';
+  function saveLast(s) { if (lastSig === s) return; lastSig = s; try { writeJSONAtomic(lastSigFile, { sig: s }); } catch {} }
   function onRemoteNotes(ui) {
     if (!notesOn || !psync || psync.status !== 'online') return;   // bağlanmadan gelen boş liste notları silmesin
-    if (!notesMeta.merged || (!checked && notesMeta.sig !== notesSig())) {
+    if (pushT && checked) { pushNow(); ui = psync.uiState(); }   // az önce burada yazılan henüz gitmediyse önce o gitsin
+    const unsynced = () => { const s = notesSig(); return notesMeta.sig !== s && readJSON(lastSigFile, {}).sig !== s; };
+    if (!notesMeta.merged || (!checked && unsynced())) {
       if (!notesSynced()) return;   // Drive'daki hali henüz okunmadı: birleştirmeyi bekle
       if (d.backupNotes) d.backupNotes();   // Drive'la ilk birleştirmeden önce notların tam bir kopyası
       const merged = unionBoards(d.getNotes(), ui);
       notesVer = ui.ver;
       d.applyNotes(merged);
       psync.saveUi({ ...toUi(d.getNotes()), ver: ui.ver });
-      notesMeta.merged = true; checked = true; notesMeta.sig = notesSig(); saveMeta();
+      notesMeta.merged = true; checked = true; saveMeta(); markSynced();
       pushImages();
       return;
     }
@@ -108,12 +124,14 @@ function setupPersonalIcons(d) {
   function notesChanged() {
     if (!notesOn || !psync || !notesMeta || !notesMeta.merged || !checked) return;
     clearTimeout(pushT);
-    pushT = setTimeout(() => {
-      if (!psync || !notesMeta.merged) return;
-      psync.saveUi({ ...toUi(d.getNotes()), ver: notesVer });
-      markSynced();
-      pushImages();
-    }, 300);
+    pushT = setTimeout(pushNow, 300);
+  }
+  function pushNow() {
+    clearTimeout(pushT); pushT = null;
+    if (!psync || !notesMeta.merged) return;
+    psync.saveUi({ ...toUi(d.getNotes()), ver: notesVer });
+    markSynced();
+    pushImages();
   }
   // not resimleri: bu bilgisayardakiler Drive'a, Drive'dakiler (telefondan eklenen) bu bilgisayara
   async function pushImages() {
@@ -216,9 +234,10 @@ function setupPersonalIcons(d) {
     pushStatus();
   }
   function stop() {
+    clearTimeout(markT);   // gönderilemeyen değişiklik "eşitlendi" sayılmaz; tekrar bağlanınca birleştirilir
     if (psync) { try { psync.stop(); } catch {} }
     if (backend) backend.stop();
-    psync = null; backend = null; clearTimeout(pushT); profileName = ''; profileSeen = 0;
+    psync = null; backend = null; clearTimeout(pushT); pushT = null; profileName = ''; profileSeen = 0;
     toDock('picons:data', [], []);
     pushStatus();
   }
@@ -327,7 +346,11 @@ function setupPersonalIcons(d) {
   const need = fn => (...a) => (S() ? fn(...a) : null);
   ipcMain.handle('google:status', () => status());
   ipcMain.handle('google:connect', async () => {
-    try { await google.connect(); start(); return status(); }
+    try {
+      await google.connect();
+      if (psync && keyOf(google.status().email) !== account) stop();   // başka hesapla girildi: eskisi kapanır
+      start(); return status();
+    }
     catch (e) { return { ...status(), error: e.userError ? e.message : 'Google bağlantısı kurulamadı.' }; }
   });
   ipcMain.handle('google:disconnect', async () => { stop(); await google.disconnect(); return status(); });

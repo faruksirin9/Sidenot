@@ -21,6 +21,9 @@ const page = (title, text) => `<!doctype html><html lang="tr"><meta charset="utf
 <div style="text-align:center;max-width:420px;padding:24px"><div style="width:56px;height:56px;margin:0 auto 14px;border-radius:16px;background:#E2B062;color:#2A1E0B;display:grid;place-items:center;font-size:26px;font-weight:800">N</div>
 <h2 style="margin:0 0 8px">${esc(title)}</h2><p style="margin:0;opacity:.75;line-height:1.5">${esc(text)}</p></div></body></html>`;
 
+const DRIVE_SCOPES = SCOPES.filter(s => /\/drive\./.test(s));
+const hasDrive = scope => !scope || DRIVE_SCOPES.every(s => String(scope).split(/\s+/).includes(s));   // kullanıcı izin sayfasında kutuyu boş bırakabilir
+
 class GoogleAuth extends EventEmitter {
   // config: { clientId, clientSecret } (sürüm derlenirken GitHub Secrets'tan gelir)
   // store: { load(), save(auth), clear() } · openUrl(url): sistem tarayıcısında aç
@@ -35,6 +38,7 @@ class GoogleAuth extends EventEmitter {
       revoke: 'https://oauth2.googleapis.com/revoke',
       ...endpoints
     };
+    this.timeoutMs = 25000;   // yanıt gelmezse bekleyip kalma
     this.fetch = fetchImpl || ((...a) => fetch(...a));
     this.auth = null;   // { refreshToken, accessToken, expiresAt, email }
     this.reload();
@@ -94,6 +98,8 @@ class GoogleAuth extends EventEmitter {
       try {
         const tok = await this.tokenRequest({ grant_type: 'authorization_code', code: u.searchParams.get('code') || '', code_verifier: verifier, redirect_uri: redirect });
         if (!tok.refresh_token) throw userErr('Google kalıcı izin vermedi. Tekrar dene.');
+        if (!hasDrive(tok.scope)) throw userErr('Drive izni verilmedi. Tekrar dene; Google sayfasında Drive kutularının hepsini işaretle.');
+        if (!emailOf(tok.id_token)) throw userErr('Google hesabının e-posta adresi alınamadı. Tekrar dene.');
         this.auth = { refreshToken: tok.refresh_token, accessToken: tok.access_token || '', expiresAt: Date.now() + (Number(tok.expires_in || 3600) - 60) * 1000, email: emailOf(tok.id_token) };
         this.save();
         send('Bağlandı ✓', 'Google hesabın NomadApp’e bağlandı. Bu sekmeyi kapatıp uygulamaya dönebilirsin.');
@@ -113,7 +119,7 @@ class GoogleAuth extends EventEmitter {
 
   async tokenRequest(params) {
     const body = new URLSearchParams({ client_id: this.config.clientId, ...(this.config.clientSecret ? { client_secret: this.config.clientSecret } : {}), ...params });
-    const res = await this.fetch(this.ep.token, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() });
+    const res = await this.fetch(this.ep.token, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString(), ...(AbortSignal.timeout ? { signal: AbortSignal.timeout(this.timeoutMs) } : {}) });
     let j = {}; try { j = await res.json(); } catch {}
     if (!res.ok) throw Object.assign(new Error(j.error_description || j.error || ('HTTP ' + res.status)), { code: j.error || '' });
     return j;
@@ -122,16 +128,17 @@ class GoogleAuth extends EventEmitter {
   async token() {
     if (!this.connected()) throw userErr('Google hesabı bağlı değil.');
     if (this.auth.accessToken && Date.now() < this.auth.expiresAt) return this.auth.accessToken;
-    if (!this.refreshing) {
-      this.refreshing = (async () => {
+    const rt = this.auth.refreshToken;
+    if (!this.refreshing || this.refreshing.rt !== rt) {   // arada başka hesapla girildiyse eskisinin yanıtı beklenmez
+      const p = (async () => {
         try {
-          const tok = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: this.auth.refreshToken });
-          if (!this.auth) throw userErr('Google hesabı bağlı değil.');
+          const tok = await this.tokenRequest({ grant_type: 'refresh_token', refresh_token: rt });
+          if (!this.auth || this.auth.refreshToken !== rt) throw userErr('Google hesabı değişti.');
           this.auth = { ...this.auth, accessToken: tok.access_token, expiresAt: Date.now() + (Number(tok.expires_in || 3600) - 60) * 1000 };
           this.save();
           return this.auth.accessToken;
         } catch (e) {
-          if (e.code === 'invalid_grant' || e.code === 'unauthorized_client') {   // izin geri alındı ya da süresi doldu
+          if ((e.code === 'invalid_grant' || e.code === 'unauthorized_client') && this.auth && this.auth.refreshToken === rt) {   // izin geri alındı ya da süresi doldu
             this.auth = null;
             try { this.store && this.store.clear && this.store.clear(); } catch {}
             this.emit('status', this.status());
@@ -139,18 +146,18 @@ class GoogleAuth extends EventEmitter {
             throw userErr('Google bağlantısı düştü; tekrar bağlan.');
           }
           throw e;
-        } finally { this.refreshing = null; }
+        } finally { if (this.refreshing && this.refreshing.p === p) this.refreshing = null; }
       })();
+      this.refreshing = { rt, p };
     }
-    return this.refreshing;
+    return this.refreshing.p;
   }
   invalidate() { if (this.auth) this.auth.expiresAt = 0; }
+  // Yalnızca bu bilgisayardan çıkar. İzin Google'da geri alınmaz: o, aynı hesaptaki telefonu da çıkarırdı.
   async disconnect() {
-    const a = this.auth;
     this.auth = null;
     try { this.store && this.store.clear && this.store.clear(); } catch {}
     this.emit('status', this.status());
-    if (a && a.refreshToken) { try { await this.fetch(this.ep.revoke + '?token=' + encodeURIComponent(a.refreshToken), { method: 'POST' }); } catch {} }
   }
 }
 

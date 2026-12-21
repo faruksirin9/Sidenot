@@ -304,6 +304,9 @@ function start() {
   // "Arkada kalabilir" açıkken (PureRef'teki gibi) hiçbir pencere üstte tutulmaz; kısayol, tepsi ya da
   // panelin açılması onu bir kez öne getirir, başka pencereye tıklayınca yine arkada kalır.
   const DOCK_LEVEL = 'screen-saver';
+  // Resimler ve yapışkan notlar: 'floating' kullanma. Windows'ta o seviye pencereyi görev çubuğunun hemen altına koyar;
+  // görev çubuğu arkadayken (ekranı kaplayan pencere varken) resim de arkaya düşüyor, sonra yine öne alınıp gelip gidiyordu.
+  const FLOAT_LEVEL = 'pop-up-menu';
   const onTop = () => !settings.stayBehind;
   function setDockFocusable(v) {
     if (!dock || dock.isDestroyed() || dock.isApp) return;
@@ -314,7 +317,7 @@ function start() {
     if (!onTop()) return;
     if (dock && !dock.isDestroyed() && !dock.isApp && dock.isVisible() && !dock.isAlwaysOnTop()) dock.setAlwaysOnTop(true, DOCK_LEVEL);
     for (const w of [...stickyWins.values(), ...refWins]) {
-      if (w && !w.isDestroyed() && !w.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'floating');
+      if (w && !w.isDestroyed() && !w.isAlwaysOnTop()) w.setAlwaysOnTop(true, FLOAT_LEVEL);
     }
   }
   // ayar değişince bütün pencerelere uygula
@@ -323,7 +326,7 @@ function start() {
     if (dock && !dock.isDestroyed() && !dock.isApp) { if (top) { dock.setAlwaysOnTop(true, DOCK_LEVEL); dock.moveTop(); } else dock.setAlwaysOnTop(false); }
     for (const w of [...stickyWins.values(), ...refWins]) {
       if (!w || w.isDestroyed()) continue;
-      if (top) w.setAlwaysOnTop(true, 'floating'); else w.setAlwaysOnTop(false);
+      if (top) w.setAlwaysOnTop(true, FLOAT_LEVEL); else w.setAlwaysOnTop(false);
     }
   }
   // arkada kalma açıkken öne getir (odağı çalmadan)
@@ -560,6 +563,8 @@ function start() {
 
   function openRef({ src, bounds }) {
     if (!/^kref:\/\/img\//.test(src || '')) return;
+    const openWin = [...refWins].find(w => !w.isDestroyed() && w.refSrc === src);   // zaten açıksa ikinci kez açma, öne getir
+    if (openWin) { openWin.show(); openWin.moveTop(); return; }
     let b = bounds, fresh = false;
     if (!b || !screen.getAllDisplays().some(d => {
       const a = d.workArea; return b.x < a.x + a.width && b.x + b.width > a.x && b.y < a.y + a.height && b.y + b.height > a.y;
@@ -573,7 +578,7 @@ function start() {
       resizable: true, minWidth: 160, minHeight: 120, minimizable: false, maximizable: false, fullscreenable: false,
       show: false, webPreferences: webPrefs
     });
-    if (onTop()) w.setAlwaysOnTop(true, 'floating');
+    if (onTop()) w.setAlwaysOnTop(true, FLOAT_LEVEL);
     w.refSrc = src; w.refFresh = fresh;
     w.loadFile(path.join(__dirname, 'ref.html'));
     w.webContents.once('did-finish-load', () => w.webContents.send('ref:state', { src }));
@@ -663,7 +668,7 @@ function start() {
       resizable: true, minWidth: 180, minHeight: 110, minimizable: false, maximizable: false, fullscreenable: false,
       show: false, webPreferences: webPrefs
     });
-    if (onTop()) w.setAlwaysOnTop(true, 'floating');
+    if (onTop()) w.setAlwaysOnTop(true, FLOAT_LEVEL);
     w.loadFile(path.join(__dirname, 'sticky.html'));
     w.space = space;
     w.webContents.once('did-finish-load', () => {

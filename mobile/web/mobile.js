@@ -735,6 +735,8 @@
     const acct = account || (gAcct && gAcct.email) || '';
     const r = await GPlug.authorize(acct ? { interactive, account: acct } : { interactive });
     if (!r || !r.accessToken) throw new Error('Google erişim anahtarı gelmedi');
+    if (typeof r.scopes === 'string' && r.scopes && !(/drive\.file/.test(r.scopes) && /drive\.appdata/.test(r.scopes)))
+      throw Object.assign(new Error('Drive izni verilmedi. Tekrar dene ve izinlerin hepsini işaretle.'), { userError: true });
     gTok = r.accessToken; gTokAt = Date.now();
     return gTok;
   }
@@ -871,7 +873,7 @@
     if (view === 'notes') renderTeam();
     renderDrawer();
   }
-  const pSyncText = () => { const s = pSyncSt; return !s ? '' : s.status === 'syncing' ? 'Eşitleniyor…' : s.status === 'offline' ? (s.dirty ? 'Drive’a ulaşılamadı · değişiklikler bekliyor' : 'Drive’a ulaşılamadı') : s.lastSync ? 'Drive ile eşit · ' + ago(s.lastSync) : 'Henüz eşitlenmedi'; };
+  const pSyncText = () => { const s = pSyncSt; return !s ? '' : s.status === 'syncing' ? 'Eşitleniyor…' : s.noScope ? 'Drive izni eksik: çıkış yapıp tekrar gir, bütün izinleri ver' : s.status === 'offline' ? (s.dirty ? 'Drive’a ulaşılamadı · değişiklikler bekliyor' : 'Drive’a ulaşılamadı') : s.lastSync ? 'Drive ile eşit · ' + ago(s.lastSync) : 'Henüz eşitlenmedi'; };
   function renderPiconGate(host) {
     const e = el('div', 'empty ic-gate pic-gate');
     const b = (label, cls, fn) => { const x = el('button', 'btn' + (cls ? ' ' + cls : '')); x.type = 'button'; x.textContent = label; x.onclick = fn; return x; };

@@ -145,6 +145,8 @@ public class NomadGooglePlugin extends Plugin {
         if (token == null) { call.reject("Google erişim anahtarı gelmedi", "FAILED"); return; }
         JSObject o = new JSObject();
         o.put("accessToken", token);
+        List<String> granted = res.getGrantedScopes();   // kullanıcı bazı izin kutularını boş bırakabilir
+        if (granted != null) o.put("scopes", android.text.TextUtils.join(" ", granted));
         call.resolve(o);
     }
 }
