@@ -239,3 +239,6 @@ body.drawer-open #scrim { opacity: 1; pointer-events: auto; }
 #iconView .ic-tile { touch-action: manipulation; }
 #iconView input, #iconView textarea { font-size: 16px; }   /* odaklanınca yakınlaşmasın */
 #iconView .icon-btn { width: 40px; height: 40px; }
+/* telefonda ad düzenleme: parmakla rahat dokunulsun, iOS/Android yakınlaştırması olmasın */
+.ic-name { min-height: 30px; }
+.ic-ren { font-size: 16px; min-height: 36px; }

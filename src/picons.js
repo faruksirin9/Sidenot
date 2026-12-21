@@ -358,7 +358,10 @@ function setupPersonalIcons(d) {
   ipcMain.handle('google:disconnect', async () => { stop(); await google.disconnect(); return status(); });
   ipcMain.handle('picons:get', () => (S() ? S().iconsState() : []));
   ipcMain.handle('picons:trash', () => (S() ? S().iconTrashState() : []));
-  ipcMain.on('picons:patch', (e, id, f) => need(() => S().iconPatch(id, f))());
+  ipcMain.on('picons:patch', (e, id, f) => need(() => {
+    S().iconPatch(id, f);
+    if (f && f.fileNames && backend) { const ic = S().iconsState().find(x => x.id === id); for (const x of (ic ? ic.files : [])) if (x.id in f.fileNames) backend.renameFile(x.id, x.name); }
+  })());
   ipcMain.on('picons:groupColor', (e, name, color) => need(() => S().iconGroupColor(name, color))());
   ipcMain.handle('picons:create', (e, fields) => { if (!S()) return null; const id = newId(); return S().iconPatch(id, { group: 'Genel', ...(fields || {}) }, { create: true }) ? id : null; });
   ipcMain.on('picons:delete', (e, id) => need(() => S().iconDelete(id))());

@@ -75,6 +75,9 @@ class DriveClient {
     const res = await this.call('GET', `${this.root}/drive/v3/files/${encodeURIComponent(id)}?alt=media`, { raw: true, wait: FILE_WAIT });
     return new Uint8Array(await res.arrayBuffer());
   }
+  rename(id, name) {
+    return this.call('PATCH', `${this.root}/drive/v3/files/${encodeURIComponent(id)}?fields=id,name`, { headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ name }) });
+  }
   trash(id) {
     return this.call('PATCH', `${this.root}/drive/v3/files/${encodeURIComponent(id)}?fields=id`, { headers: { 'Content-Type': 'application/json; charset=UTF-8' }, body: JSON.stringify({ trashed: true }) });
   }
@@ -318,6 +321,15 @@ class DriveBackend {
     return parent;
   }
   blobOf(key) { const v = this.get(BLOBS + '/' + key); return isObj(v) && v.id ? v : null; }
+  // final dosya yeniden adlandırılınca Drive'daki gerçek dosyanın adı da değişsin
+  async renameFile(fid, name) {
+    const b = this.blobOf('f_' + fid);
+    if (!b || !name || b.name === name) return false;
+    try { await this.drive.rename(b.id, name); } catch { return false; }
+    const cur = this.blobOf('f_' + fid);
+    if (cur) this.setBlob('f_' + fid, { ...cur, name });
+    return true;
+  }
   setBlob(key, v) { this.write(BLOBS + '/' + key, v); this.changed(); }
   async blob(method, kind, key, bodyStr) {
     const realName = kind === 'img' ? key.replace(/,/g, '.') : key;

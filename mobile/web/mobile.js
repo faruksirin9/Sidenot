@@ -952,7 +952,11 @@
     onIcons: cb => piconCbs.push(cb),
     onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
     iconFolder: async () => null, iconPickFolder: async () => null, iconOpenFolder: () => {}, iconImport: async () => null,
-    iconPatch: (id, f) => P() && P().iconPatch(id, f),
+    iconPatch: (id, f) => {
+      const r = P() && P().iconPatch(id, f);
+      if (r && f && f.fileNames && pbackend) { const ic = P().iconsState().find(x => x.id === id); for (const x of (ic ? ic.files : [])) if (x.id in f.fileNames) pbackend.renameFile(x.id, x.name); }
+      return r;
+    },
     iconGroupColor: (g, c) => P() && P().iconGroupColor(g, c),
     iconCreate: async f => { if (!P()) return null; const id = newId(); return P().iconPatch(id, { group: 'Genel', ...(f || {}) }, { create: true }) ? id : null; },
     iconDelete: id => P() && P().iconDelete(id),

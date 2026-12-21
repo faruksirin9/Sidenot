@@ -374,7 +374,7 @@ class CompanySync extends EventEmitter {
   // ---------- ikonlar (sanatçıyla çalışma) ----------
   // icons/{id} = { group, row, name, nameTr, asset, desc, note, sheetState, driveLink, steps:{ref,started,drawn,painted,ingame,revise},
   //               stepBy:{adım:{by,byUid,at}} (kim, ne zaman işaretledi: bildirim için),
-  //               preview, shot, refs:"a|b", files:{fid:{name,v,size,type,img,by,at}}, t, by }
+  //               preview, shot, refs:"a|b", imgNames:{resim adı (. yerine ,): görünen ad}, files:{fid:{name,v,size,type,img,by,at}}, t, by }
   // iconChat/{id}/{mid} = { text, images:"a|b", by, byUid, at }
   // Dosyaların kendisi canlı akışın dışında: teams/{kod}_files/{fid} = { d: base64, type, name }
   // iconGroups/{anahtar} = { name, color, by, at }   alt kategori (grup) rengi; ekipte ortak
@@ -411,11 +411,13 @@ class CompanySync extends EventEmitter {
       }
       // eski içe aktarmalar boş alanları "undefined" yazısı olarak kaydetmişti: boş say
       const txt = x => (x == null || x === 'undefined' ? '' : String(x));
+      const refs = imagesOf(v.refs), imgNames = {};
+      for (const n of refs) { const s = (v.imgNames || {})[n.replace(/\./g, ',')]; if (typeof s === 'string' && s) imgNames[n] = s.slice(0, 60); }
       list.push({
         id, group: txt(v.group) || 'Diğer', groupColor: gcol[txt(v.group) || 'Diğer'] || '', row: txt(v.row), name: txt(v.name), nameTr: txt(v.nameTr),
         asset: txt(v.asset), desc: txt(v.desc), note: txt(v.note), sheetState: txt(v.sheetState), driveLink: txt(v.driveLink),
         steps, stepBy,
-        preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '', refs: imagesOf(v.refs),
+        preview: IMG_NAME.test(v.preview || '') ? v.preview : '', shot: IMG_NAME.test(v.shot || '') ? v.shot : '', refs, imgNames,
         files, chat: msgs, ord: Number(v.ord) || 0, t: Number(v.t) || 0, by: String(v.by || '')
       });
     }
@@ -429,6 +431,14 @@ class CompanySync extends EventEmitter {
     this.emit('icons', list, trash);
   }
   iconSafeId(id) { return typeof id === 'string' && /^[\w-]{1,64}$/.test(id); }
+  // yeni dosya adı: Windows'ta geçersiz karakterler atılır, uzantı eskisi kalır (dosya türü değişmesin). Boşsa ''.
+  static fileNameLike(s, old) {
+    const m = /\.[a-z0-9]{1,8}$/i.exec(String(old || '')), ext = m ? m[0] : '';
+    let b = String(s || '').replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (ext && b.toLowerCase().endsWith(ext.toLowerCase())) b = b.slice(0, -ext.length);
+    b = b.slice(0, 80 - ext.length).replace(/[. ]+$/, '');
+    return b ? b + ext : '';
+  }
   // alan alan yazılır: iki kişi aynı ikonun farklı alanlarını değiştirse ikisi de kalır
   iconPatch(id, fields, opts = {}) {
     if (!this.auth || !this.iconSafeId(id) || !fields || typeof fields !== 'object') return false;
@@ -447,6 +457,19 @@ class CompanySync extends EventEmitter {
           // içe aktarma gibi toplu işlerde kimse adına bildirim üretme
           const old = on ? oldRec(keep[s]) : null;
           this.setPending(`icons/${id}/stepBy/${s}`, on ? (old || (!opts.quiet ? { by: this.auth.name || '', byUid: this.auth.uid, at: Date.now() } : null)) : null);
+        }
+        continue;
+      }
+      // görselin / final dosyanın görünen adı (dosyanın kendisi ve uzantısı değişmez)
+      if (k === 'imgNames' && v && typeof v === 'object') {
+        for (const [n, s] of Object.entries(v)) if (IMG_NAME.test(n)) this.setPending(`icons/${id}/imgNames/${n.replace(/\./g, ',')}`, String(s || '').trim().slice(0, 60) || null);
+        continue;
+      }
+      if (k === 'fileNames' && v && typeof v === 'object') {
+        const files = ((this.mirror.icons || {})[id] || {}).files || {};
+        for (const [fid, s] of Object.entries(v)) {
+          const old = this.iconSafeId(fid) && files[fid], nm = old && typeof old === 'object' ? CompanySync.fileNameLike(s, old.name) : '';
+          if (nm) this.setPending(`icons/${id}/files/${fid}/name`, nm);
         }
         continue;
       }

@@ -230,6 +230,16 @@ body.ic-resizing .ic-dbody { overflow-anchor: none; }   /* boy değişirken sayf
 .ic-latest { font-size: 9.5px; font-weight: 800; letter-spacing: .05em; padding: 1px 5px; margin-right: 6px; border-radius: 5px; background: var(--icons, #8E6FD8); color: #fff; }
 .ic-file .btn { height: 28px; padding: 0 10px; font-size: 12px; }
 .ic-file .ic-fdel { width: 28px; height: 28px; flex-shrink: 0; color: var(--muted); }
+/* yeniden adlandırma: görselin adı ve final dosyanın kalemi */
+.ic-name { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; align-self: flex-start; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: text; }
+.ic-name > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic-name .ic { width: 11px; height: 11px; flex-shrink: 0; opacity: .55; }
+.ic-name:hover, .ic-name:focus-visible { color: var(--text); }
+.ic-name:hover .ic, .ic-name:focus-visible .ic { opacity: 1; }
+.ic-ren { width: 100%; min-width: 0; box-sizing: border-box; border: 1px solid var(--icons, #8E6FD8); border-radius: 6px; background: var(--panel); color: var(--text); font: inherit; font-size: 12px; padding: 2px 6px; outline: 0; }
+.ic-fmid .ic-ren { background: var(--card); padding: 4px 7px; }
+.ic-file .ic-fren { width: 28px; height: 28px; flex-shrink: 0; color: var(--muted); margin-right: -5px; }
+.ic-file .ic-fren:hover, .ic-file .ic-fren:focus-visible { color: var(--text); background: var(--card); }
 .ic-file .ic-fdel:hover, .ic-file .ic-fdel:focus-visible { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
 
 .ic-msgs { display: flex; flex-direction: column; gap: 6px; max-height: 340px; overflow-y: auto; }
