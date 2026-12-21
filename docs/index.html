@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NomadApp · Nomad Realms</title>
+<meta name="description" content="NomadApp: Nomad Realms ekibinin Windows ve Android için not, pano ve ikon takip uygulaması.">
+<link rel="icon" href="https://raw.githubusercontent.com/faruksirin9/Sidenot/main/src/logo.png">
+<style>
+:root { --bg: #13161f; --panel: #1b1f2b; --line: #2a3042; --text: #e9e4d8; --muted: #a8a294; --gold: #f0c078; --orange: #e0682f; }
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 16px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 22px 48px; }
+a { color: var(--gold); }
+a:hover { color: #ffd79a; }
+h1 { font-size: 2.1rem; margin: 0.2em 0; letter-spacing: 0.01em; }
+h2 { font-size: 1.2rem; margin: 2em 0 0.5em; color: var(--gold); }
+code { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; font-size: 0.88em; }
+ul { padding-left: 1.2em; }
+li { margin: 0.35em 0; }
+.hero { text-align: center; padding: 12px 0 8px; }
+.hero img { max-width: 60%; height: auto; }
+.lead { font-size: 1.12rem; color: var(--muted); margin: 0.3em auto 1.2em; max-width: 34em; }
+.actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btn { display: inline-block; padding: 10px 20px; border-radius: 10px; background: var(--gold); color: #1a1408; font-weight: 650; text-decoration: none; }
+.btn:hover { background: #ffd79a; color: #1a1408; }
+.btn.ghost { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+section { border-top: 1px solid var(--line); margin-top: 2em; }
+.en { color: var(--muted); }
+.muted { color: var(--muted); }
+.top a { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 650; }
+footer { border-top: 1px solid var(--line); margin-top: 3em; padding-top: 1em; color: var(--muted); font-size: 0.9rem; }
+.brand{display:block;margin:6px 0 0;color:var(--gold);font-weight:700;letter-spacing:.12em;font-size:1.05rem}
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <img src="https://raw.githubusercontent.com/faruksirin9/Sidenot/main/src/logo.png" alt="Nomad Realms" width="111" height="128"><span class="brand">NOMAD REALMS</span>
+    <h1>NomadApp</h1>
+    <p class="lead">Nomad Realms ekibinin Windows ve Android için not, pano ve ikon takip uygulaması.</p>
+    <p class="actions">
+      <a class="btn" href="https://github.com/faruksirin9/Sidenot/releases/latest">İndir</a>
+      <a class="btn ghost" href="gizlilik.html">Gizlilik politikası</a>
+    </p>
+  </header>
+
+  <section>
+    <h2>Ne yapar?</h2>
+    <ul>
+      <li><b>Notlar ve pano:</b> her sekme bir sütun; kartlar, etiketler, hatırlatıcılar ve görevler.</li>
+      <li><b>Ekip:</b> ekip notları ve ikon listesi ekip kodunu bilen herkesle anlık eşitlenir.</li>
+      <li><b>İkon takibi:</b> her ikonun adımları, görselleri, final dosyaları ve sürümleri tek yerde.</li>
+      <li><b>İkonlarım (kişisel):</b> isteyen kendi Google hesabını bağlar; kişisel ikon listesi ve dosyaları <b>kendi Google Drive'ında</b> saklanır.</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>Google hesabı ve Drive</h2>
+    <p>İkonlarım için "Google ile bağlan" dendiğinde NomadApp yalnızca şu izinleri ister:</p>
+    <ul>
+      <li><b>E-posta adresin:</b> hangi hesabın bağlı olduğunu göstermek için.</li>
+      <li><b>Drive'da yalnız NomadApp'in oluşturduğu dosyalar</b> (<code>drive.file</code>): final dosyalar ve görseller Drive'ında görünen <b>NomadApp › İkonlar</b> klasörüne kaydedilir. NomadApp Drive'ındaki diğer dosyaları göremez.</li>
+      <li><b>Uygulamaya ayrılmış gizli Drive bölümü</b> (<code>drive.appdata</code>): kişisel ikon listesi burada durur, böylece aynı hesapla bağlanan her cihazda aynı liste görünür.</li>
+    </ul>
+    <p>Veriler NomadApp geliştiricisine gönderilmez, satılmaz ve paylaşılmaz. Ayrıntılar: <a href="gizlilik.html">Gizlilik politikası</a>.</p>
+  </section>
+
+  <section class="en" lang="en">
+    <h2>In English</h2>
+    <p>NomadApp is a notes, board and icon-tracking app for Windows and Android, made by Nomad Realms for its team. The optional "My Icons" feature lets each user connect their own Google account and keep their personal icon list and files in their own Google Drive. NomadApp only requests access to the files it creates (<code>drive.file</code>), its own hidden app data folder (<code>drive.appdata</code>) and the user's email address. Data is never sent to the developer, sold or shared. See the <a href="gizlilik.html#en">privacy policy</a>.</p>
+  </section>
+
+  <footer>
+    <p>Nomad Realms · İletişim: <a href="mailto:faruksirin9@gmail.com">faruksirin9@gmail.com</a> · <a href="https://github.com/faruksirin9/Sidenot">Kaynak kodu</a> · <a href="gizlilik.html">Gizlilik politikası</a></p>
+  </footer>
+</main>
+</body>
+</html>
