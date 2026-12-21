@@ -374,3 +374,11 @@ body.app-mode .ic-imgs { --imgh: 240px; }
   body.app-mode .ic-dcols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 12px; flex-shrink: 0; }
   body.app-mode .ic-dcol { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 }
+
+/* Google ile giriş (3.4): hesap bağlı değilken uygulamanın üstünde */
+#loginGate { position: fixed; inset: 0; z-index: 9000; display: grid; place-items: center; background: var(--bg, #13161f); -webkit-app-region: drag; }
+#loginGate .lg-in { -webkit-app-region: no-drag; max-width: 380px; padding: 28px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+#loginGate h2 { margin: 4px 0 0; font-size: 22px; }
+#loginGate p { margin: 0; color: var(--muted, #a8a294); line-height: 1.5; }
+#loginGate small { color: var(--muted, #a8a294); opacity: .8; }
+#loginGate .btn { min-width: 220px; padding: 10px 18px; font-size: 15px; }

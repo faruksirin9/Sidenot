@@ -8,6 +8,10 @@ Windows için not ve pano uygulaması (Electron). 2.0'dan beri normal bir uygula
 
 3.0'dan beri Android uygulaması da var (APK). Telefonda ekip notları, İkonlar, Kişisel › İkonlarım (3.2) ve kişisel notlar (3.3) bulunur; veriler bilgisayardakiyle aynı yerden gelir. Ayrıntılar: [Android (telefon)](#android-telefon).
 
+## Giriş: Google hesabı (3.4)
+
+3.4'ten itibaren NomadApp'e (bilgisayar ve telefon) **Google ile giriş** yapılır. Ekipte görünen adın Google hesabına bağlıdır ve Drive'ında saklanır; bilgisayarda ve telefonda aynı Google hesabıyla girersen ikisi otomatik olarak aynı kişi sayılır, ad yazıp eşleştirmen gerekmez. Ad, Ayarlar'dan değiştirilir ve öbür cihaza da geçer. Ekibe katılmak için ekip kodu yine bir kez yapıştırılır. Ekipteki herkesin (ör. Ferdi) kendi Google hesabıyla giriş yapması gerekir.
+
 ## Kurulum (ekip için)
 
 Kurulum dosyası GitHub'daki son sürümden indirilir:

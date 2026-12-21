@@ -2407,14 +2407,31 @@
     }
     host.replaceChildren(e);
   }
+  // ---- Google ile giriş: NomadApp'te kimlik Google hesabı (bilgisayar ve telefon aynı kişi) ----
+  function updateLoginGate() {
+    let g = document.getElementById('loginGate');
+    const need = !!(window.api && piconState.available && !piconState.connected);
+    if (!need) { if (g) g.remove(); document.body.classList.remove('login-need'); return; }
+    document.body.classList.add('login-need');
+    if (!g) { g = document.createElement('div'); g.id = 'loginGate'; document.body.appendChild(g); }
+    g.innerHTML = `<div class="lg-in"><img src="logo.png" alt="" width="64" height="74"><h2>NomadApp</h2>
+      <p>${piconState.connecting ? 'Tarayıcıda Google izin sayfası açıldı. Hesabını seçip izin verince buraya kendiliğinden döner.'
+        : 'Google hesabınla giriş yap. Bilgisayarda ve telefonda aynı hesapla girince aynı kişi olursun; kişisel notların ve İkonlarım Google Drive’ında eşitlenir.'}</p>
+      <button class="btn primary" type="button">${piconState.connecting ? 'Sayfayı yeniden aç' : 'Google ile giriş yap'}</button>
+      <small>NomadApp Drive’ında yalnızca kendi oluşturduğu dosyaları görebilir.</small></div>`;
+    g.querySelector('button').onclick = () => googleConnect();
+  }
   async function googleConnect() {
     if (!window.api || !api.googleConnect) return;
     piconState = { ...piconState, connecting: true };
+    updateLoginGate();
     if (isPicons()) renderPanel();
     const r = await api.googleConnect().catch(() => null);
     if (r) piconState = { ...piconState, ...r };
+    piconState.connecting = false;
+    updateLoginGate();
     if (r && r.error) toast(r.error, null, null, 6000);
-    else if (r && r.connected) toast('Google hesabın bağlandı: ' + r.email);
+    else if (r && r.connected) toast('Google hesabınla giriş yapıldı: ' + r.email);
     if (isPicons()) renderPanel();
     renderTabsIfChanged();
   }
@@ -2428,6 +2445,7 @@
     item('x', 'Google bağlantısını kes', () => confirmBox('Google bağlantısı kesilsin mi? İkonların Drive’ında kalır; tekrar bağlanınca geri gelir.', async () => {
       const r = await api.googleDisconnect().catch(() => null);
       piconState = { ...piconState, ...(r || {}), ready: false };
+      updateLoginGate();
       if (isPicons()) renderPanel();
       renderTabsIfChanged();
     }, { title: 'Bağlantıyı kes', ok: 'Kes' }), 'danger');
@@ -2454,10 +2472,11 @@
       if (!st) return;
       const was = piconState.ready;
       piconState = { ...piconState, ...st };
+      updateLoginGate();
       if (isPicons() && view === 'notes' && (was !== piconState.ready || !piconState.ready)) renderPanel();
       renderTabsIfChanged();
     });
-    api.googleStatus().then(st => { if (st) { piconState = { ...piconState, ...st }; if (isPicons()) renderPanel(); renderTabsIfChanged(); } }).catch(() => {});
+    api.googleStatus().then(st => { if (st) { piconState = { ...piconState, ...st }; updateLoginGate(); if (isPicons()) renderPanel(); renderTabsIfChanged(); } }).catch(() => {});
     if (api.onPiconImgReady) api.onPiconImgReady(name => piconView.imageReady(name));
   }
   function updateIconDot() {
@@ -2546,7 +2565,7 @@
     notesEl.innerHTML = '';
     const box = document.createElement('div'); box.className = 'gate';
     const head = (h, p) => `<div class="gate-ic">${Icons.svg('users')}</div><h4>${h}</h4>${p ? `<p>${p}</p>` : ''}`;
-    const nameInput = `<input data-f="name" type="text" maxlength="40" placeholder="Adın (notlarda görünür)" spellcheck="false" value="${esc((company.user && company.user.name) || lastName())}">`;
+    const nameInput = `<input data-f="name" type="text" maxlength="40" placeholder="Adın (notlarda görünür)" spellcheck="false" value="${esc((company.user && company.user.name) || piconState.profileName || lastName())}">`;
     const st = company.status;
     const wire = (fn, label) => {
       const go = box.querySelector('[data-go]'), err = box.querySelector('.err');

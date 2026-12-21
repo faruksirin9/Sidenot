@@ -141,8 +141,29 @@ function setupPersonalIcons(d) {
     }
   }
   const keyOf = email => 'p' + crypto.createHash('sha256').update(String(email || '').toLowerCase()).digest('hex').slice(0, 30);
+  // ---- profil: ekipte görünen ad Google hesabına bağlı, Drive'da tutulur (bilgisayar ve telefon aynı adı kullanır) ----
+  let profileName = '', profileSeen = 0;
+  const profileUrl = () => `https://kisisel.nomadapp/teams/${account}/profile.json`;
+  const emailName = () => { const e = String(google.status().email || '').split('@')[0]; return e ? e[0].toLocaleUpperCase('tr') + e.slice(1) : 'Ben'; };
+  async function setProfileName(n) {
+    n = String(n || '').trim().slice(0, 40);
+    if (!n || !backend) return;
+    profileName = n; pushStatus();
+    await backend.fetch(profileUrl(), { method: 'PATCH', body: JSON.stringify({ name: n, at: Date.now() }) }).catch(() => {});
+  }
+  async function syncProfile() {
+    if (!backend || !(backend.status().lastSync > 0)) return;
+    try {
+      const p = await (await backend.fetch(profileUrl())).json();
+      const team = d.teamName ? d.teamName() : '';
+      if (p && typeof p.name === 'string' && p.name.trim()) {
+        if (p.name !== profileName) { profileName = p.name; pushStatus(); }
+        if (team && team !== p.name && d.setTeamName) d.setTeamName(p.name);   // başka cihazda ad değişti
+      } else await setProfileName(team || emailName());
+    } catch {}
+  }
   const status = () => ({
-    ...google.status(),
+    ...google.status(), profileName,
     sync: backend ? backend.status() : null,
     ready: !!(psync && psync.status === 'online')
   });
@@ -159,7 +180,7 @@ function setupPersonalIcons(d) {
       drive, pollMs: Number(process.env.NOMAD_DRIVE_POLL_MS) || 30000, debounceMs: Number(process.env.NOMAD_DRIVE_DEBOUNCE_MS) || 1500,
       store: { load: () => readJSON(localFile, null), save: s => { try { writeJSONAtomic(localFile, s); } catch {} } }
     });
-    backend.on('status', pushStatus);
+    backend.on('status', s => { pushStatus(); if (s && s.lastSync && s.lastSync !== profileSeen) { profileSeen = s.lastSync; syncProfile(); } });
     let auth = readJSON(cacheFile, {}).auth || null, cache = null;
     const saveCache = () => { try { writeJSONAtomic(cacheFile, { auth, cache }); } catch {} };
     psync = new CompanySync({
@@ -187,7 +208,7 @@ function setupPersonalIcons(d) {
   function stop() {
     if (psync) { try { psync.stop(); } catch {} }
     if (backend) backend.stop();
-    psync = null; backend = null; clearTimeout(pushT);
+    psync = null; backend = null; clearTimeout(pushT); profileName = ''; profileSeen = 0;
     toDock('picons:data', [], []);
     pushStatus();
   }
@@ -356,7 +377,7 @@ function setupPersonalIcons(d) {
   ipcMain.on('picons:syncNow', () => { if (backend) backend.sync(); });
 
   if (google.connected()) start();
-  return { google, imagesDir, status, start, stop, notesChanged, get sync() { return psync; }, get backend() { return backend; } };
+  return { google, imagesDir, status, start, stop, notesChanged, setProfileName, get sync() { return psync; }, get backend() { return backend; } };
 }
 
 module.exports = { setupPersonalIcons, googleConfig };

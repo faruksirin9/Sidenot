@@ -1543,6 +1543,7 @@ function start() {
     makeThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
     myName: () => (company.auth && company.auth.name) || '',
     // kişisel notlar ↔ Drive (telefonda Kişisel › Notlarım)
+    teamName: () => (company.auth && company.auth.name) || '', setTeamName: n => { company.setName(n); toDock('company:status', companyPublic()); },
     getNotes: () => data, notesImagesDir: () => imagesDir(), applyNotes: ui => applyRemoteNotes(ui),
     backupNotes: () => {   // backups/notes-drive-oncesi-…json (günlük yedek temizliği bunu silmez)
       try { fs.mkdirSync(backupDir(), { recursive: true }); writeJSONAtomic(path.join(backupDir(), `notes-drive-oncesi-${new Date().toISOString().replace(/[:.]/g, '-')}.json`), data); }
@@ -1689,7 +1690,7 @@ function start() {
     return { ...companyPublic(), created };
   }));
   // kodla kullanımda tekrar katılmak (ekipten çıktıktan sonra) ya da hesaplıdan koda geçmek
-  ipcMain.handle('company:join', safe(async name => { await company.join(name); return companyPublic(); }));
+  ipcMain.handle('company:join', safe(async name => { await company.join(name); picons.setProfileName(name); return companyPublic(); }));
   ipcMain.handle('company:toKeyMode', safe(async name => {
     if (!settings.company || !settings.company.databaseURL) throw uErr('Önce Firebase bilgisini yapıştır.');
     if (!String(name || '').trim()) throw uErr('Adını yaz; notlarda kimin yazdığı böyle görünecek.');
@@ -1709,7 +1710,7 @@ function start() {
   ipcMain.handle('company:sendVerification', safe(async () => company.sendVerification()));
   ipcMain.handle('company:resetPassword', safe(async email => company.resetPassword(email)));
   ipcMain.handle('company:retry', safe(async () => { company.retryNow(); return companyPublic(); }));
-  ipcMain.handle('company:setName', safe(async name => { company.setName(name); return companyPublic(); }));
+  ipcMain.handle('company:setName', safe(async name => { company.setName(name); picons.setProfileName(name); return companyPublic(); }));
   ipcMain.on('company:save', (e, ui) => company.saveUi(ui));
   const lockTeam = safe(async id => company.lock(id));
   ipcMain.handle('company:lock', async (e, id) => {

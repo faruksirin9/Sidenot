@@ -739,16 +739,41 @@
     return 'p' + h.slice(0, 30);
   }
   const piconReady = () => !!(psync && psync.status === 'online');
+  // ---- profil: ekipte görünen ad Google hesabına bağlı, Drive'da (bilgisayarla aynı ad → aynı kişi) ----
+  let pacct = '', profileName = LS.get(K.lastName, ''), profileSeen = 0, profileKnown = false;
+  const emailName = () => { const e = String((gAcct && gAcct.email) || '').split('@')[0]; return e ? e[0].toLocaleUpperCase('tr') + e.slice(1) : 'Ben'; };
+  const profileUrl = () => `https://kisisel.nomadapp/teams/${pacct}/profile.json`;
+  async function setProfileName(n) {
+    n = String(n || '').trim().slice(0, 40);
+    if (!n) return;
+    profileName = n; profileKnown = true; LS.set(K.lastName, n);
+    if (pbackend) await pbackend.fetch(profileUrl(), { method: 'PATCH', body: JSON.stringify({ name: n, at: Date.now() }) }).catch(() => {});
+  }
+  async function syncProfile() {
+    if (!pbackend || !(pbackend.status().lastSync > 0)) return;
+    try {
+      const p = await (await pbackend.fetch(profileUrl())).json();
+      if (p && typeof p.name === 'string' && p.name.trim()) {
+        profileName = p.name; profileKnown = true; LS.set(K.lastName, p.name);
+        if (company && company.auth && company.auth.name !== p.name) { company.setName(p.name); renderDrawer(); }
+      } else await setProfileName((company && company.auth && company.auth.name) || emailName());
+      if (!$('join').hidden && $('join').dataset.step === 'code') updateWhoAmI();
+    } catch {}
+  }
   async function startPersonal() {
     if (!gAcct || psync || !ND) return;
     const account = await keyOf(gAcct.email), tag = account.slice(1, 13);
     if (psync || !gAcct) return;
+    pacct = account;
     const drive = new ND.DriveClient({ getToken: gToken, invalidate: gInvalidate, root: DRIVE_ROOT });
     pbackend = new ND.DriveBackend({
       drive, pollMs: window.__NOMAD_DRIVE_POLL || 30000, debounceMs: window.__NOMAD_DRIVE_DEBOUNCE || 1500,
       store: { load: () => LS.get(K.pdrive + tag, null), save: v => LS.set(K.pdrive + tag, v) }
     });
-    pbackend.on('status', s => { pSyncSt = s; if (view === 'picons') renderChrome(); });
+    pbackend.on('status', s => {
+      pSyncSt = s; if (view === 'picons') renderChrome();
+      if (s && s.lastSync && s.lastSync !== profileSeen) { profileSeen = s.lastSync; syncProfile(); }
+    });
     const cacheK = K.pcache + tag;
     psync = new C.CompanySync({
       fetchImpl: pbackend.fetch, presenceEveryMs: 1e9,
@@ -779,7 +804,7 @@
   function stopPersonal() {
     if (psync) { try { psync.stop(); } catch {} }
     if (pbackend) { try { pbackend.stop(); } catch {} }
-    psync = null; pbackend = null; pSyncSt = null;
+    psync = null; pbackend = null; pSyncSt = null; profileSeen = 0; profileKnown = false;
     pui = { tabs: [], trash: [], templates: [], roster: [] };
     if (ed && board === 'mine') { ed.isNew = false; closeEditor(); }
     piconCbs.forEach(cb => cb([], []));
@@ -787,7 +812,8 @@
   function googleLost() {
     if (!gAcct) return;
     stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
-    toast('Google bağlantısı düştü; İkonlarım için tekrar bağlan.', null, null, 6000);
+    toast('Google oturumu kapandı; tekrar giriş yap.', null, null, 6000);
+    showLogin();
     if (view === 'picons') { ensurePicons(); piconView.render(); }
     if (view === 'notes') renderTeam();
     renderDrawer();
@@ -802,7 +828,8 @@
       if (!email) throw Object.assign(new Error('Google hesabının e-posta adresi alınamadı.'), { userError: true });
       gAcct = { email }; LS.set(K.google, gAcct);
       await startPersonal();
-      toast('Google hesabın bağlandı: ' + email);
+      toast('Google hesabınla giriş yapıldı: ' + email);
+      if (!$('join').hidden) { if (company && company.auth) { $('join').hidden = true; go(['team', 'notes', 'icons', 'picons', 'settings'].includes(view) ? view : 'team'); } else showJoin(); }
     } catch (e) {
       if (!/CANCEL/i.test(gErr(e))) toast(e && e.userError ? e.message : 'Google bağlantısı kurulamadı. İnternetini kontrol edip tekrar dene.', null, null, 6000);
     } finally {
@@ -817,6 +844,7 @@
     stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
     // izni Google'da da geri al (yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor)
     if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
+    showLogin();
     if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
     if (view === 'notes') renderTeam();
     renderDrawer();
@@ -1185,14 +1213,14 @@
     box.innerHTML = `
       <section class="set-sec"><h2>ADIN</h2>
         <div class="ed-pair"><input class="ed-in" id="setName" autocomplete="name" placeholder="Adın"><button class="btn" id="setNameOk" style="flex:0 0 auto">Kaydet</button></div>
-        <p>Kartlarda ve ikonlarda kimin yazdığı bu adla görünür. Bilgisayardaki adınla aynı olsun; böylece ekipte tek kişi görünürsün.</p></section>
+        <p>Kartlarda ve ikonlarda kimin yazdığı bu adla görünür. Ad Google hesabına bağlıdır; burada değiştirince bilgisayarda da değişir.</p></section>
       <section class="set-sec"><h2>EKİP</h2>
         <div class="set-info"><b>${esc(statusText())}</b><small>${cfg ? esc(String(cfg.databaseURL || '').replace(/^https?:\/\//, '')) : ''}</small></div>
         <button class="btn danger" id="leave">Ekipten çık</button>
         <p>Ekip notları ve ikonlar bilgisayardaki NomadApp’le aynı yerden gelir.</p></section>
-      <section class="set-sec"><h2>GOOGLE HESABI (İKONLARIM)</h2>
-        <div class="set-info"><b>${gAcct ? esc(gAcct.email) : 'Bağlı değil'}</b><small>${gAcct ? esc(pSyncText() || 'Bağlanıyor…') : 'Kişisel ikonların kendi Google Drive’ında durur'}</small></div>
-        <button class="btn${gAcct ? ' danger' : ' primary'}" id="gBtn">${gAcct ? 'Google bağlantısını kes' : 'Google ile bağlan'}</button></section>
+      <section class="set-sec"><h2>GOOGLE HESABI</h2>
+        <div class="set-info"><b>${gAcct ? esc(gAcct.email) : 'Bağlı değil'}</b><small>${gAcct ? esc(pSyncText() || 'Bağlanıyor…') : 'NomadApp’e Google hesabınla girilir'}</small></div>
+        <button class="btn${gAcct ? ' danger' : ' primary'}" id="gBtn">${gAcct ? 'Çıkış yap' : 'Google ile giriş yap'}</button></section>
       <section class="set-sec"><h2>BİLDİRİMLER</h2>
         ${tg('team', 'Ekip bildirimleri', '@bahsetmeler ve sana gönderilen notlar')}
         ${tg('icons', 'İkon bildirimleri', 'Adımlar, revize, yazışma ve yeni dosyalar')}
@@ -1202,10 +1230,10 @@
         <div class="set-info"><b>NomadApp ${esc(NOMAD.version)}</b><small>Android</small></div>
         <button class="btn" id="updChk">Güncellemeleri denetle</button></section>`;
     const nm = $('setName'); nm.value = myName();
-    $('setNameOk').onclick = () => { const v = nm.value.trim(); if (!v) { toast('Adını yaz'); return; } company.setName(v); LS.set(K.lastName, v); toast('Adın kaydedildi'); renderDrawer(); };
+    $('setNameOk').onclick = () => { const v = nm.value.trim(); if (!v) { toast('Adını yaz'); return; } company.setName(v); setProfileName(v); toast('Adın kaydedildi; bilgisayarda da değişir'); renderDrawer(); };
     $('leave').onclick = () => confirmBox('Bu telefon ekipten çıkar; yeniden bağlanmak için ekip kodu gerekir. Ekipteki notlar ve ikonlar silinmez.', leaveTeam, { title: 'Ekipten çık', ok: 'Çık' });
     $('updChk').onclick = () => checkUpdate(true);
-    $('gBtn').onclick = () => gAcct ? confirmBox('Google bağlantısı kesilsin mi? İkonların Drive’ında kalır; tekrar bağlanınca geri gelir.', () => { googleDisconnect(); renderSettings(); }, { title: 'Bağlantıyı kes', ok: 'Kes' }) : googleConnect().then(() => { if (view === 'settings') renderSettings(); });
+    $('gBtn').onclick = () => gAcct ? confirmBox('Google hesabından çıkılsın mı? Notların ve ikonların Drive’ında kalır; tekrar giriş yapınca geri gelir.', () => { googleDisconnect(); }, { title: 'Çıkış yap', ok: 'Çıkış yap' }) : googleConnect().then(() => { if (view === 'settings') renderSettings(); });
     box.querySelectorAll('[data-pref]').forEach(b => b.onclick = () => {
       const k = b.dataset.pref, v = !prefs()[k]; setPref(k, v); b.setAttribute('aria-checked', String(v));
       if (k === 'light') applyTheme();
@@ -1220,68 +1248,50 @@
     showJoin();
   }
 
-  // ---------- ekibe katılma ----------
-  function showJoin() {
+  // ---------- giriş: önce Google hesabı, sonra (bir kez) ekip kodu ----------
+  function showLogin() {
     const j = $('join');
+    j.dataset.step = 'google';
     j.innerHTML = `<div class="join-in">
       <img class="join-logo" src="logo.png" alt="">
       <h1>NomadApp</h1>
+      <p>Google hesabınla giriş yap. Bilgisayarda da aynı hesapla girdiysen aynı kişi olursun; kişisel notların ve İkonlarım da gelir.</p>
+      <div class="join-err" id="jErr"></div>
+      <button class="btn primary" id="jGoogle" type="button">${gBusy ? 'Google penceresi açık…' : 'Google ile giriş yap'}</button>
+      <small class="join-hint">NomadApp Drive’ında yalnızca kendi oluşturduğu dosyaları görebilir.</small></div>`;
+    if (!GPlug) $('jErr').textContent = 'Bu telefonda Google girişi kullanılamıyor.';
+    $('jGoogle').onclick = () => googleConnect();
+    j.hidden = false;
+  }
+  function showJoin() {
+    if (!gAcct) { showLogin(); return; }
+    const j = $('join');
+    const keep = j.dataset.step === 'code' && $('jCode') ? $('jCode').value : '';
+    j.dataset.step = 'code';
+    const nm = profileKnown ? profileName : '';
+    j.innerHTML = `<div class="join-in">
+      <img class="join-logo" src="logo.png" alt="">
+      <h1>Ekibe katıl</h1>
       <p>Ekip notları ve ikonlar, bilgisayardaki NomadApp’le aynı yerden.</p>
       <ol><li>Bilgisayarda NomadApp’i aç: <b>Ayarlar › Ekip › Yalnızca kodu kopyala</b>.</li>
         <li>Kodu telefona gönder (ör. kendine WhatsApp’tan) ve aşağıya yapıştır.</li></ol>
       <textarea id="jCode" placeholder="SN2: ile başlayan ekip kodu" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea>
-      <div class="join-who" id="jWho" hidden><small>Ekipte olanlar. Bilgisayarda kullandığın adı seç; ekip seni tek kişi olarak görür:</small><div class="chips"></div></div>
-      <input id="jName" placeholder="Adın (kartlarda böyle görünür)" autocomplete="name" enterkeyhint="go">
-      <small class="join-hint">Bilgisayardaki adınla aynı olsun; böylece bilgisayar ve telefon ekipte tek kişi görünür.</small>
+      <small class="join-hint" id="jWhoAmI">${nm ? `Ekipte <b>${esc(nm)}</b> olarak görüneceksin (${esc(gAcct.email)}).` : 'Adın Google hesabından alınıyor…'}</small>
       <div class="join-err" id="jErr"></div>
       <button class="btn primary" id="jGo" type="button">Bağlan</button></div>`;
-    $('jName').value = LS.get(K.lastName, '');
+    $('jCode').value = keep;
     const err = m => { $('jErr').textContent = m || ''; };
-    // kod yapıştırılınca ekipteki adları göster: aynı adı seçmek kolay olsun (aynı ad = aynı kişi)
-    let whoFor = '';
-    const markChips = () => { const v = nameKey($('jName').value); $('jWho').querySelectorAll('.chip').forEach(c => c.classList.toggle('on', nameKey(c.textContent) === v)); };
-    const loadWho = async () => {
-      const c = C.parseConnection($('jCode').value.trim());
-      const key = c && c.team ? c.databaseURL + '|' + c.team : '';
-      if (key === whoFor) return;
-      whoFor = key; $('jWho').hidden = true;
-      if (!key) return;
-      try {
-        const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 8000);
-        const r = await fetch(`${c.databaseURL.replace(/\/+$/, '')}/teams/${encodeURIComponent(c.team)}/roster.json`, { signal: ctl.signal });
-        clearTimeout(t);
-        const data = r.ok ? await r.json() : null;
-        if (whoFor !== key || !data || typeof data !== 'object') return;
-        const seen = new Map();
-        for (const m of Object.values(data)) {
-          const nm = m && typeof m.name === 'string' ? m.name.trim().slice(0, 40) : '';
-          if (!nm) continue;
-          const k = nameKey(nm), at = Number(m.seen) || 0;
-          if (!seen.has(k) || seen.get(k).at < at) seen.set(k, { nm, at });
-        }
-        const names = [...seen.values()].sort((a, b) => b.at - a.at).slice(0, 12).map(x => x.nm);
-        const box = $('jWho').querySelector('.chips'); box.replaceChildren();
-        for (const nm of names) {
-          const b = el('button', 'chip'); b.type = 'button'; b.textContent = nm;
-          b.onclick = () => { $('jName').value = nm; markChips(); err(''); };
-          box.appendChild(b);
-        }
-        $('jWho').hidden = !names.length; markChips();
-      } catch {}
-    };
-    $('jCode').addEventListener('input', () => { clearTimeout(loadWho.t); loadWho.t = setTimeout(loadWho, 250); });
-    $('jName').addEventListener('input', markChips);
     $('jGo').onclick = async () => {
-      const code = $('jCode').value.trim(), name = $('jName').value.trim();
+      const code = $('jCode').value.trim(), name = (profileKnown && profileName) || myName() || emailName();
       const c = C.parseConnection(code);
       if (!c || !c.team) { err('Bu bir ekip kodu değil. Bilgisayardaki NomadApp’te Ayarlar › Ekip › “Yalnızca kodu kopyala” ile aldığın, SN2: ile başlayan kodu yapıştır.'); return; }
-      if (!name) { err('Adını yaz; kartlarda kimin yazdığı böyle görünür.'); return; }
       err(''); const b = $('jGo'); b.disabled = true; b.textContent = 'Bağlanıyor…';
       try {
         const cfg = { databaseURL: c.databaseURL, team: c.team };
         company.configure(cfg);
         await company.join(name);
-        LS.set(K.cfg, cfg); LS.set(K.lastName, name);
+        LS.set(K.cfg, cfg);
+        if (!profileKnown) setProfileName(name);
         j.hidden = true;
         go('team');
         askNotify();
@@ -1291,6 +1301,11 @@
       }
     };
     j.hidden = false;
+  }
+
+  function updateWhoAmI() {
+    const w = $('jWhoAmI'), nm = profileKnown ? profileName : '';
+    if (w && gAcct) w.innerHTML = nm ? `Ekipte <b>${esc(nm)}</b> olarak görüneceksin (${esc(gAcct.email)}).` : 'Adın Google hesabından alınıyor…';
   }
 
   // ---------- geri tuşu, uygulamaya dönüş ----------
@@ -1346,9 +1361,10 @@
     ensureIcons();
     const cfg = LS.get(K.cfg, null);
     if (cfg && cfg.team) company.configure(cfg);
-    if (!company.auth) { showJoin(); }
-    else { ui = company.uiState(); go(['team', 'notes', 'icons', 'picons', 'settings'].includes(view) ? view : 'team'); }
+    if (company.auth) { ui = company.uiState(); go(['team', 'notes', 'icons', 'picons', 'settings'].includes(view) ? view : 'team'); }
     if (gAcct) startPersonal();
+    if (!gAcct) showLogin();                    // giriş Google hesabıyla
+    else if (!company.auth) showJoin();         // ekip kodu bir kez
     setTimeout(() => checkUpdate(false), 4000);
     window.__nomad = { company: () => company, psync: () => psync, piconApi, backend: () => pbackend, go, state: () => ({ view, teamSel, ed: ed && ed.id, status: st.status, google: gAcct, pready: piconReady() }) };   // test için
   }
