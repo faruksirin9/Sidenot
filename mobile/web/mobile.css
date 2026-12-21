@@ -52,6 +52,11 @@ input, textarea, select { font: inherit; color: inherit; }
 }
 #updBar span { flex: 1; }
 #updBar .btn { min-height: 34px; }
+/* giriş / ekip kodu ekranı açıkken de güncelleme görünsün (yoksa çıkış yapmış telefon hiç güncellenemiyor) */
+body:has(#join:not([hidden])) #updBar:not([hidden]) {
+  position: fixed; left: 12px; right: 12px; bottom: calc(var(--sab) + 14px); z-index: 65; border-radius: 14px;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--panel);
+}
 #main { flex: 1; min-height: 0; position: relative; }
 .view { position: absolute; inset: 0; display: none; }
 .view.on { display: flex; flex-direction: column; }
@@ -186,6 +191,8 @@ body.drawer-open #scrim { opacity: 1; pointer-events: auto; }
 .join-in input { min-height: 48px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--card-line); background: var(--card); font-size: 16px; }
 .join-in .btn { min-height: 50px; font-size: 16px; }
 .join-err { color: var(--danger); font-size: 14px; }
+.join-ver { color: var(--muted); font-size: 12.5px; }
+.join-ver button { background: none; border: 0; padding: 8px 0; font: inherit; color: var(--accent-text); text-decoration: underline; }
 .join-hint { color: var(--muted); font-size: 13px; line-height: 1.4; margin-top: -6px; }
 .join-who { display: flex; flex-direction: column; gap: 8px; }
 .join-who small { color: var(--muted); font-size: 13.5px; line-height: 1.4; }

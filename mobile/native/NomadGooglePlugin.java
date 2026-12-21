@@ -18,10 +18,11 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import com.google.android.gms.auth.GoogleAuthUtil;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
+import com.google.android.gms.auth.api.identity.ClearTokenRequest;
 import com.google.android.gms.auth.api.identity.Identity;
+import com.google.android.gms.auth.api.identity.RevokeAccessRequest;
 import com.google.android.gms.common.api.ApiException;
 import com.google.android.gms.common.api.Scope;
 import java.util.Arrays;
@@ -72,16 +73,28 @@ public class NomadGooglePlugin extends Plugin {
         call.resolve(o);
     }
 
-    // Google hizmetlerinin önbelleğindeki eski anahtarı sil (çıkıştan ya da süresi dolmuş anahtardan sonra yenisi alınsın)
+    // Google hizmetlerinin önbelleğindeki eski anahtarı sil (süresi dolmuş ya da geri alınmış anahtar geri verilmesin)
     @PluginMethod
-    @SuppressWarnings("deprecation")
     public void clearToken(final PluginCall call) {
         final String token = call.getString("token");
         if (token == null || token.isEmpty()) { call.resolve(); return; }
-        new Thread(() -> {
-            try { GoogleAuthUtil.clearToken(getContext(), token); } catch (Exception ignored) {}
-            call.resolve();
-        }).start();
+        Identity.getAuthorizationClient(getActivity())
+            .clearToken(ClearTokenRequest.builder().setToken(token).build())
+            .addOnCompleteListener(t -> call.resolve());
+    }
+
+    // Hesabın verdiği izni tamamen geri al: Google hizmetleri hem izni hem önbellekteki anahtarları unutur
+    @PluginMethod
+    public void revoke(final PluginCall call) {
+        final String account = call.getString("account");
+        if (account == null || account.isEmpty()) { call.reject("Hesap belirtilmedi", "FAILED"); return; }
+        RevokeAccessRequest req = RevokeAccessRequest.builder()
+            .setAccount(new Account(account, "com.google"))
+            .setScopes(SCOPES)
+            .build();
+        Identity.getAuthorizationClient(getActivity()).revokeAccess(req)
+            .addOnSuccessListener(v -> call.resolve())
+            .addOnFailureListener(e -> call.reject(e.getMessage() != null ? e.getMessage() : "Google hatası", "FAILED", e));
     }
 
     @PluginMethod

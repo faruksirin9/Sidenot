@@ -80,7 +80,7 @@ public class MainActivity extends BridgeActivity {
 `);
 g = fs.readFileSync(gradleP, 'utf8');
 if (!/\ndependencies\s*\{/.test(g)) fail('build.gradle: dependencies bulunamadı');
-if (!g.includes('play-services-auth')) g = g.replace(/\ndependencies\s*\{/, '\ndependencies {\n    implementation "com.google.android.gms:play-services-auth:21.3.0"');
+if (!g.includes('play-services-auth')) g = g.replace(/\ndependencies\s*\{/, '\ndependencies {\n    implementation "com.google.android.gms:play-services-auth:21.5.1"');
 fs.writeFileSync(gradleP, g);
 
 console.log(`Android projesi hazır: NomadApp ${version} (versionCode ${versionCode})` + (process.env.ANDROID_KEYSTORE_PATH ? ', imzalı' : ', İMZASIZ'));

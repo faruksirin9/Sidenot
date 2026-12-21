@@ -745,6 +745,19 @@
     catch (e) { if (/NEEDS_CONSENT/.test(gErr(e))) googleLost(); throw e; }
   }
   const gInvalidate = () => { if (gTok) gClearToken(gTok); gTok = null; };
+  // hesabın iznini geri al: önce Android'in kendi yolu (önbelleği de temizler); olmazsa anahtarı silip web adresinden
+  function gForget(email, tok) {
+    const p = (async () => {
+      if (GPlug && typeof GPlug.revoke === 'function' && email) {
+        try { await GPlug.revoke({ account: email }); return; } catch {}
+      }
+      await gClearToken(tok);
+      // yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor
+      if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
+    })();
+    gClearing = Promise.all([gClearing, p]).then(() => {}, () => {});   // yeni giriş bu bitince anahtar ister
+    return gClearing;
+  }
   async function keyOf(email) {
     const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email || '').toLowerCase()))));
     return 'p' + h.slice(0, 30);
@@ -842,8 +855,13 @@
         await gClearToken(tok); gTok = null;
         tok = await gAuthorize(true, chosen); u = await who(tok);
       }
+      if (!u.email && (u.st === 401 || u.st === 403) && chosen && typeof GPlug.revoke === 'function') {   // hâlâ reddediliyor: izni sıfırla, yeniden sor
+        try { await GPlug.revoke({ account: chosen }); } catch {}
+        gTok = null;
+        tok = await gAuthorize(true, chosen); u = await who(tok);
+      }
       const email = u.email;
-      if (!email) throw Object.assign(new Error('Google hesabının e-posta adresi alınamadı.'), { userError: true });
+      if (!email) throw Object.assign(new Error(`Google hesabının e-posta adresi alınamadı (kod ${u.st}, sürüm ${NOMAD.version}).`), { userError: true });
       gAcct = { email }; LS.set(K.google, gAcct);
       await startPersonal();
       toast('Google hesabınla giriş yapıldı: ' + email);
@@ -858,11 +876,9 @@
     }
   }
   async function googleDisconnect() {
-    const tok = gTok;
+    const tok = gTok, email = (gAcct && gAcct.email) || '';
     stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
-    gClearToken(tok);   // telefonun Google önbelleğindeki anahtar da gitsin (yoksa sonraki girişte geri verilir)
-    // izni Google'da da geri al (yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor)
-    if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
+    gForget(email, tok);   // izin ve telefonun önbelleğindeki anahtar gitsin (yoksa sonraki girişte eski anahtar geri verilir)
     showLogin();
     if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
     if (view === 'notes') renderTeam();
@@ -1278,9 +1294,11 @@
       <p>Google hesabınla giriş yap. Bilgisayarda da aynı hesapla girdiysen aynı kişi olursun; kişisel notların ve İkonlarım da gelir.</p>
       <div class="join-err" id="jErr"></div>
       <button class="btn primary" id="jGoogle" type="button">${gBusy ? 'Google penceresi açık…' : 'Google ile giriş yap'}</button>
-      <small class="join-hint">NomadApp Drive’ında yalnızca kendi oluşturduğu dosyaları görebilir.</small></div>`;
+      <small class="join-hint">NomadApp Drive’ında yalnızca kendi oluşturduğu dosyaları görebilir.</small>
+      <small class="join-ver">Sürüm ${esc(NOMAD.version)} · <button type="button" id="jUpd">Güncellemeyi denetle</button></small></div>`;
     if (!GPlug) $('jErr').textContent = 'Bu telefonda Google girişi kullanılamıyor.';
     $('jGoogle').onclick = () => googleConnect();
+    $('jUpd').onclick = () => checkUpdate(true);
     j.hidden = false;
   }
   function showJoin() {
