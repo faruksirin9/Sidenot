@@ -136,6 +136,22 @@
   let special = null;   // sol sütundaki özel sayfa: 'urgent' (Acil) ya da 'trash' (Çöp kutusu)   // panelde notlar mı, ayarlar mı (ve hangi bölüm)
   let inside = false, onRail = false, lastInside = 0, ignoring = null, menuTabId = null;
   let editing = null;   // { note, tab, el, ed, bar, lockId } — o an metni düzenlenen not
+  // Fare tuşu basılıyken sol menüyü / kartları yeniden çizme: basılan düğme silinip yenisi gelirse tarayıcı
+  // tıklamayı saymaz ve ilk tık boşa gider. Çizim tuş bırakılıp tıklama işlendikten hemen sonra yapılır.
+  let ptrHeld = false; const heldJobs = new Map();
+  function whenFree(key, fn) { if (ptrHeld) heldJobs.set(key, fn); else fn(); }
+  function runHeld() {
+    if (ptrHeld) return;
+    const jobs = [...heldJobs.values()]; heldJobs.clear();
+    for (const fn of jobs) { try { fn(); } catch (e) { console.error(e); } }
+    if (typeof bFlush === 'function') bFlush();
+  }
+  const releasePtr = () => { if (!ptrHeld) return; ptrHeld = false; setTimeout(runHeld, 0); };
+  document.addEventListener('pointerdown', e => { if (e.button === 0) ptrHeld = true; }, true);
+  document.addEventListener('pointerup', releasePtr, true);
+  document.addEventListener('pointercancel', releasePtr, true);
+  window.addEventListener('blur', releasePtr);
+  document.addEventListener('pointermove', e => { if (ptrHeld && !(e.buttons & 1)) releasePtr(); }, true);
   let missedRedraw = false;   // düzenlerken gelen değişiklikler: bitince çizilir
   let busy = false;     // dosya seçme penceresi açıkken panel kapanmasın
 
@@ -635,11 +651,11 @@
     if (empty) tab.notes = tab.notes.filter(n => n !== note);
     if (!e.denied && !waiting) saveSpaceNow(e.sp);              // son yazılanlar bekletilmeden gitsin (gelen eski veri üstüne yazmasın)
     if (e.lockId) setTimeout(() => api.companyUnlock(e.lockId), 300);   // kayıt gittikten sonra kilidi bırak
-    if (empty) { renderPanel(); renderTabs(); return; }
-    renderTabs();
+    if (empty) { whenFree('panel', () => { renderPanel(); renderTabs(); }); return; }
+    whenFree('tabs', renderTabs);
     const m = el.querySelector('.note-meta'); if (m) fillMeta(m, note);
     if (BOARD || APP) { missedRedraw = false; boardRefreshSoon(); return; }   // kart sütun değiştirmiş olabilir
-    if (missedRedraw) { missedRedraw = false; setTimeout(() => { if (!editing && panelOpen) refreshNotes(); }, 0); }
+    if (missedRedraw) { missedRedraw = false; setTimeout(() => whenFree('notes', () => { if (!editing && panelOpen) refreshNotes(); }), 0); }
   }
   function noteChanged(note, tab, el, txt, kind) {
     touch(el);
@@ -2865,9 +2881,11 @@
   if (api.onCompanyData) api.onCompanyData(d => {
     if (!d || !Array.isArray(d.tabs)) return;
     mergeState(d, spaces.company);
-    if (!isCompany()) return;
-    renderTabsIfChanged();
-    if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
+    whenFree('cdata', () => {
+      if (!isCompany()) return;
+      renderTabsIfChanged();
+      if (panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
+    });
   });
   if (api.onCompanyStatus) api.onCompanyStatus(st => {
     const wasReady = companyReady();
@@ -2890,7 +2908,7 @@
     if (sig === locksSig) return;
     locksSig = sig;
     companyLocks = l || {};
-    if (isCompany() && panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true;
+    whenFree('locks', () => { if (isCompany() && panelOpen && !editing) refreshNotes(); else if (editing) missedRedraw = true; });
   });
   if (api.onCompanyPresence) api.onCompanyPresence(list => { presence = Array.isArray(list) ? list : []; renderOnline(); if (APP) { renderTabsIfChanged(); renderAppPeople(); } });
   api.onSettings(s => {
@@ -2906,7 +2924,7 @@
   api.onLayout(l => { layout = l; refreshLayout(); });
   if (api.onToast) api.onToast(msg => toast(msg, null, null, 6000));
   if (api.onReveal) api.onReveal(r => { if (r && r.settings) { openSettings(r.settings); return; } if (r && r.id) revealNote(r.space, r.id); });
-  if (api.onReminders) api.onReminders(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); });
+  if (api.onReminders) api.onReminders(m => { teamRem = m || {}; whenFree('rem', () => { if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }); });
   if (api.getReminders) Promise.resolve(api.getReminders()).then(m => { teamRem = m || {}; if (isCompany() && panelOpen && view === 'notes' && !editing) refreshNotes(); }).catch(() => {});
   if (api.onUpdateReady) api.onUpdateReady(v => { toast(`NomadApp ${v || ''} hazır`, 'Yeniden başlat', () => api.installUpdate(), 20000); });
   addEventListener('resize', position);
@@ -2937,9 +2955,9 @@
 
   function boardRefreshSoon() {
     clearTimeout(bRefreshT);
-    bRefreshT = setTimeout(() => { if (editing || bDrag || bPressing) { bQueued = true; return; } refreshNotes(); }, 0);
+    bRefreshT = setTimeout(() => { if (editing || bDrag || bPressing || ptrHeld) { bQueued = true; return; } refreshNotes(); }, 0);
   }
-  function bFlush() { if (bQueued && !editing && !bDrag && !bPressing) { bQueued = false; refreshNotes(); } }
+  function bFlush() { if (bQueued && !editing && !bDrag && !bPressing && !ptrHeld) { bQueued = false; refreshNotes(); } }
   function bRankNew(list, key) {
     const fresh = list.filter(n => { const r = bSeen.get(n.id); return !r || r.col !== key; });
     if (!fresh.length) return;
