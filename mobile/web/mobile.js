@@ -745,19 +745,6 @@
     catch (e) { if (/NEEDS_CONSENT/.test(gErr(e))) googleLost(); throw e; }
   }
   const gInvalidate = () => { if (gTok) gClearToken(gTok); gTok = null; };
-  // hesabın iznini geri al: önce Android'in kendi yolu (önbelleği de temizler); olmazsa anahtarı silip web adresinden
-  function gForget(email, tok) {
-    const p = (async () => {
-      if (GPlug && typeof GPlug.revoke === 'function' && email) {
-        try { await GPlug.revoke({ account: email }); return; } catch {}
-      }
-      await gClearToken(tok);
-      // yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor
-      if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
-    })();
-    gClearing = Promise.all([gClearing, p]).then(() => {}, () => {});   // yeni giriş bu bitince anahtar ister
-    return gClearing;
-  }
   async function keyOf(email) {
     const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email || '').toLowerCase()))));
     return 'p' + h.slice(0, 30);
@@ -876,9 +863,9 @@
     }
   }
   async function googleDisconnect() {
-    const tok = gTok, email = (gAcct && gAcct.email) || '';
+    const tok = gTok;
     stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
-    gForget(email, tok);   // izin ve telefonun önbelleğindeki anahtar gitsin (yoksa sonraki girişte eski anahtar geri verilir)
+    gClearToken(tok);   // telefonun önbelleğindeki anahtar gitsin. İzin Google'da geri alınmaz: o, aynı hesaptaki bilgisayarı da çıkarır
     showLogin();
     if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
     if (view === 'notes') renderTeam();

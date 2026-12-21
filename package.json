@@ -1,7 +1,7 @@
 {
   "name": "sidenote",
   "productName": "NomadApp",
-  "version": "3.4.7",
+  "version": "3.4.8",
   "description": "NomadApp — ekip notları ve ikon takibi (Windows ve Android)",
   "main": "src/main.js",
   "author": "NomadApp",

@@ -52,7 +52,7 @@ function setupPersonalIcons(d) {
   let backend = null, psync = null, account = '';
   // ---- kişisel notlar ↔ Drive ----
   const notesOn = !!(d.getNotes && d.applyNotes);
-  let notesVer = undefined, pushT = null, notesMeta = null, imgBusy = false;
+  let notesVer = undefined, pushT = null, notesMeta = null, imgBusy = false, checked = false;   // checked: bu açılışta notlar Drive'la karşılaştırıldı
   const metaFile = () => path.join(userDir, `personal-notes-sync-${account.slice(1, 13)}.json`);
   const saveMeta = () => { try { writeJSONAtomic(metaFile(), notesMeta); } catch {} };
   const noteImgs = dt => [...new Set((dt.tabs || []).flatMap(t => (t.notes || []).flatMap(n => n.images || [])).concat((dt.trash || []).flatMap(e => e.images || [])))];
@@ -74,6 +74,9 @@ function setupPersonalIcons(d) {
         if ((Number(n.t) || 0) >= (Number(w[0].notes[w[1]].t) || 0)) w[0].notes[w[1]] = { ...n };
       }
     }
+    // bir tarafta çöpe atılmış not öbür tarafın eski kopyasından geri gelmesin
+    const delAt = new Map(); for (const e of remote.trash.concat(local.trash || [])) if (e && e.id) delAt.set(e.id, Math.max(Number(e.at) || 0, delAt.get(e.id) || 0));
+    for (const t of tabs) t.notes = t.notes.filter(n => !(delAt.get(n.id) >= (Number(n.t) || 0)));
     const trashIds = new Set(remote.trash.map(e => e.id));
     const trash = remote.trash.concat((local.trash || []).filter(e => e && !trashIds.has(e.id)));
     const tplIds = new Set(remote.templates.map(e => e.id));
@@ -81,29 +84,34 @@ function setupPersonalIcons(d) {
     return { tabs, trash, templates };
   }
   function notesSynced() { return !!(backend && backend.status().lastSync > 0 && psync && psync.status === 'online'); }
+  // bu bilgisayardaki notların son eşitlenen hâli: açılışta farklıysa arada eşitlenmemiş değişiklik var demektir
+  const notesSig = () => crypto.createHash('sha1').update(JSON.stringify(toUi(d.getNotes()))).digest('hex');
+  function markSynced() { const s = notesSig(); if (notesMeta.sig !== s) { notesMeta.sig = s; saveMeta(); } }
   function onRemoteNotes(ui) {
-    if (!notesOn || !psync) return;
-    if (!notesMeta.merged) {
+    if (!notesOn || !psync || psync.status !== 'online') return;   // bağlanmadan gelen boş liste notları silmesin
+    if (!notesMeta.merged || (!checked && notesMeta.sig !== notesSig())) {
       if (!notesSynced()) return;   // Drive'daki hali henüz okunmadı: birleştirmeyi bekle
       if (d.backupNotes) d.backupNotes();   // Drive'la ilk birleştirmeden önce notların tam bir kopyası
       const merged = unionBoards(d.getNotes(), ui);
       notesVer = ui.ver;
       d.applyNotes(merged);
       psync.saveUi({ ...toUi(d.getNotes()), ver: ui.ver });
-      notesMeta.merged = true; saveMeta();
+      notesMeta.merged = true; checked = true; notesMeta.sig = notesSig(); saveMeta();
       pushImages();
       return;
     }
+    checked = true;
     notesVer = ui.ver;
-    d.applyNotes(ui);
+    d.applyNotes(ui); markSynced();
     fetchNoteImages(noteImgs(ui));
   }
   function notesChanged() {
-    if (!notesOn || !psync || !notesMeta || !notesMeta.merged) return;
+    if (!notesOn || !psync || !notesMeta || !notesMeta.merged || !checked) return;
     clearTimeout(pushT);
     pushT = setTimeout(() => {
       if (!psync || !notesMeta.merged) return;
       psync.saveUi({ ...toUi(d.getNotes()), ver: notesVer });
+      markSynced();
       pushImages();
     }, 300);
   }
@@ -197,8 +205,9 @@ function setupPersonalIcons(d) {
     });
     psync.on('status', () => { pushStatus(); if (psync && psync.status === 'online') { pushImages(); if (notesMeta && !notesMeta.merged) onRemoteNotes(psync.uiState()); } });
     notesMeta = readJSON(metaFile(), {}) || {};
-    notesVer = undefined;
-    if (notesOn) psync.on('data', ui => onRemoteNotes(ui));
+    notesVer = undefined; checked = false;
+    // notlardaki bir hata İkonlarım'ın açılmasını engellemesin
+    if (notesOn) psync.on('data', ui => { try { onRemoteNotes(ui); } catch (e) { console.error(e); if (d.log) d.log('kişisel notlar eşitlenemedi: ' + (e.stack || e)); } });
     backend.on('status', s => { if (s && s.lastSync && notesMeta && !notesMeta.merged && psync && psync.status === 'online') onRemoteNotes(psync.uiState()); });
     psync.configure({ databaseURL: 'https://kisisel.nomadapp', team: account });
     backend.start();
@@ -378,9 +387,10 @@ function setupPersonalIcons(d) {
   });
   ipcMain.on('picons:syncNow', () => { if (backend) backend.sync(); });
 
-  // Kayıtlı Google izni Windows'un şifrelemesiyle saklı; şifre çözme uygulama hazır olunca çalışır (önceden okununca giriş kaybolmuş sanılıyordu)
+  // Kayıtlı Google izni Windows'un şifrelemesiyle saklı; şifre çözme uygulama hazır olunca çalışır (önceden okununca giriş kaybolmuş sanılıyordu).
+  // Notlar da okunmuş olmalı: önce başlarsa eşitleme yarıda kalıp İkonlarım "Yükleniyor…"da takılıyordu
   const ready = d.whenReady ? d.whenReady() : Promise.resolve();
-  ready.then(() => { google.reload(); if (google.connected()) start(); pushStatus(); }).catch(() => {});
+  ready.then(() => { google.reload(); if (google.connected()) start(); pushStatus(); }).catch(e => { console.error(e); if (d.log) d.log('Google Drive bölümü açılamadı: ' + ((e && e.stack) || e)); });
   return { google, imagesDir, status, start, stop, notesChanged, setProfileName, get sync() { return psync; }, get backend() { return backend; } };
 }
 

@@ -1587,8 +1587,9 @@ function start() {
     broadcast(null);
   }
   // İkonlarım: kişisel ikon takibi, veriler kullanıcının Google Drive'ında (src/picons.js)
+  let dataLoaded; const dataReady = new Promise(r => { dataLoaded = r; });   // ayarlar ve notlar okununca (açılışta)
   const picons = setupPersonalIcons({
-    ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic, whenReady: () => app.whenReady(),
+    ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic, whenReady: () => dataReady, log: startLog,
     makeThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
     myName: () => (company.auth && company.auth.name) || '',
     // kişisel notlar ↔ Drive (telefonda Kişisel › Notlarım)
@@ -2307,6 +2308,7 @@ function start() {
     // ilk açılışta paneli bir kez göster: ince rayı fark etmek kolay olmayabilir
     if (firstRun && !isApp()) dock.webContents.once('did-finish-load', () => setTimeout(() => { if (dock && !dock.isDestroyed()) dock.webContents.send('dock:toggle'); }, 1200));
     if (settings.company && settings.company.databaseURL) company.configure(settings.company);
+    dataLoaded();   // Google bölümü (İkonlarım, notların Drive'a eşitlenmesi) ancak şimdi başlar
     initUpdater();
     if (isClaudeOn()) {
       startControlServer();
