@@ -38,6 +38,7 @@ function setupPersonalIcons(d) {
     store: {
       load() {
         const w = readJSON(authFile, null); if (!w) return null;
+        if (w.enc && !safeStorage.isEncryptionAvailable()) return null;   // henüz hazır değil: dosyaya dokunma, sonra tekrar okunur
         try { return JSON.parse(w.enc ? safeStorage.decryptString(Buffer.from(w.data, 'base64')) : Buffer.from(w.data, 'base64').toString('utf8')); } catch { return null; }
       },
       save(a) {
@@ -376,7 +377,9 @@ function setupPersonalIcons(d) {
   });
   ipcMain.on('picons:syncNow', () => { if (backend) backend.sync(); });
 
-  if (google.connected()) start();
+  // Kayıtlı Google izni Windows'un şifrelemesiyle saklı; şifre çözme uygulama hazır olunca çalışır (önceden okununca giriş kaybolmuş sanılıyordu)
+  const ready = d.whenReady ? d.whenReady() : Promise.resolve();
+  ready.then(() => { google.reload(); if (google.connected()) start(); pushStatus(); }).catch(() => {});
   return { google, imagesDir, status, start, stop, notesChanged, setProfileName, get sync() { return psync; }, get backend() { return backend; } };
 }
 

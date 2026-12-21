@@ -36,10 +36,16 @@ class GoogleAuth extends EventEmitter {
       ...endpoints
     };
     this.fetch = fetchImpl || ((...a) => fetch(...a));
-    let a = null; try { a = this.store && this.store.load ? this.store.load() : null; } catch {}
-    this.auth = a && a.refreshToken ? a : null;   // { refreshToken, accessToken, expiresAt, email }
+    this.auth = null;   // { refreshToken, accessToken, expiresAt, email }
+    this.reload();
     this.pending = null;
     this.refreshing = null;
+  }
+  // Kayıtlı izni okur. Windows şifre çözme uygulama hazır olmadan çalışmaz; o zaman uygulama hazır olunca yeniden çağrılır.
+  reload() {
+    if (this.auth) return;
+    let a = null; try { a = this.store && this.store.load ? this.store.load() : null; } catch {}
+    if (a && a.refreshToken) { this.auth = a; this.emit('status', this.status()); }
   }
   available() { return !!this.config; }
   connected() { return !!(this.auth && this.auth.refreshToken); }

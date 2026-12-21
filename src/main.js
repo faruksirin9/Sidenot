@@ -1539,7 +1539,7 @@ function start() {
   }
   // İkonlarım: kişisel ikon takibi, veriler kullanıcının Google Drive'ında (src/picons.js)
   const picons = setupPersonalIcons({
-    ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic,
+    ipcMain, dialog, shell, BrowserWindow, safeStorage, userDir, toDock, toast: dockToast, readJSON, writeJSONAtomic, whenReady: () => app.whenReady(),
     makeThumb, prepImage: prepTeamImage, safeFile, newId, hasImage: name => !!imgDirOf(name),
     myName: () => (company.auth && company.auth.name) || '',
     // kişisel notlar ↔ Drive (telefonda Kişisel › Notlarım)
