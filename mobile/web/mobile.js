@@ -721,9 +721,19 @@
   let piconView = null;
   const piconCbs = [];
   const gErr = e => String((e && (e.code || e.message)) || e || '');
-  async function gAuthorize(interactive) {
+  // Google hizmetleri eski (geri alınmış / süresi dolmuş) anahtarı önbellekte tutar; silinmeden yenisi gelmez
+  let gClearing = null;
+  function gClearToken(tok) {
+    if (!tok || !GPlug || typeof GPlug.clearToken !== 'function') return Promise.resolve();
+    const p = Promise.resolve(GPlug.clearToken({ token: tok })).catch(() => {});
+    gClearing = Promise.all([gClearing, p]).then(() => {});
+    return gClearing;
+  }
+  async function gAuthorize(interactive, account) {
     if (!GPlug) throw Object.assign(new Error('Google girişi bu telefonda kullanılamıyor.'), { userError: true });
-    const r = await GPlug.authorize({ interactive });
+    if (gClearing) await gClearing;
+    const acct = account || (gAcct && gAcct.email) || '';
+    const r = await GPlug.authorize(acct ? { interactive, account: acct } : { interactive });
     if (!r || !r.accessToken) throw new Error('Google erişim anahtarı gelmedi');
     gTok = r.accessToken; gTokAt = Date.now();
     return gTok;
@@ -734,7 +744,7 @@
     try { return await gAuthorize(false); }
     catch (e) { if (/NEEDS_CONSENT/.test(gErr(e))) googleLost(); throw e; }
   }
-  const gInvalidate = () => { gTok = null; };
+  const gInvalidate = () => { if (gTok) gClearToken(gTok); gTok = null; };
   async function keyOf(email) {
     const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email || '').toLowerCase()))));
     return 'p' + h.slice(0, 30);
@@ -823,9 +833,16 @@
     if (gBusy) return;
     gBusy = true; if (view === 'picons') { ensurePicons(); piconView.render(); } if (view === 'notes') renderTeam();
     try {
-      const tok = await gAuthorize(true);
-      const r = await fetch(USERINFO, { headers: { Authorization: 'Bearer ' + tok } });
-      const email = r.ok ? String((await r.json()).email || '') : '';
+      // önce hesap seçilir (yanlış hesapla girip çıkınca başka hesap seçilebilsin); eski telefon sürümünde pencere yok
+      let chosen = '';
+      if (typeof GPlug.chooseAccount === 'function') chosen = String(((await GPlug.chooseAccount()) || {}).email || '');
+      const who = async tok => { const r = await fetch(USERINFO, { headers: { Authorization: 'Bearer ' + tok } }); return { ok: r.ok, st: r.status, email: r.ok ? String((await r.json()).email || '') : '' }; };
+      let tok = await gAuthorize(true, chosen), u = await who(tok);
+      if (!u.email && (u.st === 401 || u.st === 403)) {   // önbellekteki eski anahtar: sil, yenisini al
+        await gClearToken(tok); gTok = null;
+        tok = await gAuthorize(true, chosen); u = await who(tok);
+      }
+      const email = u.email;
       if (!email) throw Object.assign(new Error('Google hesabının e-posta adresi alınamadı.'), { userError: true });
       gAcct = { email }; LS.set(K.google, gAcct);
       await startPersonal();
@@ -843,6 +860,7 @@
   async function googleDisconnect() {
     const tok = gTok;
     stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
+    gClearToken(tok);   // telefonun Google önbelleğindeki anahtar da gitsin (yoksa sonraki girişte geri verilir)
     // izni Google'da da geri al (yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor)
     if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
     showLogin();

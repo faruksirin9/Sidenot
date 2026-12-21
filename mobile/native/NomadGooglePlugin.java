@@ -4,8 +4,11 @@ package com.nomadrealms.nomadapp;
 // Yalnızca erişim anahtarı döner; Drive işleri uygulamanın JavaScript tarafında (drive.js) yapılır.
 // Uygulama kimliği Google'da paket adı + imza parmak iziyle eşleşir; uygulamaya gizli anahtar girmez.
 
+import android.accounts.Account;
+import android.accounts.AccountManager;
 import android.app.Activity;
 import android.app.PendingIntent;
+import android.content.Intent;
 import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.IntentSenderRequest;
@@ -15,6 +18,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.auth.GoogleAuthUtil;
 import com.google.android.gms.auth.api.identity.AuthorizationRequest;
 import com.google.android.gms.auth.api.identity.AuthorizationResult;
 import com.google.android.gms.auth.api.identity.Identity;
@@ -31,18 +35,62 @@ public class NomadGooglePlugin extends Plugin {
         new Scope("https://www.googleapis.com/auth/drive.appdata")
     );
     private ActivityResultLauncher<IntentSenderRequest> consent;
-    private PluginCall pending;
+    private ActivityResultLauncher<Intent> picker;
+    private PluginCall pending, pendingPick;
 
     @Override
     public void load() {
         consent = getActivity().registerForActivityResult(
             new ActivityResultContracts.StartIntentSenderForResult(), this::onConsent);
+        picker = getActivity().registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(), this::onPicked);
+    }
+
+    // Android'in hesap seçme penceresi: her girişte hangi Google hesabıyla girileceği seçilir (yeni hesap da eklenebilir)
+    @PluginMethod
+    @SuppressWarnings("deprecation")
+    public void chooseAccount(final PluginCall call) {
+        if (pendingPick != null) pendingPick.reject("Yeni istek geldi", "CANCELED");
+        pendingPick = call;
+        try {
+            Intent i = AccountManager.newChooseAccountIntent(null, null, new String[] { "com.google" }, true, null, null, null, null);
+            picker.launch(i);
+        } catch (Exception e) {
+            pendingPick = null;
+            call.reject("Hesap seçme penceresi açılamadı", "FAILED", e);
+        }
+    }
+
+    private void onPicked(ActivityResult r) {
+        PluginCall call = pendingPick;
+        pendingPick = null;
+        if (call == null) return;
+        String name = r.getData() != null ? r.getData().getStringExtra(AccountManager.KEY_ACCOUNT_NAME) : null;
+        if (r.getResultCode() != Activity.RESULT_OK || name == null) { call.reject("Vazgeçildi", "CANCELED"); return; }
+        JSObject o = new JSObject();
+        o.put("email", name);
+        call.resolve(o);
+    }
+
+    // Google hizmetlerinin önbelleğindeki eski anahtarı sil (çıkıştan ya da süresi dolmuş anahtardan sonra yenisi alınsın)
+    @PluginMethod
+    @SuppressWarnings("deprecation")
+    public void clearToken(final PluginCall call) {
+        final String token = call.getString("token");
+        if (token == null || token.isEmpty()) { call.resolve(); return; }
+        new Thread(() -> {
+            try { GoogleAuthUtil.clearToken(getContext(), token); } catch (Exception ignored) {}
+            call.resolve();
+        }).start();
     }
 
     @PluginMethod
     public void authorize(final PluginCall call) {
         final boolean interactive = !Boolean.FALSE.equals(call.getBoolean("interactive", true));
-        AuthorizationRequest req = AuthorizationRequest.builder().setRequestedScopes(SCOPES).build();
+        final String account = call.getString("account");
+        AuthorizationRequest.Builder b = AuthorizationRequest.builder().setRequestedScopes(SCOPES);
+        if (account != null && !account.isEmpty()) b.setAccount(new Account(account, "com.google"));
+        AuthorizationRequest req = b.build();
         Identity.getAuthorizationClient(getActivity()).authorize(req)
             .addOnSuccessListener(res -> {
                 if (res.hasResolution()) {
