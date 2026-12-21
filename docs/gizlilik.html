@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gizlilik politikası · NomadApp</title>
+<link rel="icon" href="https://raw.githubusercontent.com/faruksirin9/Sidenot/main/src/logo.png">
+<style>
+:root { --bg: #13161f; --panel: #1b1f2b; --line: #2a3042; --text: #e9e4d8; --muted: #a8a294; --gold: #f0c078; --orange: #e0682f; }
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--text); font: 16px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 32px 22px 48px; }
+a { color: var(--gold); }
+a:hover { color: #ffd79a; }
+h1 { font-size: 2.1rem; margin: 0.2em 0; letter-spacing: 0.01em; }
+h2 { font-size: 1.2rem; margin: 2em 0 0.5em; color: var(--gold); }
+code { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 0 5px; font-size: 0.88em; }
+ul { padding-left: 1.2em; }
+li { margin: 0.35em 0; }
+.hero { text-align: center; padding: 12px 0 8px; }
+.hero img { max-width: 60%; height: auto; }
+.lead { font-size: 1.12rem; color: var(--muted); margin: 0.3em auto 1.2em; max-width: 34em; }
+.actions { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+.btn { display: inline-block; padding: 10px 20px; border-radius: 10px; background: var(--gold); color: #1a1408; font-weight: 650; text-decoration: none; }
+.btn:hover { background: #ffd79a; color: #1a1408; }
+.btn.ghost { background: transparent; color: var(--gold); border: 1px solid var(--gold); }
+section { border-top: 1px solid var(--line); margin-top: 2em; }
+.en { color: var(--muted); }
+.muted { color: var(--muted); }
+.top a { display: inline-flex; align-items: center; gap: 10px; color: var(--text); text-decoration: none; font-weight: 650; }
+footer { border-top: 1px solid var(--line); margin-top: 3em; padding-top: 1em; color: var(--muted); font-size: 0.9rem; }
+.brand{display:block;margin:6px 0 0;color:var(--gold);font-weight:700;letter-spacing:.12em;font-size:1.05rem}
+</style>
+</head>
+<body>
+<main>
+  <header class="top">
+    <a href="./"><img src="https://raw.githubusercontent.com/faruksirin9/Sidenot/main/src/logo.png" alt="" width="31" height="36"> NomadApp</a>
+  </header>
+
+  <h1>Gizlilik politikası</h1>
+  <p class="muted">Son güncelleme: 21 Aralık 2026</p>
+
+  <p>Bu politika, Nomad Realms tarafından geliştirilen NomadApp uygulamasının (Windows ve Android) hangi verileri nasıl kullandığını açıklar. Sorular için: <a href="mailto:faruksirin9@gmail.com">faruksirin9@gmail.com</a></p>
+
+  <h2>1. Cihazında kalan veriler</h2>
+  <p>Notların, panoların ve ayarların cihazında saklanır. NomadApp bunları geliştiriciye göndermez; reklam, analiz ya da izleme aracı kullanmaz.</p>
+
+  <h2>2. Google hesabı ve Google Drive (İkonlarım)</h2>
+  <p>"İkonlarım" isteğe bağlıdır. "Google ile bağlan" dendiğinde Google'ın izin ekranında yalnızca şu izinler istenir:</p>
+  <ul>
+    <li><b>E-posta adresi</b> (<code>openid</code>, <code>email</code>): uygulamada hangi hesabın bağlı olduğunu göstermek ve kişisel verileri hesaba göre ayırmak için.</li>
+    <li><b>NomadApp'in oluşturduğu Drive dosyaları</b> (<code>drive.file</code>): yüklediğin final dosyalar ve görseller Drive'ındaki <b>NomadApp › İkonlar</b> klasörüne kaydedilir ve oradan okunur. NomadApp Drive'ındaki diğer dosyalara erişemez.</li>
+    <li><b>Uygulama verileri bölümü</b> (<code>drive.appdata</code>): kişisel ikon listen Drive'ının yalnızca NomadApp'e ayrılmış gizli bölümünde saklanır, böylece aynı hesapla bağlandığın cihazlar aynı listeyi görür.</li>
+  </ul>
+  <p>Google'dan alınan veriler yalnızca bu özelliği çalıştırmak için kullanılır: veriler cihazın ile kendi Google Drive'ın arasında taşınır. Geliştiriciye ya da başka bir yere aktarılmaz, satılmaz, reklam için kullanılmaz ve insanlar tarafından okunmaz.</p>
+  <p>Google'ın verdiği erişim anahtarı yalnızca cihazında, işletim sisteminin şifreleme özelliğiyle korunarak saklanır.</p>
+  <p>NomadApp'in Google API'lerinden aldığı bilgileri kullanması ve aktarması, Sınırlı Kullanım (Limited Use) şartları dahil <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Hizmetleri Kullanıcı Verileri Politikası</a>'na uyar.</p>
+
+  <h2>3. Ekip özellikleri</h2>
+  <p>Ekip notları ve ekip ikon listesi, ekibin kullandığı veritabanında (Firebase Realtime Database) saklanır ve yalnızca ekip kodunu bilen kişilerle paylaşılır. Bu bölüm Google hesabı verilerini kullanmaz.</p>
+
+  <h2>4. Erişimi geri alma ve silme</h2>
+  <ul>
+    <li>Uygulamada İkonlarım › hesap düğmesi › <b>Google bağlantısını kes</b>: erişim anahtarı geri alınır ve cihazdan silinir.</li>
+    <li>İstediğin zaman <a href="https://myaccount.google.com/permissions">Google hesabı › Üçüncü taraf erişimi</a> sayfasından NomadApp'in erişimini kaldırabilirsin.</li>
+    <li>Drive'ındaki <b>NomadApp</b> klasörünü silerek dosyalarını, Drive ayarları › <b>Uygulamaları yönet</b> › NomadApp › <b>Gizli uygulama verilerini sil</b> ile ikon listesini silebilirsin.</li>
+  </ul>
+
+  <h2>5. Değişiklikler</h2>
+  <p>Bu politika değişirse bu sayfa güncellenir ve üstteki tarih değişir.</p>
+
+  <section class="en" id="en" lang="en">
+    <h2>Privacy policy (English summary)</h2>
+    <p>NomadApp (Windows and Android) is developed by Nomad Realms. Contact: <a href="mailto:faruksirin9@gmail.com">faruksirin9@gmail.com</a>.</p>
+    <ul>
+      <li><b>Local data:</b> notes, boards and settings are stored on your device. NomadApp uses no ads, analytics or tracking.</li>
+      <li><b>Google data (optional "My Icons" feature):</b> NomadApp requests only your email address, access to the Drive files it creates (<code>drive.file</code>, stored in the "NomadApp/İkonlar" folder) and its own hidden app data folder (<code>drive.appdata</code>, used for your personal icon list). It cannot see your other Drive files.</li>
+      <li><b>Use:</b> Google user data is used only to provide this feature and moves only between your device and your own Google Drive. It is never sent to the developer, sold, used for advertising, or read by humans. Access tokens are stored only on your device, encrypted by the operating system.</li>
+      <li>NomadApp's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
+      <li><b>Team features</b> store team notes in the team's Firebase Realtime Database, shared only with people who have the team code; they do not use Google account data.</li>
+      <li><b>Revoking access and deletion:</b> use "Disconnect Google" in the app, or remove NomadApp at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>; delete the "NomadApp" folder in Drive, and delete hidden app data under Drive settings › Manage apps.</li>
+    </ul>
+  </section>
+
+  <footer>
+    <p><a href="./">NomadApp ana sayfa</a> · Nomad Realms</p>
+  </footer>
+</main>
+</body>
+</html>
