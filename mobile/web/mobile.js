@@ -1,5 +1,6 @@
 // NomadApp — telefon uygulaması (Android, Capacitor). Masaüstüyle aynı ekip verisi, aynı yerden:
-// Ekip notları ve İkonlar. Kişisel notlar telefonda yok. Eşitleme masaüstündeki company.js ile aynı kod.
+// Ekip notları ve İkonlar; Kişisel › İkonlarım kullanıcının kendi Google Drive'ında (bilgisayardakiyle aynı veri).
+// Eşitleme masaüstündeki company.js ve drive.js ile aynı kod.
 (() => {
   'use strict';
   const NOMAD = window.NOMAD || { version: '0.0.0', repo: '' };
@@ -16,6 +17,7 @@
   const Cap = window.Capacitor;
   const NATIVE = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
   const plug = name => { if (!NATIVE) return null; try { return Cap.registerPlugin ? Cap.registerPlugin(name) : (Cap.Plugins || {})[name] || null; } catch { return null; } };
+  const GPlug = plug('NomadGoogle') || window.__NOMAD_GOOGLE_TEST || null;   // telefonda Google girişi (kendi eklentimiz)
   const Notif = plug('LocalNotifications'), Share = plug('Share'), Files = plug('Filesystem'), Browser = plug('Browser'), AppP = plug('App'), Bars = plug('SystemBars');
   const listen = (pl, ev, fn) => { try { const r = pl && pl.addListener(ev, fn); if (r && r.catch) r.catch(() => {}); } catch {} };
 
@@ -26,7 +28,8 @@
     del(k) { try { localStorage.removeItem(k); } catch {} }
   };
   const K = { cfg: 'nomad-cfg', auth: 'nomad-auth', prefs: 'nomad-prefs', sel: 'nomad-sel', view: 'nomad-view', iconAt: 'nomad-icon-notify-at',
-    ftrash: 'nomad-file-trash', uploads: 'nomad-uploads', lastName: 'nomad-last-name', asked: 'nomad-notif-asked', updSkip: 'nomad-upd-skip' };
+    ftrash: 'nomad-file-trash', uploads: 'nomad-uploads',
+    google: 'nomad-google', puploads: 'nomad-pic-uploads', pftrash: 'nomad-pic-ftrash', pcache: 'nomad-picons-', pdrive: 'nomad-pdrive-', lastName: 'nomad-last-name', asked: 'nomad-notif-asked', updSkip: 'nomad-upd-skip' };
   const idb = (() => {
     let dbp = null;
     const open = () => dbp || (dbp = new Promise((res, rej) => {
@@ -109,6 +112,7 @@
 
   // ---------- ekip bağlantısı ----------
   let company = null, ui = { tabs: [], trash: [], templates: [], roster: [] }, locks = {}, st = { status: 'unconfigured' };
+  let psync = null, pbackend = null;   // Kişisel › İkonlarım (Google Drive)
   const myName = () => (company && company.auth && company.auth.name) || '';
   const myUid = () => (company && company.auth && company.auth.uid) || '';
   const isMe = (by, uid) => (!!uid && uid === myUid()) || (!!by && nameKey(by) === nameKey(myName()));
@@ -125,7 +129,11 @@
     try {
       let blob = await idb.get('img:' + name);
       if (!blob && company && company.canImages() && st.status === 'online') {
-        const bytes = await company.getImage(name);
+        const bytes = await company.getImage(name).catch(() => null);
+        if (bytes) { blob = new Blob([bytes], { type: mimeOf(name) }); idb.set('img:' + name, blob); }
+      }
+      if (!blob && psync && psync.status === 'online') {   // İkonlarım'ın resimleri Drive'da
+        const bytes = await psync.getImage(name).catch(() => null);
         if (bytes) { blob = new Blob([bytes], { type: mimeOf(name) }); idb.set('img:' + name, blob); }
       }
       if (!blob) { imgFail.set(name, Date.now()); return; }
@@ -178,8 +186,9 @@
     }
     return bytes.length > 4e6 ? null : { bytes, ext };
   }
-  async function addImage(input, ext) {
-    if (!company || !company.canImages()) return { error: 'Ekibe bağlı değilsin' };
+  async function addImage(input, ext, to) {
+    const S = to || company;
+    if (!S || (to ? S.status !== 'online' : !S.canImages())) return { error: to ? 'Google hesabı bağlı değil' : 'Ekibe bağlı değilsin' };
     const blob = input instanceof Blob ? input : new Blob([input], { type: mimeOf('x.' + (ext || 'png')) });
     const p = await prepImage(blob, ext || (input && input.name ? input.name.split('.').pop() : ''));
     if (!p) return { error: 'Resim çok büyük (en fazla 4 MB)' };
@@ -187,20 +196,22 @@
     const out = new Blob([p.bytes], { type: mimeOf(name) });
     idb.set('img:' + name, out);
     if (!imgUrl.has(name)) imgUrl.set(name, URL.createObjectURL(out));
-    const uploaded = await company.putImage(name, p.bytes, mimeOf(name)).catch(() => false);
-    if (!uploaded) { LS.set(K.uploads, [...new Set([...LS.get(K.uploads, []), name])]); }
+    const uploaded = await S.putImage(name, p.bytes, mimeOf(name)).catch(() => false);
+    const qk = to ? K.puploads : K.uploads;
+    if (!uploaded) { LS.set(qk, [...new Set([...LS.get(qk, []), name])]); }
     return { name, uploaded };
   }
-  async function retryUploads() {
-    const list = LS.get(K.uploads, []); if (!list.length || !company || !company.canImages()) return;
+  async function retryUploads(personal) {
+    const S = personal ? psync : company, qk = personal ? K.puploads : K.uploads;
+    const list = LS.get(qk, []); if (!list.length || !S || (personal ? S.status !== 'online' : !S.canImages())) return;
     const left = [];
     for (const name of list) {
       const blob = await idb.get('img:' + name);
       if (!blob) continue;
-      const ok = await company.putImage(name, new Uint8Array(await blob.arrayBuffer()), mimeOf(name)).catch(() => false);
+      const ok = await S.putImage(name, new Uint8Array(await blob.arrayBuffer()), mimeOf(name)).catch(() => false);
       if (!ok) left.push(name);
     }
-    LS.set(K.uploads, left);
+    LS.set(qk, left);
   }
 
   // ---------- ekip notları ----------
@@ -304,7 +315,7 @@
   }
 
   // ---------- görünüm durumu ----------
-  let view = LS.get(K.view, 'team');           // team | icons | settings
+  let view = LS.get(K.view, 'team');           // team | icons | picons | settings
   let teamSel = LS.get(K.sel, null);           // sütun id'si, ':urgent' ya da ':mine'
   let doneOpen = false;
 
@@ -688,6 +699,247 @@
       onChange: () => { renderDrawer(); renderChrome(); }
     });
   }
+  // ---------- Kişisel › İkonlarım: kullanıcının kendi Google Drive'ında (bilgisayardaki İkonlarım'la aynı veri) ----------
+  // Google girişi Android'in kendi izin penceresiyle (NomadGoogle eklentisi) yapılır; liste ve dosyalar drive.js ile
+  // Drive'a yazılır. Hesap anahtarı bilgisayardakiyle aynı hesaplanır, böylece iki cihaz aynı listeyi görür.
+  const ND = window.NomadDrive;
+  const DRIVE_ROOT = window.__NOMAD_DRIVE_ROOT || undefined;
+  const USERINFO = window.__NOMAD_USERINFO || 'https://www.googleapis.com/oauth2/v3/userinfo';
+  const PFILE_MAX = 50 * 1024 * 1024;   // telefonda bellekte tutulduğu için bilgisayardakinden küçük
+  let gAcct = LS.get(K.google, null);   // { email }
+  let gTok = null, gTokAt = 0, gBusy = false, pSyncSt = null;
+  let piconView = null;
+  const piconCbs = [];
+  const gErr = e => String((e && (e.code || e.message)) || e || '');
+  async function gAuthorize(interactive) {
+    if (!GPlug) throw Object.assign(new Error('Google girişi bu telefonda kullanılamıyor.'), { userError: true });
+    const r = await GPlug.authorize({ interactive });
+    if (!r || !r.accessToken) throw new Error('Google erişim anahtarı gelmedi');
+    gTok = r.accessToken; gTokAt = Date.now();
+    return gTok;
+  }
+  // Drive'ın istediği anahtar: 45 dakikada bir sessizce yenilenir (izin bir kez verildiyse pencere açılmaz)
+  async function gToken() {
+    if (gTok && Date.now() - gTokAt < 45 * 60e3) return gTok;
+    try { return await gAuthorize(false); }
+    catch (e) { if (/NEEDS_CONSENT/.test(gErr(e))) googleLost(); throw e; }
+  }
+  const gInvalidate = () => { gTok = null; };
+  async function keyOf(email) {
+    const h = hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(email || '').toLowerCase()))));
+    return 'p' + h.slice(0, 30);
+  }
+  const piconReady = () => !!(psync && psync.status === 'online');
+  async function startPersonal() {
+    if (!gAcct || psync || !ND) return;
+    const account = await keyOf(gAcct.email), tag = account.slice(1, 13);
+    if (psync || !gAcct) return;
+    const drive = new ND.DriveClient({ getToken: gToken, invalidate: gInvalidate, root: DRIVE_ROOT });
+    pbackend = new ND.DriveBackend({
+      drive, pollMs: window.__NOMAD_DRIVE_POLL || 30000, debounceMs: window.__NOMAD_DRIVE_DEBOUNCE || 1500,
+      store: { load: () => LS.get(K.pdrive + tag, null), save: v => LS.set(K.pdrive + tag, v) }
+    });
+    pbackend.on('status', s => { pSyncSt = s; if (view === 'picons') renderChrome(); });
+    const cacheK = K.pcache + tag;
+    psync = new C.CompanySync({
+      fetchImpl: pbackend.fetch, presenceEveryMs: 1e9,
+      store: {
+        loadAuth: () => LS.get(cacheK, {}).auth || null, saveAuth: a => LS.set(cacheK, { ...LS.get(cacheK, {}), auth: a }), clearAuth: () => {},
+        loadCache: () => LS.get(cacheK, {}).cache || null, saveCache: c => LS.set(cacheK, { ...LS.get(cacheK, {}), cache: c })
+      }
+    });
+    psync.on('icons', (list, trash) => { piconCbs.forEach(cb => cb(list, trash || [])); renderDrawer(); if (view === 'picons') renderChrome(); });
+    let wasReady = false;
+    psync.on('status', () => {
+      const r = piconReady();
+      if (r && !wasReady) { retryUploads(true); retryImages(); purgePersonal(); }
+      if (r !== wasReady && view === 'picons') { ensurePicons(); piconView.render(); }
+      wasReady = r; renderDrawer(); if (view === 'picons') renderChrome();
+    });
+    psync.configure({ databaseURL: 'https://kisisel.nomadapp', team: account });
+    pbackend.start();
+    psync.join(myName() || gAcct.email.split('@')[0] || 'Ben').catch(() => {});
+  }
+  function stopPersonal() {
+    if (psync) { try { psync.stop(); } catch {} }
+    if (pbackend) { try { pbackend.stop(); } catch {} }
+    psync = null; pbackend = null; pSyncSt = null;
+    piconCbs.forEach(cb => cb([], []));
+  }
+  function googleLost() {
+    if (!gAcct) return;
+    stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
+    toast('Google bağlantısı düştü; İkonlarım için tekrar bağlan.', null, null, 6000);
+    if (view === 'picons') { ensurePicons(); piconView.render(); }
+    renderDrawer();
+  }
+  async function googleConnect() {
+    if (gBusy) return;
+    gBusy = true; if (view === 'picons') { ensurePicons(); piconView.render(); }
+    try {
+      const tok = await gAuthorize(true);
+      const r = await fetch(USERINFO, { headers: { Authorization: 'Bearer ' + tok } });
+      const email = r.ok ? String((await r.json()).email || '') : '';
+      if (!email) throw Object.assign(new Error('Google hesabının e-posta adresi alınamadı.'), { userError: true });
+      gAcct = { email }; LS.set(K.google, gAcct);
+      await startPersonal();
+      toast('Google hesabın bağlandı: ' + email);
+    } catch (e) {
+      if (!/CANCEL/i.test(gErr(e))) toast(e && e.userError ? e.message : 'Google bağlantısı kurulamadı. İnternetini kontrol edip tekrar dene.', null, null, 6000);
+    } finally {
+      gBusy = false;
+      if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
+      renderDrawer();
+    }
+  }
+  async function googleDisconnect() {
+    const tok = gTok;
+    stopPersonal(); gAcct = null; gTok = null; LS.del(K.google);
+    // izni Google'da da geri al (yanıtı okunmaz; Google bu adreste tarayıcıya yanıt izni vermiyor)
+    if (tok) fetch((window.__NOMAD_REVOKE || 'https://oauth2.googleapis.com/revoke') + '?token=' + encodeURIComponent(tok), { method: 'POST', mode: 'no-cors' }).catch(() => {});
+    if (view === 'picons') { ensurePicons(); piconView.render(); renderChrome(); }
+    renderDrawer();
+  }
+  const pSyncText = () => { const s = pSyncSt; return !s ? '' : s.status === 'syncing' ? 'Eşitleniyor…' : s.status === 'offline' ? (s.dirty ? 'Drive’a ulaşılamadı · değişiklikler bekliyor' : 'Drive’a ulaşılamadı') : s.lastSync ? 'Drive ile eşit · ' + ago(s.lastSync) : 'Henüz eşitlenmedi'; };
+  function renderPiconGate(host) {
+    const e = el('div', 'empty ic-gate pic-gate');
+    const b = (label, cls, fn) => { const x = el('button', 'btn' + (cls ? ' ' + cls : '')); x.type = 'button'; x.textContent = label; x.onclick = fn; return x; };
+    if (!GPlug) e.innerHTML = '<b>İkonlarım</b><br>Kişisel ikon takibi: liste, notlar ve dosyalar senin Google Drive’ında durur.<br><br>Bu telefonda Google girişi kullanılamıyor.';
+    else if (gAcct) e.innerHTML = '<b>Yükleniyor…</b><br>Google Drive’ından ikon listen getiriliyor.';
+    else if (gBusy) e.innerHTML = '<b>Google izin penceresi açıldı.</b><br>Hesabını seçip izin verince buraya döner.';
+    else {
+      e.innerHTML = '<b>İkonlarım Google Drive’ında durur.</b><br>İkon listen, notların ve dosyaların kendi Google Drive’ına kaydedilir; bilgisayarındaki İkonlarım’la aynıdır.'
+        + '<br><small>Bilgisayarda bağladığın Google hesabını seç. NomadApp yalnızca kendi oluşturduğu dosyaları görebilir.</small>';
+      e.append(el('br'), b('Google ile bağlan', 'primary', () => googleConnect()));
+    }
+    host.replaceChildren(e);
+  }
+  function piconAccountMenu(m, item) {
+    m.appendChild(el('div', 'label', 'GOOGLE HESABI'));
+    const info = el('div', 'ic-folder-info'); info.textContent = (gAcct && gAcct.email) || '—'; m.appendChild(info);
+    const line = el('div', 'ic-folder-info pic-sync'); line.textContent = pSyncText(); m.appendChild(line);
+    item('history', 'Şimdi eşitle', () => { if (pbackend) pbackend.sync(); toast('Eşitleniyor…'); });
+    item('external', 'Drive’da aç', () => openExternal('https://drive.google.com/drive/search?q=NomadApp'));
+    item('x', 'Google bağlantısını kes', () => confirmBox('Google bağlantısı kesilsin mi? İkonların Drive’ında kalır; tekrar bağlanınca geri gelir.', googleDisconnect, { title: 'Bağlantıyı kes', ok: 'Kes' }), 'danger');
+  }
+  // dosyalar: Drive'a yüklenir, telefonda da önbellekte bir kopya
+  async function pFileBytes(f) {
+    const c = await idb.get('file:' + f.id);
+    if (c) return new Uint8Array(await c.arrayBuffer());
+    const b = await psync.getFile(f.id);
+    if (b && b.length <= 12e6) idb.set('file:' + f.id, new Blob([b]));
+    return b;
+  }
+  async function pUpload(id, bytes, name, type) {
+    if (!piconReady()) return { error: 'Google hesabı bağlı değil' };
+    bytes = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    if (!bytes.length) return { error: 'Dosya boş' };
+    if (bytes.length > PFILE_MAX) return { error: 'Dosya çok büyük (telefonda en fazla 50 MB; büyükleri bilgisayardan yükle).' };
+    const ic = psync.iconsState().find(x => x.id === id);
+    if (!ic) return { error: 'İkon bulunamadı' };
+    const fid = newId(), ext = String(name || '').split('.').pop().toLowerCase();
+    let img = '';
+    if (/^(png|jpe?g|webp|gif|bmp)$/.test(ext)) { const r = await addImage(new Blob([bytes], { type: type || mimeOf('x.' + ext) }), ext, psync).catch(() => null); if (r && r.name) img = r.name; }
+    if (!(await psync.putFile(fid, bytes, '', safeFile(name)).catch(() => false))) return { error: 'Drive’a yüklenemedi (bağlantı yok olabilir). Tekrar dene.' };
+    if (bytes.length <= 12e6) idb.set('file:' + fid, new Blob([bytes], { type: type || '' }));
+    const now = psync.iconsState().find(x => x.id === id) || ic;
+    const v = now.files.length ? Math.max(...now.files.map(f => f.v)) + 1 : 1;
+    psync.iconFileMeta(id, fid, { name: safeFile(name), v, size: bytes.length, type: '', ...(img ? { img } : {}) });
+    return { ok: true, id: fid, v };
+  }
+  async function purgePersonal() {
+    const tr = LS.get(K.pftrash, {}); if (!piconReady()) return;
+    const live = new Set(psync.iconsState().flatMap(ic => ic.files.map(f => f.id)));
+    let changed = false;
+    for (const [fid, en] of Object.entries(tr)) {
+      if (!en || live.has(fid)) { delete tr[fid]; changed = true; continue; }
+      if (Date.now() - (Number(en.at) || 0) < 20000) continue;
+      if (await psync.deleteFile(fid).catch(() => false)) { delete tr[fid]; changed = true; idb.del('file:' + fid); }
+    }
+    if (changed) LS.set(K.pftrash, tr);
+  }
+  const P = () => psync;
+  const piconApi = {
+    iconsGet: async () => (P() ? P().iconsState() : []),
+    iconTrashGet: async () => (P() ? P().iconTrashState() : []),
+    onIcons: cb => piconCbs.push(cb),
+    onIconReveal: () => {}, onIconFolder: () => {}, onIconProgress: () => {},
+    iconFolder: async () => null, iconPickFolder: async () => null, iconOpenFolder: () => {}, iconImport: async () => null,
+    iconPatch: (id, f) => P() && P().iconPatch(id, f),
+    iconCreate: async f => { if (!P()) return null; const id = newId(); return P().iconPatch(id, { group: 'Genel', ...(f || {}) }, { create: true }) ? id : null; },
+    iconDelete: id => P() && P().iconDelete(id),
+    iconRestore: async id => (P() && P().iconRestore(id) ? { ok: true } : { error: 'Geri getirilemedi' }),
+    iconPurge: async ids => {
+      if (!P()) return { error: 'Google hesabı bağlı değil' };
+      let n = 0;
+      for (const id of Array.isArray(ids) ? ids : [ids]) {
+        const fids = P().iconPurge(id);
+        if (!fids) continue;
+        n++;
+        const tr = LS.get(K.pftrash, {}); for (const fid of fids) tr[fid] = { icon: id, at: 0 }; LS.set(K.pftrash, tr);
+      }
+      setTimeout(purgePersonal, 500);
+      return n ? { ok: true, n } : { error: 'Bulunamadı' };
+    },
+    iconChat: (id, text, images) => P() && P().iconChatAdd(id, text, images),
+    iconChatDelete: (id, mid) => P() && P().iconChatDelete(id, mid),
+    iconChatRestore: (id, m) => P() && P().iconChatRestore(id, m),
+    iconFileDelete: async (id, fid) => {
+      const f = P() && P().iconFileDelete(id, fid);
+      if (!f) return { error: 'Dosya bulunamadı' };
+      const tr = LS.get(K.pftrash, {}); tr[fid] = { icon: id, at: Date.now(), meta: f }; LS.set(K.pftrash, tr);
+      setTimeout(purgePersonal, 21000);
+      return { ok: true, v: f.v, name: f.name };
+    },
+    iconFileRestore: async (id, fid) => {
+      const tr = LS.get(K.pftrash, {}), en = tr[fid];
+      if (!en || en.icon !== id || !en.meta) return { error: 'Artık geri alınamıyor' };
+      if (!P() || !P().iconFileRestore(id, en.meta)) return { error: 'Geri alınamadı (ikon silinmiş olabilir)' };
+      delete tr[fid]; LS.set(K.pftrash, tr);
+      return { ok: true };
+    },
+    iconUpload: (id, bytes, name, type) => pUpload(id, bytes, name, type),
+    iconPickUpload: id => new Promise(res => {
+      const inp = document.createElement('input'); inp.type = 'file'; inp.multiple = true;
+      inp.onchange = async () => {
+        const out = [];
+        for (const f of inp.files) {
+          toast(`${f.name} Drive’a yükleniyor…`, null, null, 120000);
+          out.push(await pUpload(id, new Uint8Array(await f.arrayBuffer()), f.name, f.type || ''));
+        }
+        $('toast').classList.remove('show');
+        res(out);
+      };
+      inp.click();
+    }),
+    iconOpenFile: async (id, fid) => {
+      const ic = P() && P().iconsState().find(x => x.id === id), f = ic && ic.files.find(x => x.id === fid);
+      if (!f) return { error: 'Dosya bulunamadı' };
+      toast('Dosya açılıyor…', null, null, 30000);
+      const bytes = await pFileBytes(f).catch(() => null);
+      if (!bytes) return { error: 'Dosya indirilemedi (bağlantı yok olabilir)' };
+      $('toast').classList.remove('show');
+      if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(f.name)) openViewer(URL.createObjectURL(new Blob([bytes], { type: mimeOf(f.name) })), `v${f.v} · ${f.name}`, null, () => shareFile(bytes, f.name, ''));
+      else await shareFile(bytes, f.name, '');
+      return { ok: true };
+    },
+    openLink: url => openExternal(url),
+    openRef: src => openViewer(src, 'Resim'),
+    companyImage: (bytes, ext) => addImage(bytes, ext, psync)
+  };
+  function ensurePicons() {
+    if (piconView) return;
+    piconView = KenarIconView.create({
+      api: piconApi, $, esc, imgSrc, thumbSrc, toast, Icons, BOARD: false, sideGroups: false, mobile: true,
+      host: $('iconView'), menuEl: $('icMenu'), hideMenus, showMenu,
+      personal: true, storePrefix: 'p:', fileMax: PFILE_MAX,
+      myUid: () => '', myName: () => myName() || ((gAcct && gAcct.email) || '').split('@')[0] || 'Ben',
+      isReady: piconReady, isActive: () => view === 'picons',
+      goTeam: () => googleConnect(), show: () => go('picons'), openBig: () => {}, confirm: confirmBox,
+      gate: renderPiconGate, accountMenu: piconAccountMenu,
+      onChange: () => { renderDrawer(); renderChrome(); }
+    });
+  }
   let menuOpen = false;
   function showMenu(m, anchor) {
     m.hidden = false; m.classList.add('show'); menuOpen = true;
@@ -808,6 +1060,15 @@
     iconView.groups().forEach(g => row('', '#8E6FD8', g, c['g:' + g], view === 'icons' && cur === g && mode !== 'feed' && mode !== 'trash', iv(g, x => iconView.setGroup(x))));
     row('bell', '', 'Bildirimler', c.events, view === 'icons' && mode === 'feed', iv(null, () => iconView.openFeed()), c.events > 0);
     row('trash', '', 'Çöp kutusu', c.trash, view === 'icons' && mode === 'trash', iv(null, () => iconView.openTrash()));
+    out.push(el('div', 'dr-sec', 'Kişisel'));
+    ensurePicons();
+    const pc = piconView.counts(), pcur = piconView.group, pmode = piconView.mode, pon = view === 'picons';
+    const pv = fn => () => { go('picons'); fn(); };
+    row('palette', '', 'İkonlarım', piconReady() ? pc.all : (gAcct ? '' : 'Google'), pon && pcur === 'all' && pmode !== 'trash', pv(() => piconView.setGroup('all')));
+    if (piconReady()) {
+      piconView.groups().forEach(g => row('', '#E2B062', g, pc['g:' + g], pon && pcur === g && pmode !== 'trash', pv(() => piconView.setGroup(g))));
+      row('trash', '', 'Çöp kutusu', pc.trash, pon && pmode === 'trash', pv(() => piconView.openTrash()));
+    }
     out.push(el('div', 'dr-fill'));
     row('settings', '', 'Ayarlar', '', view === 'settings', () => go('settings'));
     d.replaceChildren(...out);
@@ -827,6 +1088,9 @@
     } else if (view === 'icons') {
       title = 'İkonlar';
       sub = iconView ? (iconView.mode === 'feed' ? 'Bildirimler' : iconView.mode === 'trash' ? 'Çöp kutusu' : iconView.group !== 'all' ? iconView.group : '') : '';
+    } else if (view === 'picons') {
+      title = 'İkonlarım';
+      sub = !gAcct ? 'Kişisel · Google Drive' : !piconReady() ? (gAcct.email || '') : piconView && piconView.mode === 'trash' ? 'Çöp kutusu' : piconView && piconView.group !== 'all' ? piconView.group : pSyncText();
     } else title = 'Ayarlar';
     $('titleText').textContent = title; $('titleSub').textContent = sub;
     let fab = $('fab');
@@ -842,9 +1106,10 @@
     view = v; LS.set(K.view, v);
     if (v === 'team' && sel !== undefined) { teamSel = sel; LS.set(K.sel, sel); $('teamView').scrollTop = 0; }
     $('teamView').classList.toggle('on', v === 'team');
-    $('iconView').classList.toggle('on', v === 'icons');
+    $('iconView').classList.toggle('on', v === 'icons' || v === 'picons');
     $('setView').classList.toggle('on', v === 'settings');
     if (v === 'icons') { ensureIcons(); iconView.render(); }
+    if (v === 'picons') { ensurePicons(); piconView.render(); }
     if (v === 'team') renderTeam();
     if (v === 'settings') renderSettings();
     renderChrome(); renderDrawer();
@@ -862,7 +1127,10 @@
       <section class="set-sec"><h2>EKİP</h2>
         <div class="set-info"><b>${esc(statusText())}</b><small>${cfg ? esc(String(cfg.databaseURL || '').replace(/^https?:\/\//, '')) : ''}</small></div>
         <button class="btn danger" id="leave">Ekipten çık</button>
-        <p>Telefonda kişisel notlar yok; ekip notları ve ikonlar bilgisayardaki NomadApp’le aynı yerden gelir.</p></section>
+        <p>Ekip notları ve ikonlar bilgisayardaki NomadApp’le aynı yerden gelir.</p></section>
+      <section class="set-sec"><h2>GOOGLE HESABI (İKONLARIM)</h2>
+        <div class="set-info"><b>${gAcct ? esc(gAcct.email) : 'Bağlı değil'}</b><small>${gAcct ? esc(pSyncText() || 'Bağlanıyor…') : 'Kişisel ikonların kendi Google Drive’ında durur'}</small></div>
+        <button class="btn${gAcct ? ' danger' : ' primary'}" id="gBtn">${gAcct ? 'Google bağlantısını kes' : 'Google ile bağlan'}</button></section>
       <section class="set-sec"><h2>BİLDİRİMLER</h2>
         ${tg('team', 'Ekip bildirimleri', '@bahsetmeler ve sana gönderilen notlar')}
         ${tg('icons', 'İkon bildirimleri', 'Adımlar, revize, yazışma ve yeni dosyalar')}
@@ -875,6 +1143,7 @@
     $('setNameOk').onclick = () => { const v = nm.value.trim(); if (!v) { toast('Adını yaz'); return; } company.setName(v); LS.set(K.lastName, v); toast('Adın kaydedildi'); renderDrawer(); };
     $('leave').onclick = () => confirmBox('Bu telefon ekipten çıkar; yeniden bağlanmak için ekip kodu gerekir. Ekipteki notlar ve ikonlar silinmez.', leaveTeam, { title: 'Ekipten çık', ok: 'Çık' });
     $('updChk').onclick = () => checkUpdate(true);
+    $('gBtn').onclick = () => gAcct ? confirmBox('Google bağlantısı kesilsin mi? İkonların Drive’ında kalır; tekrar bağlanınca geri gelir.', () => { googleDisconnect(); renderSettings(); }, { title: 'Bağlantıyı kes', ok: 'Kes' }) : googleConnect().then(() => { if (view === 'settings') renderSettings(); });
     box.querySelectorAll('[data-pref]').forEach(b => b.onclick = () => {
       const k = b.dataset.pref, v = !prefs()[k]; setPref(k, v); b.setAttribute('aria-checked', String(v));
       if (k === 'light') applyTheme();
@@ -970,6 +1239,7 @@
     if (!$('editor').hidden) { closeEditor(); return true; }
     if (body.classList.contains('drawer-open')) { closeDrawer(); return true; }
     if (view === 'icons' && iconView && iconView.escape()) { renderChrome(); return true; }
+    if (view === 'picons' && piconView && piconView.escape()) { renderChrome(); return true; }
     if (view !== 'team' && company && company.auth) { go('team'); return true; }
     return false;
   }
@@ -979,6 +1249,7 @@
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumed(); });
   function resumed() {
     if (company && company.auth && st.status !== 'online' && company.retryNow) company.retryNow();
+    if (pbackend) pbackend.sync();
     if (Date.now() - updChecked > 6 * 3600e3) checkUpdate(false);
   }
   listen(Notif, 'localNotificationActionPerformed', a => openTarget(a && a.notification && a.notification.extra));
@@ -1014,9 +1285,10 @@
     const cfg = LS.get(K.cfg, null);
     if (cfg && cfg.team) company.configure(cfg);
     if (!company.auth) { showJoin(); }
-    else { ui = company.uiState(); go(['team', 'icons', 'settings'].includes(view) ? view : 'team'); }
+    else { ui = company.uiState(); go(['team', 'icons', 'picons', 'settings'].includes(view) ? view : 'team'); }
+    if (gAcct) startPersonal();
     setTimeout(() => checkUpdate(false), 4000);
-    window.__nomad = { company: () => company, go, state: () => ({ view, teamSel, ed: ed && ed.id, status: st.status }) };   // test için
+    window.__nomad = { company: () => company, psync: () => psync, piconApi, backend: () => pbackend, go, state: () => ({ view, teamSel, ed: ed && ed.id, status: st.status, google: gAcct, pready: piconReady() }) };   // test için
   }
   boot();
 })();

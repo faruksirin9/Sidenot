@@ -1,5 +1,5 @@
 // Capacitor'ın oluşturduğu Android projesini NomadApp'e göre ayarlar.
-// GitHub Actions'ta `npx cap add android`'den sonra çalışır: sürüm numarası, simgeler, açılış ekranı, imza.
+// GitHub Actions'ta `npx cap add android`'den sonra çalışır: sürüm numarası, simgeler, açılış ekranı, imza, Google girişi.
 // İmza bilgileri yalnızca ortam değişkenlerinden okunur (GitHub Secrets); depoya hiçbir anahtar girmez.
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -56,5 +56,28 @@ const manP = path.join(app, 'src', 'main', 'AndroidManifest.xml');
 let m = fs.readFileSync(manP, 'utf8');
 m = m.replace('android:allowBackup="true"', 'android:allowBackup="false"');
 fs.writeFileSync(manP, m);
+
+// 5) telefonda "Google ile bağlan" (İkonlarım): kendi küçük eklentimiz + Google Play hizmetleri
+const appId = JSON.parse(fs.readFileSync(path.join(here, 'capacitor.config.json'), 'utf8')).appId;
+const javaDir = path.join(app, 'src', 'main', 'java', ...appId.split('.'));
+if (!fs.existsSync(path.join(javaDir, 'MainActivity.java'))) fail('MainActivity.java bulunamadı: ' + javaDir);
+fs.copyFileSync(path.join(here, 'native', 'NomadGooglePlugin.java'), path.join(javaDir, 'NomadGooglePlugin.java'));
+fs.writeFileSync(path.join(javaDir, 'MainActivity.java'), `package ${appId};
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(NomadGooglePlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+`);
+g = fs.readFileSync(gradleP, 'utf8');
+if (!/\ndependencies\s*\{/.test(g)) fail('build.gradle: dependencies bulunamadı');
+if (!g.includes('play-services-auth')) g = g.replace(/\ndependencies\s*\{/, '\ndependencies {\n    implementation "com.google.android.gms:play-services-auth:21.3.0"');
+fs.writeFileSync(gradleP, g);
 
 console.log(`Android projesi hazır: NomadApp ${version} (versionCode ${versionCode})` + (process.env.ANDROID_KEYSTORE_PATH ? ', imzalı' : ', İMZASIZ'));

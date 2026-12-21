@@ -1,5 +1,5 @@
 // Telefon uygulamasının web dosyalarını www/ klasörüne toplar (Capacitor bunu APK'ya koyar).
-// Ortak dosyalar masaüstüyle aynı: src/company.js (eşitleme), src/iconview.js (ikonlar), src/render.js, src/icons.js.
+// Ortak dosyalar masaüstüyle aynı: src/company.js (eşitleme), src/drive.js (İkonlarım), src/iconview.js (ikonlar), src/render.js, src/icons.js.
 // Kullanım: node mobile/build-web.js
 'use strict';
 const fs = require('fs'), path = require('path');
@@ -13,6 +13,8 @@ for (const f of ['icons.js', 'render.js', 'iconview.js', 'iconview.css', 'theme.
 // company.js tarayıcıda kendi kapsamında çalışsın (masaüstündeki sabit adlar başka dosyalarla çakışmasın)
 const company = fs.readFileSync(path.join(root, 'src', 'company.js'), 'utf8');
 fs.writeFileSync(path.join(www, 'company.js'), '(function () {\n' + company + '\n})();\n');
+// drive.js: İkonlarım'ın Google Drive deposu (masaüstüyle aynı kod)
+fs.writeFileSync(path.join(www, 'drive.js'), '(function () {\n' + fs.readFileSync(path.join(root, 'src', 'drive.js'), 'utf8') + '\n})();\n');
 // Capacitor çalışma zamanı (telefon özellikleri: bildirim, paylaş, geri tuşu). Paketleyici kullanmadığımız için
 // @capacitor/core'un hazır betiğini kopyalıyoruz. Tarayıcı testlerinde yoksa boş bırakılır; APK derlenirken (--native) zorunlu.
 const coreDir = path.join(__dirname, 'node_modules', '@capacitor', 'core', 'dist');

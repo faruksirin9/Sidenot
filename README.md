@@ -6,7 +6,7 @@
 
 Windows için not ve pano uygulaması (Electron). 2.0'dan beri normal bir uygulama penceresi: solda menü, sağda her sekmenin bir sütun olduğu pano (Trello gibi). İsteyen eski görünümü, ekranın kenarındaki ince raydan açılan paneli de seçebilir.
 
-3.0'dan beri Android uygulaması da var (APK). Telefonda ekip notları ve İkonlar bulunur; veriler bilgisayardakiyle aynı yerden gelir. Ayrıntılar: [Android (telefon)](#android-telefon).
+3.0'dan beri Android uygulaması da var (APK). Telefonda ekip notları, İkonlar ve Kişisel › İkonlarım (3.2) bulunur; veriler bilgisayardakiyle aynı yerden gelir. Ayrıntılar: [Android (telefon)](#android-telefon).
 
 ## Kurulum (ekip için)
 
@@ -145,7 +145,7 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 
 İkon sayfasının kişisel olanı: **Kişisel** panosunun altında **İkonlarım**. Adımlar, görseller, final dosyalar, sürümler ve çöp kutusu ekiptekiyle aynı; yazışma yerine kendine tarihli **Notlarım** var.
 
-- Veriler kullanıcının kendi Google Drive'ında: final dosyalar ve görseller Drive'da görünen **NomadApp › İkonlar** klasörüne, ikon listesi Drive'ın uygulamaya ayrılmış gizli bölümüne kaydedilir. Aynı Google hesabıyla bağlanan her bilgisayarda aynı liste görünür (telefon sonraki adımda).
+- Veriler kullanıcının kendi Google Drive'ında: final dosyalar ve görseller Drive'da görünen **NomadApp › İkonlar** klasörüne, ikon listesi Drive'ın uygulamaya ayrılmış gizli bölümüne kaydedilir. Aynı Google hesabıyla bağlanan her bilgisayarda ve telefonda (3.2) aynı liste görünür.
 - Başlamak için **İkonlarım** › **Google ile bağlan**: tarayıcıda Google izin sayfası açılır, izin verince uygulamaya döner. NomadApp yalnızca kendi oluşturduğu dosyaları görebilir; Drive'ın geri kalanına erişemez.
 - İnternet yokken de çalışır; değişiklikler bağlantı gelince Drive'a gider. Her cihaz Drive'da yalnız kendi dosyasını yazar, okurken hepsi birleştirilir: iki cihaz aynı anda yazsa da veri kaybolmaz.
 - Listenin üstündeki kişi düğmesi: bağlı hesap, eşitleme durumu, **Şimdi eşitle**, **Drive'da aç**, **Google bağlantısını kes** (ikonlar Drive'da kalır, tekrar bağlanınca geri gelir).
@@ -156,7 +156,7 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 1. console.cloud.google.com'da proje aç (örn. NomadApp), **Google Drive API**'yi etkinleştir.
 2. **Google Auth Platform**: uygulama adı NomadApp, kitle **External**; **Data Access**'e `drive.file` ve `drive.appdata` izinlerini ekle; **Audience** › **Publish app** (test modunda Google girişi 7 günde bir düşer).
 3. **Clients** › **Desktop app** istemcisi oluştur; Client ID ve Client secret'ı GitHub'da depo › Settings › Secrets and variables › Actions'a `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` olarak ekle. Bunlar depoya girmez; yalnız kurulum dosyasına yazılır. Eklenmezse İkonlarım "Google bağlantısı bu sürümde ayarlı değil" der.
-4. Telefon için (sonraki adım): **Clients** › **Android** istemcisi: paket `com.nomadrealms.nomadapp`, imza anahtarının SHA-1'i.
+4. Telefon için: **Clients** › **Android** istemcisi: paket `com.nomadrealms.nomadapp`, imza anahtarının SHA-1'i. Telefonda gizli anahtar gerekmez; Google uygulamayı paket adı ve imzasından tanır.
 
 ## Bildirimler (2.8)
 
@@ -173,7 +173,8 @@ Sol üstteki üçüncü düğme **İkon**. Oyunun ikonları ekipte ortak bir lis
 
 Google Play yok; uygulama doğrudan APK dosyasıyla kurulur ve yalnızca ekip içinde kullanılır.
 
-- **Telefonda olanlar:** ekip notları (sütunlar, kartlar, maddeler, durum, acil, kime atandığı, son tarih, resimler, çöp kutusu) ve İkonlar (adımlar, görseller, final dosyalar, yazışma, bildirimler, çöp kutusu). Kişisel notlar telefonda yok.
+- **Telefonda olanlar:** ekip notları (sütunlar, kartlar, maddeler, durum, acil, kime atandığı, son tarih, resimler, çöp kutusu) ve İkonlar (adımlar, görseller, final dosyalar, yazışma, bildirimler, çöp kutusu).
+- **Kişisel › İkonlarım (3.2):** menüde Kişisel › İkonlarım › **Google ile bağlan**; telefonun kendi Google izin penceresi açılır. Bilgisayarda bağladığın hesabı seçince aynı ikon listesi, notlar ve dosyalar telefonda da görünür. Telefondan yüklenen dosya sınırı 50 MB. Bağlantı Ayarlar › Google hesabı'ndan kesilir. Kişisel notlar (pano) telefonda henüz yok.
 - **Kurulum:** telefonda APK bağlantısını aç, dosyayı indir ve aç. Telefon “bilinmeyen uygulamalar” için izin isterse tarayıcıya izin ver. Sonra bilgisayardaki NomadApp'te Ayarlar › Ekip › **Yalnızca kodu kopyala** ile alınan kodu telefona gönder ve uygulamaya yapıştır.
 - **Güncelleme:** yeni sürüm çıkınca uygulamanın üstünde “NomadApp x.y.z hazır · İndir” çıkar; indirip açınca üstüne kurulur, veriler kalır. Ayarlar › Sürüm › **Güncellemeleri denetle** ile elle de bakılabilir.
 - **Bildirimler:** @bahsetmeler, sana gönderilen notlar ve ikon olayları (adım, revize, yazışma, yeni dosya). Uygulama açıkken ya da arka planda çalışırken gelir; telefon uygulamayı tamamen kapatınca gelmez (sunucu yok, ücretsiz plan yeterli). Ayarlar'dan ekip ve ikon bildirimleri ayrı ayrı kapatılabilir.
@@ -242,5 +243,5 @@ Ad NomadApp olsa da veri klasörü eski adla kalıyor, böylece notlar taşınma
 - `firebase/database.rules.json`: Firebase güvenlik kuralları · `firebase/FIREBASE_KURULUM.md`: kurulum rehberi
 - `.github/workflows/release.yml`: GitHub'da kurulum dosyasını ve Android APK'sını oluşturup sürümü yayınlayan otomatik iş
 - `mobile/web/`: Android uygulamasının arayüzü (`index.html`, `mobile.js`, `mobile.css`). Ekip eşitlemesi (`src/company.js`) ve İkon sayfası (`src/iconview.js`) bilgisayardakiyle aynı dosyalardır
-- `mobile/build-web.js`: telefon arayüzünü `mobile/www` klasörüne toplar · `mobile/patch-android.js`: Android projesini ayarlar (sürüm, simgeler, imza)
+- `mobile/build-web.js`: telefon arayüzünü `mobile/www` klasörüne toplar · `mobile/patch-android.js`: Android projesini ayarlar (sürüm, simgeler, imza, Google girişi) · `mobile/native/NomadGooglePlugin.java`: telefonda Google girişi (Google Play hizmetleri)
 - `mobile/capacitor.config.json`, `mobile/package.json`: Android paketi (Capacitor) ayarları · `mobile/res/`: uygulama ve bildirim simgeleri
